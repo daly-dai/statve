@@ -32,6 +32,10 @@ import {
 } from "@/lib";
 import type { ToolContext } from "@/lib/tools";
 import { config } from "@/lib/config";
+import {
+  readWorkspaceMemory,
+  renderWorkspaceMemorySection,
+} from "@/app/lib/workspace-memory";
 import type { StreamFrame } from "./frames";
 import { buildSystemPrompt } from "./prompt";
 import { createPipelineTools } from "./tools";
@@ -136,11 +140,23 @@ export async function runPipeline(params: RunPipelineParams) {
   //   - 时间：每请求现取（模型需要知道"现在"，否则把训练截止当今年 —— 2026-09-14 真机 bug）
   //   - 技能清单：用上面那份 `skills`（**同一遍扫描**，不为了提示词再扫一次）
   //   - 工具规矩：各工具自己声明、注册表收集（文本住工具文件，不住提示词 —— 见 C34 判据）
-  const systemPrompt = buildSystemPrompt(
-    undefined, // now 走默认（注入时刻只是为了可测）
-    buildSkillCatalog(skills, diagnostics),
-    toolRegistry.guidelines(),
+  //   - 工作区记忆（B10）：读工作区根的 `AGENTS.md`。每请求现读、不缓存 ——
+  //     重读不改变字符串 ⇒ 系统提示词不变 ⇒ 前缀缓存照样命中；只有文件真变了才废一次
+  //     （代价：整段会话按未命中价重算，约 10 倍输入成本）。文件出任何问题都只是
+  //     "这一节不出现"，不让整轮请求失败。
+  const workspaceMemory = renderWorkspaceMemorySection(
+    await readWorkspaceMemory(toolContext.workspaceRoot),
   );
+
+  //   - 工作空间路径（C74）：会话头的 `cwd`，告诉模型"你在哪"—— 不给的话它
+  //     只有相对路径可用，想拼绝对路径只能猜
+  const systemPrompt = buildSystemPrompt({
+    // now 走默认（注入时刻只是为了可测）
+    workspaceRoot: toolContext.workspaceRoot,
+    skillCatalog: buildSkillCatalog(skills, diagnostics),
+    toolGuidelines: toolRegistry.guidelines(),
+    workspaceMemory,
+  });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
   const result = await runAgentLoop({

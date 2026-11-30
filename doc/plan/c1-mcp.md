@@ -256,16 +256,17 @@ MCP 接入
    │    1b :79   loadSkills(skillsRoot)
    │    1c :92   store.appendMessage(userMessage)
    │    1d :99   技能手势（扫 /技能名 → 注入一条 user 消息）
-   │    1e :121  context = store.buildContext()
+   │    1e :125  context = store.buildContext()
    │
-   │    ★ 1e :125  createPipelineTools({ toolContext, store, recorder, send })
+   │    ★ 1e :129  createPipelineTools({ toolContext, store, recorder, send })
    │                └─ _pipeline/tools.ts:28
    │                     └─ lib/tools/index.ts:114  createToolRegistry(...)
    │                          └─ 14 个工厂函数 → registry.register() → Map
    │
-   │    1f :139  systemPrompt = buildSystemPrompt(now, 技能清单, registry.guidelines())
+   │    1f :151  systemPrompt = buildSystemPrompt({ skillCatalog, toolGuidelines, workspaceMemory })
+   │             ⚠️ 2026-11-30 B10 起签名是**对象参数**（原来 3 个位置参数）
    │
-   ▼  2 :146 runAgentLoop({ ... })
+   ▼  2 :159 runAgentLoop({ ... })
    │         tools:        registry.definitions()   ← 只有 3 个字段（见 3.4-Q4）
    │         toolRegistry: registry                 ← 完整对象（带 execute）
    │         beforeToolCall

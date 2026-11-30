@@ -62,29 +62,82 @@ export function formatCurrentDate(
 }
 
 /**
+ * `buildSystemPrompt` 的输入。
+ *
+ * ⚠️ **为什么是对象而不是位置参数**（2026-11-30 B10 开工时改的）：它原本是三个位置参数
+ * （`now` / `skillCatalog` / `toolGuidelines`），而 `eslint.config.mjs:60` 的
+ * `max-params: ["error", { max: 3 }]` 让**第 4 个参数写不进去**。`AGENTS.md` 第 2 条
+ * 明令：报错时改成对象，不许 `eslint-disable`、不许塞进数组。
+ * 顺带治好的老毛病：三个参数里两个是"看起来都能省"的可选值，调用点
+ * `buildSystemPrompt(FIXED, "", guidelines)` 那个空串——读者得数到第三个位置才知道它是什么。
+ */
+export type BuildSystemPromptInput = {
+  /**
+   * 用于渲染"当前日期"的时刻（注入是为了可测：固定时刻断言输出）。
+   * 缺省 = 现在。
+   */
+  now?: Date;
+  /**
+   * 这个会话的工作空间**绝对路径**（会话头的 `cwd`，也就是模型的文件围栏根）。
+   *
+   * 不给就整句不渲染 —— 生产装配点一定会给；单测里不关心路径的用例可以省。
+   *
+   * ⚠️ 2026-11-30（C74）之前这里写死过一句「你运行在一个安全工作区（workspace/）内」。
+   * 那个 `workspace/` 从 2026-11-11 起就过期了（围栏根改成会话的 `cwd`，不再有固定目录），
+   * 而"只能通过工具"与"不能直接改动文件系统"是同义反复 —— 详见 `doc/plan/c74-workspace-line.md`。
+   */
+  workspaceRoot?: string;
+  /**
+   * 技能清单，由调用方算好传进来
+   * （`buildSkillCatalog(loadSkills(技能根).skills)`）。**空串 = 这台机器没装技能
+   * ⇒ 整节省略**（宁可没有这一节，也不留一个空标题：空标题会让模型以为"有技能
+   * 但没列出来"，然后去猜名字）。
+   *
+   *   ⭐ 为什么清单是**参数**、这一层不自己去读文件：① 保持纯函数（固定字符串进、
+   *   固定字符串出，好测）② "技能根在哪"由调用方决定 —— 将来它按工作区变的时候，
+   *   这里一行都不用动。清单的**生成规则**（只含 model-invocable、markdown 形态）
+   *   在 `lib/skill`，那里有它自己的单测。
+   */
+  skillCatalog?: string;
+  /** 各工具自己声明的规矩（`ToolRegistry.guidelines()` 收集），渲染成 `- 工具名：…` */
+  toolGuidelines?: Array<{ name: string; text: string }>;
+  /**
+   * 工作区记忆的**正文**（B10）：权威说明 + `AGENTS.md` 内容 +（超安全阀时的）交棒提示。
+   * **空串 = 整个 `## 工作区说明` 一节不出现** —— 输出与没有这个功能时逐字节相同。
+   *
+   * ⭐ 为什么这里只收渲染好的字符串、而不是结构体：标题以下的整段文案
+   * （权威说明 / 截断时的行号与路径）**全都依赖** `truncated`、`nextLine`、
+   * `SAFETY_MAX_BYTES` 这三个值 —— 它们住在 `app/lib/workspace-memory`。
+   * 文案跟常量分家，就会出现"安全阀改成 128KB、提示里还写着 256"。
+   * 标题 `## 工作区说明` 本身留在这里加，和 `## 技能` 同一个先例。
+   */
+  workspaceMemory?: string;
+};
+
+/**
  * 组装本次请求的系统提示词。
  *
- * @param now - 用于渲染"当前日期"的时刻（注入是为了可测：固定时刻断言输出）
- * @param skillCatalog - 技能清单，由调用方算好传进来
- *   （`buildSkillCatalog(loadSkills(技能根).skills)`）。**空串 = 这台机器没装技能
- *   ⇒ 整节省略**（宁可没有这一节，也不留一个空标题：空标题会让模型以为"有技能
- *   但没列出来"，然后去猜名字）。
- *
- *   ⭐ 为什么清单是**参数**、这一层不自己去读文件：① 保持纯函数（固定字符串进、
- *   固定字符串出，好测）② "技能根在哪"由调用方决定 —— 将来它按工作区变的时候，
- *   这里一行都不用动。清单的**生成规则**（只含 model-invocable、markdown 形态）
- *   在 `lib/skill`，那里有它自己的单测。
+ * ⚠️ 只收字符串、不碰文件系统 —— "根在哪"由装配点决定（理由同 `skillCatalog`）。
  */
-export function buildSystemPrompt(
-  now: Date = new Date(),
+export function buildSystemPrompt({
+  now = new Date(),
+  workspaceRoot,
   skillCatalog = "",
-  toolGuidelines: Array<{ name: string; text: string }> = [],
-): string {
+  toolGuidelines = [],
+  workspaceMemory = "",
+}: BuildSystemPromptInput = {}): string {
   // 有技能才有"技能"这一节（没有就整节省略，见函数注释：不留空标题）
   const hasSkills = skillCatalog.trim() !== "";
   return [
     "你是 statve，一个可以独立完成任务的通用 AI agent。",
-    "你运行在一个安全工作区（workspace/）内，只能通过工具与文件交互，不能直接改动文件系统。",
+    // 工作空间在哪、怎么动文件（C74，2026-11-30）—— **给事实，不给形容词**。
+    // 旧那句「安全工作区（workspace/）」有两个毛病：① `workspace/` 这个目录从
+    // 2026-11-11 起就不存在了（围栏根 = 会话的 cwd）② "不能直接改动文件系统"
+    // 只是"只能通过工具"的同义反复。模型真正缺的信息是**它在哪个目录** ——
+    // 工具结果里全是相对路径，它要拼绝对路径只能猜。
+    ...(workspaceRoot
+      ? [`你的工作空间是 ${workspaceRoot}。所有文件操作都通过工具完成。`]
+      : []),
     "",
     "## 当前日期",
     `今天是：${formatCurrentDate(now)}。`,
@@ -142,5 +195,10 @@ export function buildSystemPrompt(
     "- **任务优先**：用户让你执行 / 验证 / 操作时，先直接给出结果（成功 / 失败 / 数据）；不要借题发挥展开讲解。",
     "- 工具失败时：如实复述错误和退出码，一句话说明失败原因即可；只有用户明确追问机制时才展开讲解。",
     "- 解释概念时：先一句话结论 → 再展开讲机制 → 最后给一个最小示例或类比。",
+    // 工作区记忆（B10）：用户给**这个工作区**写的规矩 —— 放在**最末**。
+    // 为什么最后：前缀缓存按「从第 0 个 token 起连续相同」命中，易变的东西越靠后，
+    // 一次改动废掉的越少；而 AGENTS.md 正是我们改得最勤的文件之一。
+    // 缺席时严格不产出任何字符（空串 ⇒ 这一整节消失 ⇒ 输出与没有本功能时逐字节相同）。
+    ...(workspaceMemory ? ["", "## 工作区说明", workspaceMemory] : []),
   ].join("\n");
 }
