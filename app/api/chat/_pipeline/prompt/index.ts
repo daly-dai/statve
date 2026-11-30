@@ -78,6 +78,16 @@ export type BuildSystemPromptInput = {
    */
   now?: Date;
   /**
+   * 这个会话的工作空间**绝对路径**（会话头的 `cwd`，也就是模型的文件围栏根）。
+   *
+   * 不给就整句不渲染 —— 生产装配点一定会给；单测里不关心路径的用例可以省。
+   *
+   * ⚠️ 2026-11-30（C74）之前这里写死过一句「你运行在一个安全工作区（workspace/）内」。
+   * 那个 `workspace/` 从 2026-11-11 起就过期了（围栏根改成会话的 `cwd`，不再有固定目录），
+   * 而"只能通过工具"与"不能直接改动文件系统"是同义反复 —— 详见 `doc/plan/c74-workspace-line.md`。
+   */
+  workspaceRoot?: string;
+  /**
    * 技能清单，由调用方算好传进来
    * （`buildSkillCatalog(loadSkills(技能根).skills)`）。**空串 = 这台机器没装技能
    * ⇒ 整节省略**（宁可没有这一节，也不留一个空标题：空标题会让模型以为"有技能
@@ -111,6 +121,7 @@ export type BuildSystemPromptInput = {
  */
 export function buildSystemPrompt({
   now = new Date(),
+  workspaceRoot,
   skillCatalog = "",
   toolGuidelines = [],
   workspaceMemory = "",
@@ -119,7 +130,14 @@ export function buildSystemPrompt({
   const hasSkills = skillCatalog.trim() !== "";
   return [
     "你是 statve，一个可以独立完成任务的通用 AI agent。",
-    "你运行在一个安全工作区（workspace/）内，只能通过工具与文件交互，不能直接改动文件系统。",
+    // 工作空间在哪、怎么动文件（C74，2026-11-30）—— **给事实，不给形容词**。
+    // 旧那句「安全工作区（workspace/）」有两个毛病：① `workspace/` 这个目录从
+    // 2026-11-11 起就不存在了（围栏根 = 会话的 cwd）② "不能直接改动文件系统"
+    // 只是"只能通过工具"的同义反复。模型真正缺的信息是**它在哪个目录** ——
+    // 工具结果里全是相对路径，它要拼绝对路径只能猜。
+    ...(workspaceRoot
+      ? [`你的工作空间是 ${workspaceRoot}。所有文件操作都通过工具完成。`]
+      : []),
     "",
     "## 当前日期",
     `今天是：${formatCurrentDate(now)}。`,

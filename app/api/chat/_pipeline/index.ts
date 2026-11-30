@@ -148,8 +148,11 @@ export async function runPipeline(params: RunPipelineParams) {
     await readWorkspaceMemory(toolContext.workspaceRoot),
   );
 
+  //   - 工作空间路径（C74）：会话头的 `cwd`，告诉模型"你在哪"—— 不给的话它
+  //     只有相对路径可用，想拼绝对路径只能猜
   const systemPrompt = buildSystemPrompt({
     // now 走默认（注入时刻只是为了可测）
+    workspaceRoot: toolContext.workspaceRoot,
     skillCatalog: buildSkillCatalog(skills, diagnostics),
     toolGuidelines: toolRegistry.guidelines(),
     workspaceMemory,

@@ -199,7 +199,7 @@
 | C15 | **开源仓库更新面板**（`/repos` 左右布局 + LLM 总结新增 commit） | git CLI + 复用 B2 模型管道 | `doc/plan/c15-repo-updater.md` | ✅ 5 文件 36 用例全绿（2026-09-01） | 已交付 |
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — | — | 未开始 |
 | C12 | move_file / read_image | Reasonix move_file / DSH read_image | — | — | 未开始 |
-| B10 | **工作区记忆文件注入**：`systemPrompt` 常量 → `createSystemPrompt(workspaceRoot)` 工厂，尾部拼接 `workspace/AGENTS.md`（⚠️ 池子这句话已过期，见详案 2.0） | Claude Code CLAUDE.md / pi AGENTS.md / Codex | `doc/plan/b10-workspace-memory.md`（**已定案**：四家一手对照 + 详细设计（A 方案：塞系统提示词）+ **无预算上限、只设 256KB 安全阀，超阀时交棒给模型自己去 read**（实测固定开销 11.7K→53K）+ 5 条验收；**落盘拆出去了**，不算这一项） | 见该文件 §四（5 条，第 5 条是人工真机） | 进行中 |
+| B10 | **工作区记忆文件注入**：`systemPrompt` 常量 → `createSystemPrompt(workspaceRoot)` 工厂，尾部拼接 `workspace/AGENTS.md`（⚠️ 池子这句话已过期，见详案 2.0） | Claude Code CLAUDE.md / pi AGENTS.md / Codex | `doc/plan/b10-workspace-memory.md`（**已定案**：四家一手对照 + 详细设计（A 方案：塞系统提示词）+ **无预算上限、只设 256KB 安全阀，超阀时交棒给模型自己去 read**（实测固定开销 11.7K→53K）+ 5 条验收；**落盘拆出去了**，不算这一项） | 见该文件 §四（5 条，第 5 条已真机跑通） | 已交付 |
 | C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` | — | 未开始 |
 | B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — | — | 未开始 |
 | C4 | 定时任务 | DSH schedule | — | — | 未开始 |
@@ -273,6 +273,7 @@
 | C71 | **系统提示词的产物可重放**：让"那次 run 模型到底看到了什么提示词"事后查得出来 —— 今天 `buildSystemPrompt()` 的返回值只流进 provider，**会话日志和轨迹里一个字都没有** | DSH 第一设计原则「model-visible state 能从会话日志重建」；pi 1.0.0 的形态更彻底 —— **系统提示词本身就是转录里的一个节点**，按名分节、改的时候只发**节的差量**（`core/system-prompt.ts:127-228`）。用户 2026-11-27 判定「落盘不该和 B10 混在一起」（B10 详案 §五）。⚠️ 走 pi 那条形态会**碰 `runAgentLoop` 的 `systemPrompt` 边界**（可能触红线 `lib/agent/index.ts`），所以它是独立一项，不是顺手改 | — | — | 未开始 |
 | C72 | **一次 turn 的工具输出总量上限**：现在 5 次工具调用各 50KB 就是 250KB（≈6 万 token）全进上下文，**逐工具有上限、合计没有闸** | codemode 那边对应的是 `MAX_OUTPUT_CHARS` / `MAX_OUTPUT_ITEMS`（16Mi / 10 万条）；我们的上限是分散的约定（`read_file` 50KB / `bash` 64K 字符 / `web_fetch` 1MiB），没有任何一处管合计。依据与"为什么现在不做"都在 `doc/plan/c69-mcp-tool-overload.md` 的 2.14 ③：**今天是工程理由不成立（前缀缓存 + 1M 窗口），不是"学习项目没必要"** ⇒ 条件触发，等真出现"一个 turn 读几十份文件" | `doc/plan/c69-mcp-tool-overload.md`（2.14 ③） | — | 未开始 |
 | C73 | **新工作空间的种子 `AGENTS.md`**：新建工作空间时自动生成一份模板（几行标题 + 「在这里写下这个工作区的规矩」），让 B10 的注入有东西可吃 | B10 明确没做（详案 §五）：会让"文件不存在时行为不变"这条验收变糊 —— **先立判据，再给模板**。参考：codex 与 pi 都有各自的种子形态（未逐份核对，定案前要读） | — | — | 未开始 |
+| C74 | **提示词第 2 行换成事实**：「你的工作空间是 `<绝对路径>`。所有文件操作都通过工具完成。」替掉「你运行在一个安全工作区（workspace/）内，只能通过工具与文件交互，不能直接改动文件系统」 | B10 真机验收时模型把这句话当「核心规矩」背了出来，追下去两件事：① 它是我们**自己写的基础提示词**，不是任何 AGENTS.md ② 里面的 `workspace/` **从 2026-11-11 起就过期了**（围栏根 = 会话 `cwd`，没有叫 `workspace/` 的固定目录）。三个断言里两个是同义反复（"只能通过工具"约束一个不存在的通道；"不能直接改"已被它蕴含），唯一有用的"活动范围有限"这个概念反而**没给最关键的信息：在哪**。一手对照：pi 只给一个 `<cwd>` 节放路径（`core/system-prompt.ts:178-180`）；codex 说「you and the user share one workspace」+ 专门一节讲审批机制（`base_instructions/default.md:1-8`） | `doc/plan/c74-workspace-line.md`（详细设计 + 5 条验收） | 见该文件 §五（5 条，第 5 条真机） | 进行中 |
 
 #### 7.3.4 项目级事项（不属于任何功能/优化）
 

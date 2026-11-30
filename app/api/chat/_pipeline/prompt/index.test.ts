@@ -370,3 +370,47 @@ describe("buildSystemPrompt —— 工作区记忆", () => {
     ).not.toContain("## 工作区说明");
   });
 });
+
+// ------------------------------------------------------------
+// 工作空间路径（C74，2026-11-30 加）
+// ------------------------------------------------------------
+// 起因：B10 真机验收时模型把提示词第 2 行当"核心规矩"背了出来 ——
+// 「我只在 **workspace/** 安全工作区内通过工具操作文件」。
+// 而那个 `workspace/` 从 2026-11-11 起就不存在了（围栏根 = 会话的 cwd）。
+// 换成事实：**你在哪个目录** + **文件操作走工具**，不再声明不存在的限制。
+
+describe("buildSystemPrompt —— 工作空间路径（C74）", () => {
+  /** 一个像真的工作空间路径（反斜杠要在模板里双写） */
+  const WORKSPACE = "E:\\work\\proj";
+
+  it("⭐ 传了就告诉模型它在哪（绝对路径）", () => {
+    const prompt = buildSystemPrompt({ now: FIXED, workspaceRoot: WORKSPACE });
+    expect(prompt).toContain(`你的工作空间是 ${WORKSPACE}。`);
+  });
+
+  it("⭐ 回归：提示词里不再出现 workspace/（那个目录 2026-11-11 起就不存在了）", () => {
+    const prompts = [
+      buildSystemPrompt({ now: FIXED }),
+      buildSystemPrompt({ now: FIXED, workspaceRoot: WORKSPACE }),
+      buildSystemPrompt({
+        now: FIXED,
+        workspaceRoot: WORKSPACE,
+        skillCatalog: "CAT",
+      }),
+    ];
+    for (const prompt of prompts) {
+      expect(prompt).not.toContain("workspace/");
+      expect(prompt).not.toContain("安全工作区");
+    }
+  });
+
+  it("不传 ⇒ 这一句不出现（不关心路径的调用点不受影响）", () => {
+    expect(buildSystemPrompt({ now: FIXED })).not.toContain("你的工作空间是");
+  });
+
+  it("同一组输入两次调用逐字节相同（前缀缓存的前提）", () => {
+    const build = () =>
+      buildSystemPrompt({ now: FIXED, workspaceRoot: WORKSPACE });
+    expect(build()).toBe(build());
+  });
+});
