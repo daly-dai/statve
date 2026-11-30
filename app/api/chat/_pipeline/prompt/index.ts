@@ -91,6 +91,17 @@ export type BuildSystemPromptInput = {
   skillCatalog?: string;
   /** 各工具自己声明的规矩（`ToolRegistry.guidelines()` 收集），渲染成 `- 工具名：…` */
   toolGuidelines?: Array<{ name: string; text: string }>;
+  /**
+   * 工作区记忆的**正文**（B10）：权威说明 + `AGENTS.md` 内容 +（超安全阀时的）交棒提示。
+   * **空串 = 整个 `## 工作区说明` 一节不出现** —— 输出与没有这个功能时逐字节相同。
+   *
+   * ⭐ 为什么这里只收渲染好的字符串、而不是结构体：标题以下的整段文案
+   * （权威说明 / 截断时的行号与路径）**全都依赖** `truncated`、`nextLine`、
+   * `SAFETY_MAX_BYTES` 这三个值 —— 它们住在 `app/lib/workspace-memory`。
+   * 文案跟常量分家，就会出现"安全阀改成 128KB、提示里还写着 256"。
+   * 标题 `## 工作区说明` 本身留在这里加，和 `## 技能` 同一个先例。
+   */
+  workspaceMemory?: string;
 };
 
 /**
@@ -102,6 +113,7 @@ export function buildSystemPrompt({
   now = new Date(),
   skillCatalog = "",
   toolGuidelines = [],
+  workspaceMemory = "",
 }: BuildSystemPromptInput = {}): string {
   // 有技能才有"技能"这一节（没有就整节省略，见函数注释：不留空标题）
   const hasSkills = skillCatalog.trim() !== "";
@@ -165,5 +177,10 @@ export function buildSystemPrompt({
     "- **任务优先**：用户让你执行 / 验证 / 操作时，先直接给出结果（成功 / 失败 / 数据）；不要借题发挥展开讲解。",
     "- 工具失败时：如实复述错误和退出码，一句话说明失败原因即可；只有用户明确追问机制时才展开讲解。",
     "- 解释概念时：先一句话结论 → 再展开讲机制 → 最后给一个最小示例或类比。",
+    // 工作区记忆（B10）：用户给**这个工作区**写的规矩 —— 放在**最末**。
+    // 为什么最后：前缀缓存按「从第 0 个 token 起连续相同」命中，易变的东西越靠后，
+    // 一次改动废掉的越少；而 AGENTS.md 正是我们改得最勤的文件之一。
+    // 缺席时严格不产出任何字符（空串 ⇒ 这一整节消失 ⇒ 输出与没有本功能时逐字节相同）。
+    ...(workspaceMemory ? ["", "## 工作区说明", workspaceMemory] : []),
   ].join("\n");
 }

@@ -342,3 +342,31 @@ describe("buildSystemPrompt —— 技能清单", () => {
     ).not.toBe(buildSystemPrompt({ now: FIXED, skillCatalog: "- `b`: B" }));
   });
 });
+
+// ------------------------------------------------------------
+// 工作区记忆（B10，2026-11-30 加）
+// ------------------------------------------------------------
+// 这一层只负责两件事：**放在最末**、**没有就整节不加**。
+// 内容本身 / 截断 / 交棒文案的断言在 `app/lib/workspace-memory` 的单测里
+// —— 那边才知道 truncated / nextLine / 安全阀值（文本跟常量同源）。
+
+describe("buildSystemPrompt —— 工作区记忆", () => {
+  it("⭐ 放在最末：正文之后没有别的节（越易变的东西越靠后，一次改动废掉的缓存越少）", () => {
+    const prompt = buildSystemPrompt({
+      now: FIXED,
+      workspaceMemory: "规矩一：回答第一行必须是 [WM]。",
+    });
+
+    expect(prompt).toContain("## 工作区说明");
+    expect(prompt).toContain("规矩一：回答第一行必须是 [WM]。");
+    // 最后一行就是记忆正文 ⇒ 它没被任何别的节挤到后面
+    expect(prompt.trimEnd().endsWith("[WM]。")).toBe(true);
+  });
+
+  it("⭐ 没有记忆（不传 / 空串）⇒ 整节不出现，不留空标题", () => {
+    expect(buildSystemPrompt({ now: FIXED })).not.toContain("## 工作区说明");
+    expect(
+      buildSystemPrompt({ now: FIXED, workspaceMemory: "" }),
+    ).not.toContain("## 工作区说明");
+  });
+});
