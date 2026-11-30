@@ -57,21 +57,21 @@ describe("formatCurrentDate —— 给人/模型看的一行日期", () => {
 
 describe("buildSystemPrompt —— 提示词整体", () => {
   it("⭐ 必须带当前年份（这次的 bug 就出在这儿）", () => {
-    expect(buildSystemPrompt(FIXED)).toContain("2026");
+    expect(buildSystemPrompt({ now: FIXED })).toContain("2026");
   });
 
   it("⭐ 同一天内两份提示词**逐字相同**（这就是前缀缓存能命中的前提）", () => {
     // 2026-09-17 加。它守的是**成本**不是正确性 —— 提示词带钟点的话，
     // KV 前缀缓存一次都命中不了，而且**不报错、不变红**，只是账单悄悄变贵。
-    expect(buildSystemPrompt(new Date(2026, 8, 14, 0, 0, 0))).toBe(
-      buildSystemPrompt(new Date(2026, 8, 14, 23, 59, 59)),
+    expect(buildSystemPrompt({ now: new Date(2026, 8, 14, 0, 0, 0) })).toBe(
+      buildSystemPrompt({ now: new Date(2026, 8, 14, 23, 59, 59) }),
     );
   });
 
   it("必须点明「以这个时间为准、训练截止不是现在」", () => {
     // 只把时间塞进去还不够：不说用途，模型会当一段无关的元信息忽略掉。
     // 所以这句话（"训练数据截止时间不是现在"）才是修复的另一半。
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     expect(prompt).toMatch(/相对时间/);
     expect(prompt).toMatch(/训练数据截止时间不是现在/);
   });
@@ -85,7 +85,7 @@ describe("buildSystemPrompt —— 提示词整体", () => {
     //      条目）→ 改由各工具自己投稿、按注册顺序渲染。
     // 所以这里改成**只用"不传 guidelines"的调用断言稳定骨架还在**；
     // "工具规矩真的渲染出来了"交给下面那条端到端用例。
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     expect(prompt).toContain("statve");
     expect(prompt).toContain("## 工具使用原则");
     expect(prompt).toContain("## 输出要求");
@@ -103,7 +103,11 @@ describe("buildSystemPrompt —— 提示词整体", () => {
       {},
     );
     const guidelines = registry.guidelines();
-    const prompt = buildSystemPrompt(FIXED, "", guidelines);
+    const prompt = buildSystemPrompt({
+      now: FIXED,
+      skillCatalog: "",
+      toolGuidelines: guidelines,
+    });
 
     for (const { name } of guidelines) {
       expect(prompt, `工具 ${name} 的规矩没有进提示词`).toContain(
@@ -116,8 +120,8 @@ describe("buildSystemPrompt —— 提示词整体", () => {
   });
 
   it("时间不同 → 提示词不同（证明它是函数不是常量）", () => {
-    expect(buildSystemPrompt(new Date(2026, 0, 1))).not.toBe(
-      buildSystemPrompt(new Date(2027, 0, 1)),
+    expect(buildSystemPrompt({ now: new Date(2026, 0, 1) })).not.toBe(
+      buildSystemPrompt({ now: new Date(2027, 0, 1) }),
     );
   });
 });
@@ -133,7 +137,7 @@ describe("buildSystemPrompt —— 提示词整体", () => {
 
 describe("buildSystemPrompt —— 工具使用原则（只写规矩，不列清单）", () => {
   it("⭐ 政策条款一条不少（删清单时最容易顺手把这些也删了）", () => {
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     expect(prompt).toMatch(/弹框请用户确认/); // 写 / 改 / 删要审批
     expect(prompt).toMatch(/不要反复重试/); // 被拒绝后不许硬来
     expect(prompt).toMatch(/一次只调用当前步骤真正需要的工具/);
@@ -147,7 +151,7 @@ describe("buildSystemPrompt —— 工具使用原则（只写规矩，不列清
   });
 
   it("⭐ 不再逐条介绍工具（那些内容在 tools 定义里）", () => {
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     // 曾经的形状是 `- 工具名（它能干什么）`；下面这些是**纯介绍**，已删
     expect(prompt).not.toContain("你可以调用这些工具");
     expect(prompt).not.toMatch(/- list_files（/);
@@ -167,7 +171,11 @@ describe("buildSystemPrompt —— 工具使用原则（只写规矩，不列清
       { name: "web_search", text: "只在确实需要最新信息时才用。" },
       { name: "todo_write", text: "全部完成时要收尾。" },
     ];
-    const prompt = buildSystemPrompt(FIXED, "", guidelines);
+    const prompt = buildSystemPrompt({
+      now: FIXED,
+      skillCatalog: "",
+      toolGuidelines: guidelines,
+    });
     const rendered = prompt
       .split("\n")
       .filter((line) => /^- [a-z][a-z_]*：/.test(line));
@@ -190,7 +198,7 @@ describe("buildSystemPrompt —— 工具使用原则（只写规矩，不列清
     // ⚠️ 为什么要一起把**清单**传空：`## 技能` 那一节开头有一句「先用 `skill` 工具加载它」，
     // 它是**跟清单同条件**出现的（空清单 → 整节省略，C8 T3 定的），属于清单自己的一部分，
     // 不是"手写规矩"（理由写在 `lib/skill` 那句旁边）。传空清单把它排除在外。
-    const prompt = buildSystemPrompt(FIXED, "");
+    const prompt = buildSystemPrompt({ now: FIXED, skillCatalog: "" });
     const toolNames = createToolRegistry(
       { workspaceRoot: process.cwd(), skillsRoots: [process.cwd()] },
       {},
@@ -219,13 +227,13 @@ describe("buildSystemPrompt —— 工具使用原则（只写规矩，不列清
 
 describe("buildSystemPrompt —— 什么时候必须联网", () => {
   it("有「信息会随时间变」的判据 + 那条 10% 阈值", () => {
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     expect(prompt).toMatch(/随时间|会变|过期/);
     expect(prompt).toContain("10%");
   });
 
   it("列出必须联网的场景（新闻 / 价格 / 法律 / 人物）", () => {
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     expect(prompt).toMatch(/新闻/);
     expect(prompt).toMatch(/价格/);
     expect(prompt).toMatch(/法律|规章|标准/);
@@ -233,13 +241,13 @@ describe("buildSystemPrompt —— 什么时候必须联网", () => {
   });
 
   it("有「拿不准就倾向于查」的兜底（codex 反复强调的那句）", () => {
-    expect(buildSystemPrompt(FIXED)).toMatch(/拿不准[\s\S]*倾向/);
+    expect(buildSystemPrompt({ now: FIXED })).toMatch(/拿不准[\s\S]*倾向/);
   });
 
   it("⭐ 把相对时间和「当前时间」挂钩（上一个 bug 的直接防线）", () => {
     // 只有「现在是 2026-09-14」还不够——必须同时说"别用训练数据里的年份"，
     // 否则模型会把两者当成互不相关的两段信息
-    expect(buildSystemPrompt(FIXED)).toMatch(
+    expect(buildSystemPrompt({ now: FIXED })).toMatch(
       /训练数据里的年份|不要用.*训练数据/,
     );
   });
@@ -247,15 +255,15 @@ describe("buildSystemPrompt —— 什么时候必须联网", () => {
 
 describe("buildSystemPrompt —— 引用规范", () => {
   it("要求链接贴近支撑它的那句话，不许全堆在末尾", () => {
-    expect(buildSystemPrompt(FIXED)).toMatch(/附近/);
+    expect(buildSystemPrompt({ now: FIXED })).toMatch(/附近/);
   });
 
   it("不许只贴裸 URL", () => {
-    expect(buildSystemPrompt(FIXED)).toMatch(/裸 ?URL/);
+    expect(buildSystemPrompt({ now: FIXED })).toMatch(/裸 ?URL/);
   });
 
   it("不要大段逐字照搬", () => {
-    expect(buildSystemPrompt(FIXED)).toMatch(/逐字|照搬|概括/);
+    expect(buildSystemPrompt({ now: FIXED })).toMatch(/逐字|照搬|概括/);
   });
 });
 
@@ -272,7 +280,7 @@ describe("buildSystemPrompt —— 不搬 codex 的产品机制", () => {
     //   reddit 版权例外、screenshot/finance/weather 命令，都是它的服务端才有的
     // 没有这条，"以后顺手把整段 description 粘过来"就没人拦得住——
     // 而那种抄法正是「抄机器」那一档，删都难删（看起来更专业）。
-    const prompt = buildSystemPrompt(FIXED);
+    const prompt = buildSystemPrompt({ now: FIXED });
     for (const codexOnly of [
       "wordlim",
       "ref_id",
@@ -300,7 +308,7 @@ describe("buildSystemPrompt —— 技能清单", () => {
   it("清单作为独立一节进提示词（模型据此知道有哪些技能）", () => {
     const catalog =
       "以下技能可用。开始任务前先用 `skill` 工具加载。\n\n- `code-review`: 两轴评审";
-    const prompt = buildSystemPrompt(FIXED, catalog);
+    const prompt = buildSystemPrompt({ now: FIXED, skillCatalog: catalog });
 
     expect(prompt).toContain("## 技能");
     expect(prompt).toContain("- `code-review`: 两轴评审");
@@ -309,9 +317,13 @@ describe("buildSystemPrompt —— 技能清单", () => {
 
   it("⭐ 空清单（或纯空白）→ 这一节整节不出现，不留空标题", () => {
     // 不传 = 老调用点的行为不变；传空串 = 这台机器没装技能
-    expect(buildSystemPrompt(FIXED)).not.toContain("## 技能");
-    expect(buildSystemPrompt(FIXED, "")).not.toContain("## 技能");
-    expect(buildSystemPrompt(FIXED, "   \n  ")).not.toContain("## 技能");
+    expect(buildSystemPrompt({ now: FIXED })).not.toContain("## 技能");
+    expect(buildSystemPrompt({ now: FIXED, skillCatalog: "" })).not.toContain(
+      "## 技能",
+    );
+    expect(
+      buildSystemPrompt({ now: FIXED, skillCatalog: "   \n  " }),
+    ).not.toContain("## 技能");
   });
 
   it("清单原文逐字进提示词（不转义、不截断）", () => {
@@ -319,12 +331,14 @@ describe("buildSystemPrompt —— 技能清单", () => {
     // 而技能名正是模型要原样回传的东西（`skill({"name":"code-review"})`）。
     const catalog =
       '以下技能可用。\n\n- `code-review`: a & b <c> "d" 的评审流程';
-    expect(buildSystemPrompt(FIXED, catalog)).toContain(catalog);
+    expect(buildSystemPrompt({ now: FIXED, skillCatalog: catalog })).toContain(
+      catalog,
+    );
   });
 
   it("清单变了 → 提示词跟着变（说明它真是参数，不是常量）", () => {
-    expect(buildSystemPrompt(FIXED, "- `a`: A")).not.toBe(
-      buildSystemPrompt(FIXED, "- `b`: B"),
-    );
+    expect(
+      buildSystemPrompt({ now: FIXED, skillCatalog: "- `a`: A" }),
+    ).not.toBe(buildSystemPrompt({ now: FIXED, skillCatalog: "- `b`: B" }));
   });
 });

@@ -62,24 +62,47 @@ export function formatCurrentDate(
 }
 
 /**
+ * `buildSystemPrompt` 的输入。
+ *
+ * ⚠️ **为什么是对象而不是位置参数**（2026-11-30 B10 开工时改的）：它原本是三个位置参数
+ * （`now` / `skillCatalog` / `toolGuidelines`），而 `eslint.config.mjs:60` 的
+ * `max-params: ["error", { max: 3 }]` 让**第 4 个参数写不进去**。`AGENTS.md` 第 2 条
+ * 明令：报错时改成对象，不许 `eslint-disable`、不许塞进数组。
+ * 顺带治好的老毛病：三个参数里两个是"看起来都能省"的可选值，调用点
+ * `buildSystemPrompt(FIXED, "", guidelines)` 那个空串——读者得数到第三个位置才知道它是什么。
+ */
+export type BuildSystemPromptInput = {
+  /**
+   * 用于渲染"当前日期"的时刻（注入是为了可测：固定时刻断言输出）。
+   * 缺省 = 现在。
+   */
+  now?: Date;
+  /**
+   * 技能清单，由调用方算好传进来
+   * （`buildSkillCatalog(loadSkills(技能根).skills)`）。**空串 = 这台机器没装技能
+   * ⇒ 整节省略**（宁可没有这一节，也不留一个空标题：空标题会让模型以为"有技能
+   * 但没列出来"，然后去猜名字）。
+   *
+   *   ⭐ 为什么清单是**参数**、这一层不自己去读文件：① 保持纯函数（固定字符串进、
+   *   固定字符串出，好测）② "技能根在哪"由调用方决定 —— 将来它按工作区变的时候，
+   *   这里一行都不用动。清单的**生成规则**（只含 model-invocable、markdown 形态）
+   *   在 `lib/skill`，那里有它自己的单测。
+   */
+  skillCatalog?: string;
+  /** 各工具自己声明的规矩（`ToolRegistry.guidelines()` 收集），渲染成 `- 工具名：…` */
+  toolGuidelines?: Array<{ name: string; text: string }>;
+};
+
+/**
  * 组装本次请求的系统提示词。
  *
- * @param now - 用于渲染"当前日期"的时刻（注入是为了可测：固定时刻断言输出）
- * @param skillCatalog - 技能清单，由调用方算好传进来
- *   （`buildSkillCatalog(loadSkills(技能根).skills)`）。**空串 = 这台机器没装技能
- *   ⇒ 整节省略**（宁可没有这一节，也不留一个空标题：空标题会让模型以为"有技能
- *   但没列出来"，然后去猜名字）。
- *
- *   ⭐ 为什么清单是**参数**、这一层不自己去读文件：① 保持纯函数（固定字符串进、
- *   固定字符串出，好测）② "技能根在哪"由调用方决定 —— 将来它按工作区变的时候，
- *   这里一行都不用动。清单的**生成规则**（只含 model-invocable、markdown 形态）
- *   在 `lib/skill`，那里有它自己的单测。
+ * ⚠️ 只收字符串、不碰文件系统 —— "根在哪"由装配点决定（理由同 `skillCatalog`）。
  */
-export function buildSystemPrompt(
-  now: Date = new Date(),
+export function buildSystemPrompt({
+  now = new Date(),
   skillCatalog = "",
-  toolGuidelines: Array<{ name: string; text: string }> = [],
-): string {
+  toolGuidelines = [],
+}: BuildSystemPromptInput = {}): string {
   // 有技能才有"技能"这一节（没有就整节省略，见函数注释：不留空标题）
   const hasSkills = skillCatalog.trim() !== "";
   return [

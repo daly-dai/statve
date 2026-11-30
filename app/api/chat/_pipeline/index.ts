@@ -136,11 +136,11 @@ export async function runPipeline(params: RunPipelineParams) {
   //   - 时间：每请求现取（模型需要知道"现在"，否则把训练截止当今年 —— 2026-09-14 真机 bug）
   //   - 技能清单：用上面那份 `skills`（**同一遍扫描**，不为了提示词再扫一次）
   //   - 工具规矩：各工具自己声明、注册表收集（文本住工具文件，不住提示词 —— 见 C34 判据）
-  const systemPrompt = buildSystemPrompt(
-    undefined, // now 走默认（注入时刻只是为了可测）
-    buildSkillCatalog(skills, diagnostics),
-    toolRegistry.guidelines(),
-  );
+  const systemPrompt = buildSystemPrompt({
+    // now 走默认（注入时刻只是为了可测）
+    skillCatalog: buildSkillCatalog(skills, diagnostics),
+    toolGuidelines: toolRegistry.guidelines(),
+  });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
   const result = await runAgentLoop({
