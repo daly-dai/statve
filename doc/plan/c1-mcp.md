@@ -1312,6 +1312,44 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 - **不订阅 `listChanged`** ⇒ 长连期间 server 换了工具，要等下一次重连才更新。
 - `callTool` 在 `idle` 时**会等**一次握手（模型已经在调用了，等是合理的）；`snapshot()` 永远不等。
 
+**真连接已接上（`lib/mcp/manager/stdio/`，2026-12-01）** —— 5 条**真机**测试（起真进程，不是 mock）：
+
+- 官方 `Client` + `StdioClientTransport` 接线；分帧 / 版本协商 / 编解码都不在我们这。
+- ⚠️ **`env` 必须合并 `getDefaultEnvironment()`**：只传配置里的 `env` 会把 `PATH` 一起丢掉 ⇒ 连 `npx` / `node` 都找不到（这是个会静默失败、极难查的坑）。
+- `stderr: "pipe"` **只为诊断**（握手失败时把最后 2KB 贴进错误里，进 `lastError` → 读数），**不进模型上下文**。
+- 关闭信号用官方 `client.onclose`：它只说"关了"、不给原因 ⇒ 我们自己记"是我们关的还是进程没了"，翻译成人话交给 manager。
+- 夹具 `fixture-server.mjs`：手写 JSON-RPC over stdio 的最小 server（`initialize` / `tools/list` / `tools/call` / `ping`），既当测试夹具，也当**手写配置时的 hello-world**（先用它确认链路通，再接真 server）。
+- 最后一条测试把 **manager + 真连接**接起来跑通（懒连接 → `ready` → 调通）—— 单独测连接、单独测状态机都不算"基座能跑"。
+
+**进程树：会不会留孤儿（2026-12-01 复核，结论修正）**
+
+- **源码证据**：官方 `close()` 只做三件事 —— `stdin.end()` → 对**直接子进程** `kill(SIGTERM)` → 还在就 `kill(SIGKILL)`（`@modelcontextprotocol/client/dist/stdio.mjs:181-205`）。**没有 `taskkill /t`，不负责杀进程树。**
+- **本机实测**（两轮 + 一次对照）：官方连接 `close()` 之后，server 起的**孙进程**没有残留；纯 node 父子对照同样没有残留。但同机用 `Start-Process` 起的进程**能跨命令存活** ⇒ 宿主不会清理残留 ⇒ "孙进程跟着父亲一起死"是**本机/宿主的行为**，**不能推广到用户机器**。
+- ⇒ 所以不能说"已验证不会留孤儿"。**决定已拍（2026-12-01）：补。** 实现方式见下。**
+
+**已实现：先杀树、再关连接**（`killProcessTree`，2026-12-01）
+
+- `connection.close()` 现在先 `taskkill /pid <pid> /t /f`（仅 Windows），再走官方的 `stdin.end()` + kill。
+- **为什么"先"**：那一刻 pid 还没被回收 ⇒ **不存在误杀别的进程**的可能；反过来先 close 再杀，pid 可能已经被系统复用。
+- 非 Windows / pid 无效 ⇒ 直接返回 `false`，官方那条路仍是兜底（不抛、不影响关闭流程）。
+- 测试：`it.skipIf(win32)` 起一对真父子进程，验证 `taskkill /t` 把**父 + 孙**一起杀掉（只杀第一层会留孤儿）；另有一条"pid 无效不抛"。
+
+**真机记录：官方 `server-filesystem`（2026-12-01）** —— 用我们自己的 `manager` + 真传输跑的：
+
+| 观察到的 | 值 |
+|---|---|
+| 工具数 | **14 把**（`read_file` / `read_text_file` / `write_file` / `edit_file` / `list_directory` / `search_files` / …） |
+| 调 `list_allowed_directories` | `ok:true`，返回 `Allowed directories:\nE:\work-space\statve` |
+| 调 `list_directory` | `ok:true`，内容块是 `[DIR] … / [FILE] …` 的纯文本 |
+| 进程树 | 直接子进程 = `npx`，下面是 `conhost → node → cmd → node` 的**四层**链 |
+| `close()` 之后 | 整棵树 **0 残留** |
+
+三条只有真机才看得出的结论：
+
+1. **真 server 的工具名和我们的内置工具撞名**（`read_file` / `write_file` / `edit_file` 全都有）⇒ **前缀 `mcp__fs__` 救了我们**，这是 6.9-2 的实证（不撞内置工具不是理论推演）。
+2. **真 schema 带 `$schema: "https://json-schema.org/draft/2020-12/schema"`** ⇒ 它每个工具都白占一截提示词；适配层要么丢掉、要么留着（`$schema` 对模型选工具没信息量，倾向丢）。
+3. 进程树 0 残留**不是官方的功劳**（源码只 kill 直接子进程）—— 这是 Windows 上 conhost / 宿主的连带效应。所以上一条那个 `taskkill /t` 的决定**仍然要拍**：别的机器/别的宿主不保证同样结果。
+
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 
 > **这一节干什么用**：给 **6.9-3（安装同意）** 和 **6.9-9（配置住哪）** 提供一手依据；顺带回答"**我们拿到的 MCP 服务到底是什么形态**"。
