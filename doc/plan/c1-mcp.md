@@ -63,7 +63,7 @@
 | **6** | `/mcp` 命令 + 安装同意框 + 未授权提醒 + 读数（`app/` 层） | 图外，最后接；**先出静态 demo**（11.8） |
 | **7** | **B5/E5**（把「要不要问人」搬进工具自己的声明） | 动红线 ⇒ 单独走「精读 pi → 对比 → 展示 → 拍板」 |
 
-**进度**：第 0 步已完成（`lib/mcp/naming/index.ts`，18 条单测）；第 1 步已完成（`lib/mcp/config/index.ts`，19 条单测，形状见 **9.5**）；**第 2 步已完成**（`lib/mcp/manager/index.ts`，22 条单测 + **真连接 7 条真机**，见 **9.7**）；第 3 步的补丁已完成（4 条单测）；**第 4 步已完成**（`lib/mcp/tools/index.ts`，16 条单测 + 真机 e2e，见 **9.8**）。
+**进度**：第 0 步已完成（`lib/mcp/naming/index.ts`，18 条单测）；第 1 步已完成（`lib/mcp/config/index.ts`，19 条单测，形状见 **9.5**）；**第 2 步已完成**（`lib/mcp/manager/index.ts`，22 条单测 + **真连接 7 条真机**，见 **9.7**）；第 3 步的补丁已完成（4 条单测）；**第 4 步已完成**（`lib/mcp/tools/index.ts`，16 条单测 + 真机 e2e，见 **9.8**）；**第 5 步已完成**（检索 / `tool_search` / 激活重放 + 宿主 + 装配点，见 **9.9 / 9.10**，真机链路已跑通）。
 
 ---
 
@@ -1368,6 +1368,53 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 **`$schema` 丢掉（实测值）**：官方 `server-filesystem` 的 14 把工具都带 `$schema: "https://json-schema.org/draft/2020-12/schema"`，全部丢掉省 **812 字节**；14 把工具的完整定义（名 + 描述 + 参数）序列化后 **7,356 字节 ≈ 7 KB**（≈525 B/把，比我们内置的 614 B/把还瘦）。
 
 **真机 e2e（同一个临时用例跑出来的，跑完即删）**：真实 `npx ... server-filesystem` → manager → 适配层，产出 **14 把 `mcp__fs__*`、0 个 problem**；`mcp__fs__list_directory` 真调成功（结果是目录清单文本）；路径不存在时抛 `[MCP 工具报错：fs/list_directory] Access denied - path outside allowed directories…`（失败路径也验了）。
+
+### 9.9 分级暴露（已落地三块 · 2026-12-01）
+
+| 块 | 文件 | 干了什么 |
+|---|---|---|
+| **检索索引** | `lib/mcp/search/index.ts`（14 条单测） | Okapi BM25（k1=1.5 / b=0.75）+ **NAME_WEIGHT 3**（名字里的词比描述里值钱）；`buildIndex` / `searchTools` / `listByServer` / `serversOf` 全是纯函数 |
+| **`tool_search`** | `lib/tools/tool-search/index.ts`（9 条单测） | 一个工具两副面孔：`{query}` → ≤8 条「名字 · 一行描述」；`{server}` → 那台的全部工具**名**（名字 ≈4KB / 带描述 ≈120KB，6.11 的算术） |
+| **激活重放** | `lib/mcp/activation/index.ts`（9 条单测） | 从 `messages` 扫 `[activated: …]` 得到"这一代该给模型哪些工具"；**不新增持久化** |
+
+六个设计细节（都是改了就出事的）：
+
+1. **确定性**：同分按名字升序排 —— 候选顺序抖了，模型选的工具就抖，提示词跟着抖（缓存）。
+2. **中文召回不了英文名**：单测里有一条**故意钉住**它（`searchTools(index, "读文件")` 必须返回空）—— 哪天有人加"中文友好"的魔法，这条会红，逼他重新想。真实链路是模型自己把查询写成英文关键词。
+3. **落空时要给退路**：`tool_search` 返回「换英文关键词 / 用 server 列举」+ 现有 server 清单，而不是干巴巴一句"没找到"。
+4. **空结果不加标记**：`[activated: ]` 会被重放层误读成"把之前的激活全取消"，而实际情况是"什么都没找到"。
+5. **只认 `role === "toolResult"` 的消息**：用户消息里打一行 `[activated: …]` 不该让工具凭空出现（注入面最小化）。
+6. **`pickActivated` 顺着候选池过**：候选池本身已按公开名排好序 ⇒ 激活后的顺序稳定。
+
+**已知失败形态（写进能力声明）**：历史被上下文压缩吃掉之后，激活集会缩水 ⇒ 模型得重新搜一次。**自愈，但要说出来。**
+
+⚠️ **还没接**：装配点（`app/api/chat/_pipeline/tools.ts:28`）还没把这三块串起来 —— 现在它们各自可测、但模型还看不到 `tool_search`。这是第 5 步的最后一步，也是第一次让 MCP 工具真正进对话。
+
+### 9.10 装配点（已接 · 2026-12-01）
+
+**两块新东西 + 两处接线：**
+
+| 文件 | 干什么 |
+|---|---|
+| `lib/mcp/approvals/index.ts`（15 条单测） | "这台 server 人批准过"的记档：`<数据根>/mcp-approvals.json`；**指纹绑 `command + args + env + cwd`**（改一个参数就回到待批准 —— 否则同意框白做）；**坏文件按"没批准"处理**（宁可多问） |
+| `lib/mcp/runtime/index.ts`（8 条单测） | 宿主：配置与记档**进程级只读一次**、连接懒建、每请求算这一代给哪些工具；单例挂 **`globalThis`**（Next dev 热重载会重新执行模块，挂模块变量会让旧 manager 的子进程失联、收不干净） |
+| `lib/mcp/prompt/index.ts`（5 条单测） | 提示词那一节：**没有可用 server ⇒ 返回空串**（提示词与没接 MCP 时逐字节相同 ⇒ 不废缓存）；每台一行 250 字符上限、整节 4096 |
+| `_pipeline/index.ts` + `_pipeline/prompt/index.ts` | 两处接线：① 注册这一代的工具 ② 拼进提示词 |
+
+**真机装配验收**（临时用例跑完即删，真实 `server-filesystem`）：
+
+| 步骤 | 观察到的 |
+|---|---|
+| 没批准时 | 工具列表 **0 把**、`state=pending`（安全边界） |
+| `approve("fs")` | 记档落盘 → 连接 → `connected`，读数 `{state:"ready", toolCount:14, approved:true}` |
+| 连上但没搜过 | 只给 **`tool_search`**（MCP 工具一把都不给 —— deferred 生效） |
+| `tool_search` 查 `list directory` | 返回 **8 条**候选 |
+| 下一轮（带激活标记） | `mcp__fs__list_directory` **真的进了 tools** |
+| 直接执行它 | 真调成功，输出带"不可信"提示 + 真实目录内容（含 `AGENTS.md`） |
+
+⇒ **"配一段 JSON → 模型自己搜 → 调通"整条链在基座上跑通了。**
+
+**还差（第 6 步）**：`/mcp` 命令 + 安装同意框 + 未授权提醒 + 读数面板。现在批准只能由代码调 `host.approve()`，**用户还没有入口**。
 
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 
