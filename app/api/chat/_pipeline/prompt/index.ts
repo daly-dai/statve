@@ -112,6 +112,14 @@ export type BuildSystemPromptInput = {
    * 标题 `## 工作区说明` 本身留在这里加，和 `## 技能` 同一个先例。
    */
   workspaceMemory?: string;
+  /**
+   * MCP server 那一节（正文由 `lib/mcp/prompt` 渲染，含 `## 可用的 MCP server` 标题）。
+   * **空串 = 这一节不出现** —— 没配 MCP 时提示词与以前逐字节相同（缓存友好）。
+   *
+   * 为什么整节由 lib 侧渲染：两条上限（每行 250 / 整节 4096）住在渲染器里，
+   * 提示词文件只负责"放哪"。判据同 `workspaceMemory`：文案跟着常量走。
+   */
+  mcpServers?: string;
 };
 
 /**
@@ -125,6 +133,7 @@ export function buildSystemPrompt({
   skillCatalog = "",
   toolGuidelines = [],
   workspaceMemory = "",
+  mcpServers = "",
 }: BuildSystemPromptInput = {}): string {
   // 有技能才有"技能"这一节（没有就整节省略，见函数注释：不留空标题）
   const hasSkills = skillCatalog.trim() !== "";
@@ -200,5 +209,6 @@ export function buildSystemPrompt({
     // 一次改动废掉的越少；而 AGENTS.md 正是我们改得最勤的文件之一。
     // 缺席时严格不产出任何字符（空串 ⇒ 这一整节消失 ⇒ 输出与没有本功能时逐字节相同）。
     ...(workspaceMemory ? ["", "## 工作区说明", workspaceMemory] : []),
+    ...(mcpServers ? ["", mcpServers] : []),
   ].join("\n");
 }

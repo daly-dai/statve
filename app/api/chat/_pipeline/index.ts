@@ -39,6 +39,8 @@ import {
 import type { StreamFrame } from "./frames";
 import { buildSystemPrompt } from "./prompt";
 import { createPipelineTools } from "./tools";
+import { getMcpHost } from "@/lib/mcp/runtime";
+import { renderMcpServersSection } from "@/lib/mcp/prompt";
 import { maybeCompact } from "./compact";
 import { computeContextPressure } from "./context";
 
@@ -133,6 +135,13 @@ export async function runPipeline(params: RunPipelineParams) {
     send,
   });
 
+  // 1e-2) MCP：把这一代该给模型的工具注册进去。
+  //   一次做完三件事：① 从 messages 重放激活记录 ② 决定要不要注册 tool_search
+  //   ③ 顺手拿到每台 server 的状态与工具数（提示词那一节要用）。
+  //   ⚠️ 没有配置 / 没批准 / 没连上时它返回空数组 —— 行为与没有 MCP 时一致。
+  const mcp = getMcpHost().toolsForRequest(context);
+  for (const tool of mcp.tools) toolRegistry.register(tool);
+
   // 1f) 系统提示词的**唯一装配点**（C34，2026-09-16 从 route.ts 搬来）。
   //     为什么搬：提示词有三个输入，其中"各工具专属的规矩"来自 `toolRegistry.guidelines()`
   //     —— 而注册表是在这一层建的。放在 route.ts 就只能装两个，第三个没地方来。
@@ -156,6 +165,7 @@ export async function runPipeline(params: RunPipelineParams) {
     skillCatalog: buildSkillCatalog(skills, diagnostics),
     toolGuidelines: toolRegistry.guidelines(),
     workspaceMemory,
+    mcpServers: renderMcpServersSection(mcp.servers),
   });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
