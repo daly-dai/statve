@@ -63,7 +63,7 @@
 | **6** | `/mcp` 命令 + 安装同意框 + 未授权提醒 + 读数（`app/` 层） | 图外，最后接；**先出静态 demo**（11.8） |
 | **7** | **B5/E5**（把「要不要问人」搬进工具自己的声明） | 动红线 ⇒ 单独走「精读 pi → 对比 → 展示 → 拍板」 |
 
-**进度**：第 0 步已完成（`lib/mcp/naming/index.ts`，18 条单测）；第 1 步已完成（`lib/mcp/config/index.ts`，19 条单测，形状见 **9.5**）；**第 2 步已完成**（`lib/mcp/manager/index.ts`，21 条单测，见 **9.7**）；第 3 步的补丁已完成（4 条单测）。
+**进度**：第 0 步已完成（`lib/mcp/naming/index.ts`，18 条单测）；第 1 步已完成（`lib/mcp/config/index.ts`，19 条单测，形状见 **9.5**）；**第 2 步已完成**（`lib/mcp/manager/index.ts`，22 条单测 + **真连接 7 条真机**，见 **9.7**）；第 3 步的补丁已完成（4 条单测）；**第 4 步已完成**（`lib/mcp/tools/index.ts`，16 条单测 + 真机 e2e，见 **9.8**）。
 
 ---
 
@@ -731,8 +731,8 @@ maxTurns · beforeToolCall · onEvent · signal · onToolOutput
 ### 6.7 输出与错误
 
 - 结果：text 块按序拼接；`structuredContent` → JSON 文本；image / audio / resource_link / 嵌入 resource **第一版降级成一行说明**（不做附件）
-- `isError: true` → **正常返回 `ToolResult`（人话 + 标记），不抛异常**（抄 codex，与我们 C36 同形）：文本里带 `[MCP 工具报错：<server>/<tool>]`
-- 超限：**复用** `lib/tools/shared` 的 `truncate`；外部内容提示复用同文件的 `EXTERNAL_CONTENT_NOTICE`；⛔ **不顺手做 `C44`**
+- `isError: true` → ⚠️ **2026-12-01 改判：抛错**（原写"正常返回 + 标记、不抛异常"）。理由：本项目**所有**工具都是"失败 = 抛错"，引擎会把抛错包成 `isError` 的 toolResult 回给模型 —— 对模型而言形状一样，但对内多一条 `isError` 信号、也少一套"有时抛有时不抛"的例外。改判记录见 **9.8**
+- 超限：**复用** `lib/tools/shared` 的 `truncate`（上限 50,000 字符）；外部内容提示**不复用** `EXTERNAL_CONTENT_NOTICE`（那句写的是"外部**网页**内容"，MCP 返回的不是网页）⇒ 见 **9.8**；⛔ **不顺手做 `C44`**
 - ⛔ 6.9-7：server 的 `instructions` **进不进系统提示词**（opencode / DSH 都进）—— 我倾向第一版**不进**（外部文本 = 注入面，规范也没要求）
 
 ### 6.8 第一版明确不做（写进能力声明）
@@ -1349,6 +1349,25 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 1. **真 server 的工具名和我们的内置工具撞名**（`read_file` / `write_file` / `edit_file` 全都有）⇒ **前缀 `mcp__fs__` 救了我们**，这是 6.9-2 的实证（不撞内置工具不是理论推演）。
 2. **真 schema 带 `$schema: "https://json-schema.org/draft/2020-12/schema"`** ⇒ 它每个工具都白占一截提示词；适配层要么丢掉、要么留着（`$schema` 对模型选工具没信息量，倾向丢）。
 3. 进程树 0 残留**不是官方的功劳**（源码只 kill 直接子进程）—— 这是 Windows 上 conhost / 宿主的连带效应。所以上一条那个 `taskkill /t` 的决定**仍然要拍**：别的机器/别的宿主不保证同样结果。
+
+### 9.8 适配层（已落地 · 2026-12-01）
+
+`lib/mcp/tools/index.ts` + 16 条单测。这是**唯一**知道 MCP 形状的地方（`inputSchema` / `content` 这类字段不许漏到别处）。
+
+| 判据 | 落地 |
+|---|---|
+| **公开名** | `mcp__<别名>__<原始名>`（`../naming`）；真机上 fs 的 `read_file` / `write_file` / `edit_file` 与内置同名 ⇒ **前缀就是唯一屏障**（6.9-2 的实证） |
+| **双名映射不反解** | (别名, 原始名) 用**闭包**带进每把工具的 `execute` 里；公开名只生成、不解析（含 hash 的名字本来也解析不出来） |
+| **清单不可信 ⇒ 整份拒收** | 同一份清单重复列同名工具 ⇒ 那一台整份不要；**公开名冲突 ⇒ 整代归零**（绝不给半个工具集） |
+| **内容投影** | text 拼段；image / audio / resource_link / 嵌入 resource **降级成一行说明**；不认识的块也给一行（静默丢掉最糟） |
+| **有上限** | 50,000 字符（远端谁都能写，不能无限进上下文） |
+| **外部内容提示** | 新增 `MCP_CONTENT_NOTICE`，**不复用** `shared` 那句 —— 那句写的是"外部**网页**内容"，而 MCP 返回的是数据库行 / 日志 / 文件清单（真机看到 `list_directory` 顶着"网页"二字才发现） |
+| **失败** | **抛错**（见 6.7 的 2026-12-01 改判），消息带 `[MCP 工具报错：<别名>/<原始名>]` 便于在轨迹里定位 |
+| **顺序** | 按公开名排序 —— 稳定就不会抖掉前缀缓存 |
+
+**`$schema` 丢掉（实测值）**：官方 `server-filesystem` 的 14 把工具都带 `$schema: "https://json-schema.org/draft/2020-12/schema"`，全部丢掉省 **812 字节**；14 把工具的完整定义（名 + 描述 + 参数）序列化后 **7,356 字节 ≈ 7 KB**（≈525 B/把，比我们内置的 614 B/把还瘦）。
+
+**真机 e2e（同一个临时用例跑出来的，跑完即删）**：真实 `npx ... server-filesystem` → manager → 适配层，产出 **14 把 `mcp__fs__*`、0 个 problem**；`mcp__fs__list_directory` 真调成功（结果是目录清单文本）；路径不存在时抛 `[MCP 工具报错：fs/list_directory] Access denied - path outside allowed directories…`（失败路径也验了）。
 
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 
