@@ -13,8 +13,19 @@
 //     之后**任何**路径的写都不再问 —— 而人当时看的是那一个路径。
 //   - 所以这里只保留一条：**每一次都要问**。想整轮不被打断，用页面上的审批模式
 //     切到 YOLO（运行时状态，重启恢复 —— 不写盘、不留痕）。
+//
+// ⭐ 2026-12-01（C1）：加了「MCP 工具一律弹框」这一条 —— 不是偏好，是实证。
+//   下面 `TOOLS_NEEDING_CONFIRM` 是**写死的名字白名单**，而 MCP 工具的名字来自
+//   外部 server（`mcp__<别名>__<原始名>`，见 `lib/mcp/naming`）—— **表里永远
+//   不会有它** ⇒ 它必然落到最后那句兜底 `return { action: "allow" }`
+//   ⇒ **远端工具一次都不问，直接执行**。这是接上 MCP 第一天就存在的洞。
+//   ⚠️ 这一条是**补丁**（方案 A）：正解是把「要不要问人」搬进每个工具自己的
+//   声明（池子 B5 的 E5 那一半，动红线 `lib/agent/index.ts`）；E5 落地当天
+//   删掉这里的 `isMcpToolName` 分支，规则就只剩一处。
+//   ⇒ 判据：**动态来源的工具，不能靠静态名单把关。**
 // ============================================================
 
+import { isMcpToolName } from "@/lib/mcp/naming";
 import { classifyEscape } from "@/lib/permission/tool-escape";
 import type { ToolCallContent } from "@/lib/types";
 import type { ToolDecision } from "@/lib/agent";
@@ -84,9 +95,11 @@ export function decideToolCall(
   }
 
   // --- 分级模式（抄 pi defaultProjectTrust / CodeWhale approval_mode）---
-  const needsConfirm = (TOOLS_NEEDING_CONFIRM as readonly string[]).includes(
-    call.name,
-  );
+  // MCP 工具**不能**靠下面那张表判：名字来自外部 server，表里永远没有它。
+  // 不做这一条，远端工具会一路滑到文件末尾的兜底 `allow`（见文件头 2026-12-01）。
+  const needsConfirm =
+    (TOOLS_NEEDING_CONFIRM as readonly string[]).includes(call.name) ||
+    isMcpToolName(call.name);
   const approvalMode = ctx.getApprovalMode();
   if (approvalMode === "bypass") {
     // YOLO：除硬性策略外全部放行（没有"人机确认"过程，不记日志）

@@ -136,6 +136,46 @@ describe("decideToolCall —— bash 不再做静态分析", () => {
   });
 });
 
+// ============================================================
+// MCP（C1 · 2026-12-01）：名字来自外部 server ⇒ 静态名单管不到 ⇒ 一律弹框
+// ============================================================
+// 这条洞的形状：名单是写死的，MCP 工具名是运行期从 `tools/list` 来的
+// （`mcp__<别名>__<原始名>`）⇒ 永远对不上名单 ⇒ 滑到文件末尾的兜底 allow。
+// 2026-12-01 定为「先打补丁」（方案 A），真正的解法是池子 B5 的 E5。
+describe("decideToolCall —— MCP 工具不被兜底放行", () => {
+  it("suggest：`mcp__` 前缀 → request（补丁前这里是 allow）", () => {
+    // 真实状态：接上任何一个 server，它的写操作工具就长这样
+    // （github 的 create_issue、filesystem 的 write_file……）。
+    expect(
+      decideToolCall(call("mcp__github__create_issue"), ctx()).action,
+    ).toBe("request");
+  });
+
+  it("对照：同一把工具**去掉前缀** → allow（证明拦的是前缀，不是恒拦）", () => {
+    // 这条同时把「洞为什么存在」钉成可执行的描述：兜底 allow 还在，
+    // 只是 `mcp__` 前缀不再走它。
+    expect(decideToolCall(call("create_issue"), ctx()).action).toBe("allow");
+  });
+
+  it("never 模式 + MCP 工具 → block（MCP 不是 never 的例外）", () => {
+    expect(
+      decideToolCall(
+        call("mcp__github__create_issue"),
+        ctx({ getApprovalMode: () => "never" }),
+      ).action,
+    ).toBe("block");
+  });
+
+  it("bypass（YOLO）+ MCP 工具 → allow（模式是唯一的「别再问」开关，MCP 不例外）", () => {
+    expect(
+      decideToolCall(
+        call("mcp__github__create_issue"),
+        ctx({ getApprovalMode: () => "bypass" }),
+      ).action,
+    ).toBe("allow");
+  });
+});
+
 describe("decideToolCall —— list_files 补默认参数", () => {
   it("list_files 无 path → rewrite 补 '.'", () => {
     const r = decideToolCall(call("list_files", {}), ctx());
