@@ -72,6 +72,8 @@ export type McpConnection = {
   close(): Promise<void> | void;
   /** 断线通知（进程退出 / 管道断）。不实现就只能等下一次调用报错才发现 */
   onClosed?(handler: (reason: string) => void): void;
+  /** 子进程 pid（诊断 / 清孤儿进程用；内存传输没有这个概念，所以可选） */
+  pid?(): number | null;
 };
 
 /** 留痕用的事件（读数 / 日志 / 轨迹都从这里接） */
