@@ -56,6 +56,17 @@ export async function createStdioConnection(
   const stderrTail = createStderrTail(transport);
   const client = new Client({ ...CLIENT_INFO }, { capabilities: {} });
 
+  /**
+   * ⚠️ spawn 失败（命令不存在 / 不是可执行文件）**不会**从 `connect()` 里给出
+   * 原因 —— 官方传输把它交给 `onerror`，而 `connect()` 只会得到一句
+   * "Connection closed"。用户看到的就成了"连不上，但不知道为什么"。
+   * 所以这里自己接住它，拼进下面那条错误里（冒烟 S4 抓到的问题）。
+   */
+  let transportError: string | undefined;
+  transport.onerror = (error) => {
+    transportError ??= messageOf(error);
+  };
+
   // 关闭信号：官方的 `client.onclose` 只是"关掉了"，不给原因 ⇒ 自己记是**谁**关的
   let closedByUs = false;
   let closedReason: string | undefined;
@@ -73,8 +84,10 @@ export async function createStdioConnection(
   } catch (error) {
     // 握手失败也要把进程收干净，否则会留孤儿
     await client.close().catch(() => undefined);
+    // 优先用传输层报的**具体**原因（ENOENT 之类），退回到 connect 的错误
+    const reason = transportError ?? messageOf(error);
     throw new Error(
-      `连不上 MCP server「${server.name}」：${messageOf(error)}${stderrTail.forError()}`,
+      `连不上 MCP server「${server.name}」：${reason}${stderrTail.forError()}`,
     );
   }
 

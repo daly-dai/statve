@@ -277,6 +277,64 @@ describe("createMcpHost —— 配置与批准", () => {
     }
   });
 
+  it("⭐ exposure=direct ⇒ 工具直接进 tools，不需要 tool_search（别静默当 deferred）", async () => {
+    // 场景来源：GroundAPI 那类 server 只有 9 把工具，`deferred` 反而多一轮检索。
+    // 配置里写 direct 就该直给 —— 静默当 deferred 会让配置变成一句空话。
+    const configPath = writeConfig({
+      fs: { ...serverBody(), exposure: "direct" },
+    });
+    const approvalsPath = approvalsFor(configPath);
+    const pre = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    approveOnDisk(approvalsPath, configPath, pre);
+    await pre.dispose();
+
+    const host = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+      const names = host.toolsForRequest([]).tools.map((tool) => tool.name);
+      expect(names).toEqual(["mcp__fs__read_file", "mcp__fs__write_file"]);
+      expect(names).not.toContain("tool_search");
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("默认 deferred ⇒ 只给 tool_search（两档行为必须不同）", async () => {
+    const configPath = writeConfig({ fs: serverBody() });
+    const approvalsPath = approvalsFor(configPath);
+    const pre = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    approveOnDisk(approvalsPath, configPath, pre);
+    await pre.dispose();
+
+    const host = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+      expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
+        "tool_search",
+      ]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
   it("配置里有坏 server ⇒ problems 带出来（不影响别的）", async () => {
     const configPath = writeConfig({
       broken: { args: ["-y", "x"] },

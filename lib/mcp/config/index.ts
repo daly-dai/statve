@@ -23,8 +23,6 @@
 // ============================================================
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { config } from "@/lib/config";
 import { MAX_SERVER_NAME_LENGTH, isValidServerName } from "../naming";
 
 /**
@@ -76,19 +74,15 @@ export type McpConfig = {
   problems: McpConfigProblem[];
 };
 
-/** 默认配置文件的位置：`<数据根>/mcp.json` */
-export function defaultMcpConfigPath(): string {
-  return join(config.paths.home, "mcp.json");
-}
-
 /**
  * 读并校验配置。
  *
- * @param filePath 默认 `~/.statve/mcp.json`；测试传临时文件（不读用户真配置）
+ * @param filePath **必传**。为什么不留默认值：默认值要用数据根（`~/.statve`），
+ *   而那个规则住在 `lib/config` —— 一 import 它，整个模块就绑上了 `@/` 别名，
+ *   于是 `scripts/mcp-approve.ts` 这类**裸 node 小工具**再也引不动它。
+ *   现在这一层是纯粹的"给路径、给结果"，默认路径由 `lib/mcp/runtime` 负责。
  */
-export function loadMcpConfig(
-  filePath: string = defaultMcpConfigPath(),
-): McpConfig {
+export function loadMcpConfig(filePath: string): McpConfig {
   const text = readConfigText(filePath);
   if (typeof text !== "string") return { servers: [], problems: text.problems };
 

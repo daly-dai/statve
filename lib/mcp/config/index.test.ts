@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultMcpConfigPath, loadMcpConfig } from ".";
+import { loadMcpConfig } from ".";
 
 let base = "";
 let seq = 0;
@@ -195,11 +195,5 @@ describe("loadMcpConfig —— 第一版不支持的形态要**说出来**", () 
     const result = loadMcpConfig(writeConfig(configWith(body)));
     expect(result.servers).toEqual([]);
     expect(result.problems[0].message).toMatch(new RegExp(expected));
-  });
-});
-
-describe("defaultMcpConfigPath —— 落点", () => {
-  it("落在数据根下的 mcp.json（STATVE_HOME 改了它跟着走）", () => {
-    expect(defaultMcpConfigPath()).toMatch(/mcp\.json$/);
   });
 });

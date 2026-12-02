@@ -14,8 +14,11 @@
 // 抓取过程都留在里面 —— 装配层不该知道 `connecting` 这种词。
 // ============================================================
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { RegisteredTool } from "../../tools/types";
 import { createToolSearchTool } from "../../tools/tool-search";
+import { config } from "../../config";
 import { collectActivatedNames, pickActivated } from "../activation";
 import {
   isApproved,
@@ -24,7 +27,6 @@ import {
   type Approvals,
 } from "../approvals";
 import {
-  defaultMcpConfigPath,
   loadMcpConfig,
   type McpConfigProblem,
   type McpServerConfig,
@@ -68,10 +70,14 @@ export type McpHost = {
   dispose(): Promise<void>;
 };
 
+/** 默认配置文件的位置：`<数据根>/mcp.json`（数据根规则住在 `lib/config`） */
+export function defaultMcpConfigPath(): string {
+  return join(config.paths.home, "mcp.json");
+}
+
 /** 记档文件的位置：与 `mcp.json` 同一层（`<数据根>/mcp-approvals.json`） */
 export function defaultApprovalsPath(): string {
-  const configPath = defaultMcpConfigPath();
-  return configPath.replace(/mcp\.json$/, "mcp-approvals.json");
+  return join(config.paths.home, "mcp-approvals.json");
 }
 
 /**
@@ -126,17 +132,32 @@ export function createMcpHost(options?: {
     });
     problems.push(...toolset.problems);
 
-    // MCP 工具一律 deferred（6.9-11）。`direct` 档留给"用户显式指定某台"，
-    // 第一版没有这条路径 —— 所以这里没有 direct 分支。
-    const activatedNames = collectActivatedNames(messages);
-    const activated = pickActivated(toolset.tools, activatedNames);
+    // MCP 工具**按每台的 exposure 分流**（6.9-11）：
+    //   · `direct`   —— 直接平铺进 tools（工具少的 server，省掉一次 tool_search）
+    //   · `deferred` —— 只给 tool_search，激活后才进 tools（工具多的 server）
+    // ⚠️ 别把 `direct` 静默当 `deferred`：那会让"我配了 direct 怎么还要搜"变成
+    //    查不到的谜 —— 和"不许静默降级成 direct"是同一条纪律的两面。
+    const directServers = new Set(
+      servers
+        .filter((server) => server.exposure === "direct")
+        .map((server) => server.name),
+    );
+    const directTools = toolset.tools.filter((tool) =>
+      directServers.has(serverOfPublicName(tool.name)),
+    );
+    const deferredTools = toolset.tools.filter(
+      (tool) => !directServers.has(serverOfPublicName(tool.name)),
+    );
 
-    const tools: RegisteredTool[] = [...activated];
-    if (toolset.tools.length > 0) {
+    const activatedNames = collectActivatedNames(messages);
+    const activated = pickActivated(deferredTools, activatedNames);
+
+    const tools: RegisteredTool[] = [...directTools, ...activated];
+    if (deferredTools.length > 0) {
       // 只有真有"要检索的工具"时才注册它 —— 否则提示词里多一把永远搜不到东西的工具
       tools.push(
         createToolSearchTool({
-          tools: toolset.tools.map((tool) => ({
+          tools: deferredTools.map((tool) => ({
             name: tool.name,
             description: tool.description,
             server: serverOfPublicName(tool.name),
@@ -185,26 +206,86 @@ function serverOfPublicName(publicName: string): string {
 }
 
 // --- 单例（挂 globalThis，见文件头） ---
+//
+// ⚠️ 2026-12-02 补：**配置改了要能生效**。第一版只在第一次调用时读配置 ——
+// 结果"改完 `mcp.json` 一点反应都没有，非得重启 dev server"，这是真机上
+// 亲手撞到的坑（改配置 → 接口还是空 → 以为代码坏了）。
+// 现在每次拿宿主都比对两个文件的 mtime：变了就丢掉旧的、按新配置重建。
+// 连接会因此断一次 —— 但配置都变了，本来就该重连。
+
 const GLOBAL_KEY = "__statveMcpHost";
 
-type HostGlobal = typeof globalThis & { [GLOBAL_KEY]?: McpHost };
+/** 一个宿主的槽位：宿主 + 它**创建时**看到的两个文件的修改时间 */
+type HostSlot = {
+  host: McpHost;
+  configStamp: number;
+  approvalsStamp: number;
+};
 
-/** 拿当前进程的宿主（第一次调用时按配置建连接管理器） */
-export function getMcpHost(): McpHost {
+type HostGlobal = typeof globalThis & { [GLOBAL_KEY]?: HostSlot | McpHost };
+
+/** 文件的 mtime（毫秒）；不存在给 0 —— 0 也是"一个状态"，能被比较出来 */
+function fileStamp(path: string): number {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 拿当前进程的宿主。**配置或记档一变就换一个新的**（旧的连接会被关掉）。
+ * 第一次调用时按配置建连接管理器。
+ */
+export function getMcpHost(options?: {
+  configPath?: string;
+  approvalsPath?: string;
+}): McpHost {
   const holder = globalThis as HostGlobal;
-  holder[GLOBAL_KEY] ??= createMcpHost({
+  const configPath = options?.configPath ?? defaultMcpConfigPath();
+  const approvalsPath = options?.approvalsPath ?? defaultApprovalsPath();
+  const configStamp = fileStamp(configPath);
+  const approvalsStamp = fileStamp(approvalsPath);
+
+  const existing = holder[GLOBAL_KEY];
+  const slot: HostSlot | undefined =
+    existing && typeof existing === "object" && "host" in existing
+      ? (existing as HostSlot)
+      : undefined;
+
+  if (
+    slot &&
+    slot.configStamp === configStamp &&
+    slot.approvalsStamp === approvalsStamp
+  ) {
+    return slot.host;
+  }
+
+  // 旧宿主（含上一版代码留下的"裸宿主"）先关掉，别让它留着子进程
+  if (existing) {
+    void (slot ? slot.host : (existing as McpHost)).dispose();
+  }
+
+  const host = createMcpHost({
+    configPath,
+    approvalsPath,
     // 日志一行一条：读数面板还没做（第 6 步），先让它能在 dev 终端里被看见
     onEvent: (event) =>
       console.log(`[mcp] ${event.kind} ${event.server} ${event.detail ?? ""}`),
   });
-  return holder[GLOBAL_KEY];
+  holder[GLOBAL_KEY] = { host, configStamp, approvalsStamp };
+  return host;
 }
 
 /** 丢掉宿主并关掉所有连接（测试 / dev 重载用） */
 export async function resetMcpHost(): Promise<void> {
   const holder = globalThis as HostGlobal;
-  const host = holder[GLOBAL_KEY];
-  if (!host) return;
+  const existing = holder[GLOBAL_KEY];
+  if (!existing) return;
   holder[GLOBAL_KEY] = undefined;
+  const host =
+    typeof existing === "object" && "host" in existing
+      ? (existing as HostSlot).host
+      : (existing as McpHost);
   await host.dispose();
 }

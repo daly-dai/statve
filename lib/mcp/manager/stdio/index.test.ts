@@ -94,12 +94,16 @@ describe("createStdioConnection —— 起真进程", () => {
     await expect(closed).resolves.toMatch(/退出|关闭|断开/);
   });
 
-  it("命令不存在 ⇒ 抛错并带上原因（不静默、不谎报成功）", async () => {
+  it("命令不存在 ⇒ 抛错并带上**具体**原因（不静默、不谎报成功）", async () => {
+    // 冒烟 S4 抓到过一个问题：官方会把 spawn 失败交给 onerror，而 connect()
+    // 只得到一句 "Connection closed" ⇒ 用户看不出是"命令不存在"。
     await expect(
       createStdioConnection(
         fixtureConfig({ command: "statve-no-such-command-xyz" }),
       ),
-    ).rejects.toThrow(/连不上 MCP server「fixture」/);
+    ).rejects.toThrow(
+      /连不上 MCP server「fixture」[\s\S]*(ENOENT|not found|spawn)/i,
+    );
   });
 
   it("和 manager 接起来：懒连接 → ready → 调通（装配点将来看到的就是这个组合）", async () => {
