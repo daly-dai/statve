@@ -6,6 +6,7 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
+import { createToolRegistry } from "../../tools";
 import {
   MAX_PUBLIC_NAME_LENGTH,
   MCP_TOOL_PREFIX,
@@ -123,5 +124,20 @@ describe("isMcpToolName —— 审批层认前缀", () => {
     expect(isMcpToolName("read_file")).toBe(false);
     // 内置工具里没有以 mcp__ 开头的（刻意如此），这条钉住这个前提
     expect(isMcpToolName("mcp_x")).toBe(false);
+  });
+
+  it("A6：**每一个**内置工具名都不是 MCP 名（不是抽查一个）", () => {
+    // 为什么逐个断言：审批层靠这条区分"内置放行"和"MCP 必弹框"。
+    // 只验一个 `read_file` 的话，将来新增的内置工具若叫 `mcp_xxx`，
+    // 它会**悄悄**走 MCP 的审批分支 —— 而这里没有任何东西会红。
+    const registry = createToolRegistry(
+      { workspaceRoot: process.cwd(), skillsRoots: [process.cwd()] },
+      {},
+    );
+    const builtinNames = registry.definitions().map((def) => def.name);
+    expect(builtinNames.length).toBeGreaterThanOrEqual(14);
+    for (const name of builtinNames) {
+      expect(isMcpToolName(name), `${name} 被当成了 MCP 工具`).toBe(false);
+    }
   });
 });

@@ -621,4 +621,29 @@ describe("dispose", () => {
     expect(connector.connections[0].closedCount).toBe(1);
     expect(manager.snapshot()).toEqual([]);
   });
+
+  it("dispose 之后调工具 ⇒ 说「宿主已经重载」，不说「配置里没有这一台」", async () => {
+    // 真实状态：多轮对话跑到一半，配置被改了 ⇒ 宿主重建 ⇒ 这一轮手里的工具失效。
+    // 旧实现会在这时报"没有叫「a」的 MCP server（配置里没有这一台）"——
+    // 配置里明明有，是热重载把它关了。那句话会把用户指向错的方向。
+    const connector = createConnector();
+    connector.next([tool("t1")]);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      approved: ["a"],
+      connect: connector.connect,
+    });
+
+    manager.snapshot();
+    await flush();
+    expect(manager.snapshot()[0].state).toBe("ready");
+
+    await manager.dispose();
+
+    const result = await manager.callTool("a", "t1", {});
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatch(/宿主已经重载/);
+    expect(result.error).not.toMatch(/没有叫/);
+  });
 });

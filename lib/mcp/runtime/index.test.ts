@@ -5,14 +5,26 @@
 // 这里要盯的是**装配逻辑**：批准过没有、激活了没有、tool_search 什么时候出现。
 // ============================================================
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { McpServerConfig } from "../config";
 import type { McpConnection, RemoteTool } from "../manager";
 import { serverFingerprint } from "../approvals";
-import { createMcpHost, defaultApprovalsPath } from ".";
+import {
+  createMcpHost,
+  defaultApprovalsPath,
+  getMcpHost,
+  resetMcpHost,
+} from ".";
 
 let base = "";
 let seq = 0;
@@ -360,5 +372,80 @@ describe("createMcpHost —— 配置与批准", () => {
 
   it("defaultApprovalsPath：与 mcp.json 同层", () => {
     expect(defaultApprovalsPath()).toMatch(/mcp-approvals\.json$/);
+  });
+});
+
+// ============================================================
+// 单例：配置改了要生效，但**别在不该动的时候动**
+// ============================================================
+// 这一组全部是 2026-12-02 真机撞出来的：改完配置没反应（要重启）、
+// 批准一下把自己抖掉（刚连上的子进程被关掉重建）、mtime 当真相（同毫秒写两次就漏）。
+
+describe("getMcpHost —— 单例与「配置改了要生效」", () => {
+  afterEach(async () => {
+    await resetMcpHost();
+  });
+
+  /** 一份临时配置 + 配套记档路径（互不污染，也不碰用户真配置） */
+  function tempPaths(): { configPath: string; approvalsPath: string } {
+    const configPath = writeConfig({
+      x: { command: "noop-command", exposure: "direct" },
+    });
+    return { configPath, approvalsPath: approvalsFor(configPath) };
+  }
+
+  it("什么都没变 ⇒ 还是同一个宿主", () => {
+    const { configPath, approvalsPath } = tempPaths();
+    const first = getMcpHost({ configPath, approvalsPath });
+    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
+  });
+
+  it("批准之后还是同一个宿主（否则会把刚连上的连接连同子进程关掉重建）", () => {
+    const { configPath, approvalsPath } = tempPaths();
+    const first = getMcpHost({ configPath, approvalsPath });
+
+    first.approve("x");
+
+    // 「批准」自己会写记档。指纹不跟着刷新的话，下一个请求就会以为
+    // "配置变了"，把刚连上的宿主 dispose 掉 —— 白起一次子进程。
+    expect(first.approvals).toHaveProperty("x");
+    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
+  });
+
+  it("**外部**改了记档 ⇒ 换新宿主（撤销批准要生效，这条不能丢）", () => {
+    const { configPath, approvalsPath } = tempPaths();
+    const first = getMcpHost({ configPath, approvalsPath });
+
+    // 真实状态：用户手改/删了 `mcp-approvals.json`（撤销一台的批准）。
+    writeFileSync(approvalsPath, "{}", "utf8");
+
+    expect(getMcpHost({ configPath, approvalsPath })).not.toBe(first);
+  });
+
+  it("只动 mtime、内容没变 ⇒ **不**重建（mtime 不是真相）", () => {
+    const { configPath, approvalsPath } = tempPaths();
+    const first = getMcpHost({ configPath, approvalsPath });
+
+    const stat = statSync(configPath);
+    utimesSync(configPath, stat.atime, new Date(stat.mtimeMs + 60_000));
+
+    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
+  });
+
+  it("内容变了但 mtime 改回去 ⇒ **仍**重建（同毫秒写两次就漏在这）", () => {
+    const { configPath, approvalsPath } = tempPaths();
+    const first = getMcpHost({ configPath, approvalsPath });
+
+    const stat = statSync(configPath);
+    const before = readFileSync(configPath, "utf8");
+    // 同长度替换一个字符：专治"靠长度/时间差就能蒙对"的假绿
+    writeFileSync(
+      configPath,
+      before.replace("noop-command", "nooP-command"),
+      "utf8",
+    );
+    utimesSync(configPath, stat.atime, stat.mtime);
+
+    expect(getMcpHost({ configPath, approvalsPath })).not.toBe(first);
   });
 });

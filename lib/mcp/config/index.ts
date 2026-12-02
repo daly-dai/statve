@@ -56,6 +56,11 @@ export type McpServerConfig = {
   cwd?: string;
   /** 暴露方式（`deferred` = 不进 `tools` 清单，靠 `tool_search` 激活） */
   exposure: McpExposure;
+  /**
+   * 协议版本协商模式（6.9-0b 的子开关）。不写 = 用官方默认 `legacy`。
+   * `auto` 会先探测"新代次"再回退 —— 实验档，第一版只给需要的人开。
+   */
+  versionNegotiation?: "legacy" | "auto";
 };
 
 /** 一条配置问题。**不抛异常**：配置坏了也要能开界面，把它显示出来 */
@@ -228,8 +233,22 @@ function readServerFields({
   const exposure = readExposure(entry.exposure);
   if (exposure === undefined) return fail(exposureMessage(entry.exposure));
 
+  // 版本协商只有两个合法值；不写 = 官方默认 legacy（`client.d.ts` 的
+  // `VersionNegotiationOptions`：`mode` 缺省 'legacy'）
+  let versionNegotiation: McpServerConfig["versionNegotiation"];
+  if (entry.versionNegotiation !== undefined) {
+    if (
+      entry.versionNegotiation !== "legacy" &&
+      entry.versionNegotiation !== "auto"
+    ) {
+      return fail("versionNegotiation 可选：legacy / auto（不写 = legacy）");
+    }
+    versionNegotiation = entry.versionNegotiation;
+  }
+
   const server: McpServerConfig = { name, command, args, env, exposure };
   if (typeof entry.cwd === "string") server.cwd = entry.cwd;
+  if (versionNegotiation) server.versionNegotiation = versionNegotiation;
   return server;
 }
 

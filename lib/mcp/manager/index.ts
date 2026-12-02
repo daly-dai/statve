@@ -323,6 +323,17 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     rawName: string,
     args: Record<string, unknown>,
   ): Promise<McpCallResult> {
+    // ⚠️ 这条必须在"查 runtimes"**之前**：dispose 会清空 runtimes，
+    // 于是老写法会报「配置里没有这一台」—— 而配置里明明有，是热重载把它关了。
+    // 那句话会把用户指向"我配置写错了？"，实测踩过。
+    if (disposed) {
+      return {
+        ok: false,
+        error:
+          "MCP 宿主已经重载（配置或批准变了），这一轮的工具已失效 —— 下一轮会重新给出工具清单。",
+      };
+    }
+
     const runtime = runtimes.get(serverName);
     if (!runtime) {
       return {

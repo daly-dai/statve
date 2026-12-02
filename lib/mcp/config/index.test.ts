@@ -197,3 +197,37 @@ describe("loadMcpConfig —— 第一版不支持的形态要**说出来**", () 
     expect(result.problems[0].message).toMatch(new RegExp(expected));
   });
 });
+
+describe("versionNegotiation —— 6.9-0b 的子开关", () => {
+  it("不写 ⇒ **不带**这个字段（用官方默认 legacy）", () => {
+    // 真实状态：绝大多数现役 server 只走 legacy 那套；默认值不该悄悄变成实验档。
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"command": "npx", "args": []}')),
+    );
+    expect(result.servers[0].versionNegotiation).toBeUndefined();
+  });
+
+  it("写 auto ⇒ 原样带出去（要能翻到实验档）", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith(
+          '{"command": "npx", "args": [], "versionNegotiation": "auto"}',
+        ),
+      ),
+    );
+    expect(result.servers[0].versionNegotiation).toBe("auto");
+  });
+
+  it("写别的 ⇒ 该台问题（不许静默当 legacy）", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith(
+          '{"command": "npx", "args": [], "versionNegotiation": "自动"}',
+        ),
+      ),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]).toMatchObject({ scope: "server" });
+    expect(result.problems[0].message).toMatch(/versionNegotiation/);
+  });
+});

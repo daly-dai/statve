@@ -54,7 +54,16 @@ export async function createStdioConnection(
   });
 
   const stderrTail = createStderrTail(transport);
-  const client = new Client({ ...CLIENT_INFO }, { capabilities: {} });
+  const client = new Client(
+    { ...CLIENT_INFO },
+    {
+      capabilities: {},
+      // 不写 = 官方默认 legacy（6.9-0b：先 legacy，`auto` 是可选实验档）
+      ...(server.versionNegotiation
+        ? { versionNegotiation: { mode: server.versionNegotiation } }
+        : {}),
+    },
+  );
 
   /**
    * ⚠️ spawn 失败（命令不存在 / 不是可执行文件）**不会**从 `connect()` 里给出

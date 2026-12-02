@@ -80,6 +80,63 @@ describe("createStdioConnection —— 起真进程", () => {
     }
   });
 
+  it("C3：本进程的环境变量（API key 之类）**不会**漏给 server", async () => {
+    // 真实状态：官方给的 `getDefaultEnvironment()` 是**白名单**，我们把它和配置里
+    // 的 env 合并。上面那条只验了"配置里的 env 进得去"（反方向）—— 只验反方向的话，
+    // 把整个 `process.env` 原样传下去也照样绿。这条钉住白名单真的在起作用。
+    const saved = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "should-not-leak";
+    try {
+      const connection = await createStdioConnection(fixtureConfig());
+      try {
+        const whoami = await connection.callTool("whoami", {
+          key: "DEEPSEEK_API_KEY",
+        });
+        expect(JSON.stringify(whoami)).toContain("DEEPSEEK_API_KEY=<未设置>");
+      } finally {
+        await connection.close();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = saved;
+    }
+  });
+
+  it.skipIf(platform !== "win32")(
+    "C4：白名单没误杀 Windows 必需的环境（PATHEXT / WINDIR）",
+    async () => {
+      // 白名单开得太狠的后果不是"更安全"，而是 `npx` / `node` 直接起不来 ——
+      // 所以它必须有下限。这条和 C3 是一对：一个防多、一个防少。
+      const connection = await createStdioConnection(fixtureConfig());
+      try {
+        for (const key of ["PATHEXT", "WINDIR"]) {
+          const whoami = await connection.callTool("whoami", { key });
+          expect(JSON.stringify(whoami)).not.toContain(`${key}=<未设置>`);
+        }
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
+  it("D2：翻 `auto`（协议版本协商实验档）仍然连得上、工具照旧", async () => {
+    // 6.9-0b 的子开关：默认 legacy，`auto` 会先探测新代次再回退。
+    // 用我们这个只懂 legacy 的 fixture 来验"回退这条路真的存在"。
+    const connection = await createStdioConnection(
+      fixtureConfig({ versionNegotiation: "auto" }),
+    );
+    try {
+      const tools = await connection.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "echo",
+        "whoami",
+        "fail",
+      ]);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("server 进程被杀 ⇒ onClosed 收到一句人话（manager 据此进 backoff）", async () => {
     const connection = await createStdioConnection(fixtureConfig());
     const closed = new Promise<string>((resolve) => {
