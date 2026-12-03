@@ -17,6 +17,7 @@ import {
   createCompactCommand,
   createClearCommand,
   createExportCommand,
+  createReloadCommand,
 } from "@/lib";
 import type {
   CommandDescriptor,
@@ -31,6 +32,9 @@ export const COMMAND_FACTORIES: readonly (() => SlashCommand)[] = [
   createCompactCommand,
   createClearCommand,
   createExportCommand,
+  // C79：顶层 `/reload`（重读静态配置）。登记表住在 `lib/reload`，
+  // 将来加子系统只改那张表，这个工厂不动。
+  createReloadCommand,
 ];
 
 /** 查询用：命令列表元数据（不注册、不建注册表，只从工厂取定义） */
