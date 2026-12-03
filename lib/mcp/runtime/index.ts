@@ -37,6 +37,7 @@ import {
   type McpConnection,
   type McpEvent,
   type McpManager,
+  type McpServerState,
 } from "../manager";
 import { createStdioConnection } from "../manager/stdio";
 import { createMcpTools, type McpToolProblem } from "../tools";
@@ -45,7 +46,7 @@ import type { ActivationMessage } from "../activation";
 /** 一台 server 给界面/提示词看的读数（不含连接对象） */
 export type McpServerReadout = {
   name: string;
-  state: string;
+  state: McpServerState;
   toolCount: number;
   /** 没批准就是 false（界面该显示"待启用"） */
   approved: boolean;

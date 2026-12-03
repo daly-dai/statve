@@ -647,3 +647,57 @@ describe("dispose", () => {
     expect(result.error).not.toMatch(/没有叫/);
   });
 });
+
+describe("reconnect —— 手动重连一台", () => {
+  it("关掉旧连接、重开一条（工具换成新一代）", async () => {
+    // 真实状态：server 换了 token / 卡住了，用户按"重连"而不是等它自己断。
+    const connector = createConnector();
+    connector.next([tool("t1")]);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      approved: ["a"],
+      connect: connector.connect,
+    });
+
+    manager.snapshot();
+    await flush();
+    expect(manager.snapshot()[0]).toMatchObject({
+      state: "ready",
+      tools: [{ name: "t1" }],
+    });
+
+    connector.next([tool("t2")]);
+    expect(manager.reconnect("a")).toBe(true);
+    await flush();
+
+    expect(connector.connections[0].closedCount).toBe(1);
+    expect(connector.connectCalls).toHaveLength(2);
+    expect(manager.snapshot()[0]).toMatchObject({
+      state: "ready",
+      tools: [{ name: "t2" }],
+    });
+  });
+
+  it("没批准的那台 ⇒ 返回 false，状态仍是 pending（重连不许绕过批准）", () => {
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+    });
+
+    expect(manager.reconnect("a")).toBe(false);
+    expect(manager.snapshot()[0].state).toBe("pending");
+    // 一次都没连过 —— 批准关口没被"重连"这条捷径绕开
+    expect(connector.connectCalls).toHaveLength(0);
+  });
+
+  it("不存在的别名 ⇒ false（不抛）", () => {
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      approved: ["a"],
+      connect: connector.connect,
+    });
+    expect(manager.reconnect("nope")).toBe(false);
+  });
+});

@@ -98,6 +98,7 @@ export type {
 export { createCompactCommand } from "./commands/compact";
 export { createClearCommand } from "./commands/clear";
 export { createExportCommand } from "./commands/export";
+export { createMcpCommand } from "./commands/mcp";
 
 // 配置（唯一配置入口）
 export { config } from "./config";

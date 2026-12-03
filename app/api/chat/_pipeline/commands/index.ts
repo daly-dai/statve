@@ -17,6 +17,7 @@ import {
   createCompactCommand,
   createClearCommand,
   createExportCommand,
+  createMcpCommand,
 } from "@/lib";
 import type {
   CommandDescriptor,
@@ -31,6 +32,8 @@ export const COMMAND_FACTORIES: readonly (() => SlashCommand)[] = [
   createCompactCommand,
   createClearCommand,
   createExportCommand,
+  // C1 第 6 步：`/mcp`（列表 / 启用 / 重连）。界面的同意框将来调的是同一份能力。
+  createMcpCommand,
 ];
 
 /** 查询用：命令列表元数据（不注册、不建注册表，只从工厂取定义） */

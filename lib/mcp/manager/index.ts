@@ -124,6 +124,13 @@ export type McpManager = {
   ): Promise<McpCallResult>;
   /** 批准一台（`pending → idle`）—— 记档落盘是第 6 步的事 */
   approve(serverName: string): void;
+  /**
+   * 手动重连一台：关掉当前连接、清掉退避、立刻重开。
+   * 返回 false = 没有这台（或宿主已停用）。
+   * 为什么需要它：连接可能"活着但没用"（server 卡死 / 换了 token），
+   * 等它自己断太慢 —— 用户要能按一下重来（第 6 步的 `/mcp reconnect`）。
+   */
+  reconnect(serverName: string): boolean;
   /** 关掉所有连接和定时器 */
   dispose(): Promise<void>;
 };
@@ -358,7 +365,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     if (runtime.state !== "ready" || !connection) {
       return {
         ok: false,
-        error: `「${serverName}」现在没连上（${stateText(runtime.state)}）${
+        error: `「${serverName}」现在没连上（${describeState(runtime.state)}）${
           runtime.lastError ? `：${runtime.lastError}` : ""
         }`,
       };
@@ -411,6 +418,29 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     emit({ kind: "approved", server: serverName });
   }
 
+  /**
+   * 手动重连。⚠️ 顺序：**先**把状态改回 `idle`、**再**异步关旧连接 ——
+   * `ensureConnected` 只认 `idle`/`backoff`，顺序反了就踢不动它。
+   * 旧连接用 `closeQuietly`：关的时候报错没人能处理，不能把重连卡住。
+   */
+  function reconnect(serverName: string): boolean {
+    if (disposed) return false;
+    const runtime = runtimes.get(serverName);
+    if (!runtime) return false;
+    // ⚠️ 重连**绝不能**顺带把"没批准"变成"能连" —— 那是绕过批准关口。
+    // 想启用的正路是 `/mcp approve`（写记档 + 有人点过）。
+    if (runtime.state === "pending") return false;
+
+    clearRetry(runtime);
+    const connection = runtime.connection;
+    runtime.connection = undefined;
+    runtime.lastError = undefined;
+    runtime.state = "idle";
+    void closeQuietly(connection);
+    void ensureConnected(runtime);
+    return true;
+  }
+
   async function dispose(): Promise<void> {
     disposed = true;
     for (const runtime of runtimes.values()) {
@@ -423,7 +453,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     runtimes.clear();
   }
 
-  return { snapshot, callTool, approve, dispose };
+  return { snapshot, callTool, approve, reconnect, dispose };
 }
 
 /** 默认定时器（返回取消函数 —— 统一成 ScheduleFn 的形状） */
@@ -486,7 +516,12 @@ const STATE_TEXT: Record<McpServerState, string> = {
   stopped: "已停用",
 };
 
-function stateText(state: McpServerState): string {
+/**
+ * 状态的人话（命令输出 / 读数面板共用一份）。
+ * 为什么导出：`/mcp` 命令要显示它，**不能**再抄一份映射 ——
+ * 两份映射迟早会说出不同的话，而用户只信他看到的那一份。
+ */
+export function describeState(state: McpServerState): string {
   return STATE_TEXT[state];
 }
 
