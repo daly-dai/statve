@@ -29,7 +29,12 @@ import {
   runControllers,
   config,
 } from "@/lib";
-import type { ToolCallContent, ToolDecision, ToolContext } from "@/lib";
+import type {
+  ToolAnnotations,
+  ToolCallContent,
+  ToolDecision,
+  ToolContext,
+} from "@/lib";
 import type { StreamFrame } from "./_pipeline/frames";
 import {
   decideToolCall,
@@ -281,8 +286,13 @@ async function handleToolApproval(params: {
   toolContext: ToolContext;
   /** 把审批结论写进轨迹（越界被批准时引擎不会发事件，需要在这里补一条） */
   record: (event: AgentEvent) => void;
+  /**
+   * **这把工具自己声明了什么**（`RegisteredTool.annotations`）——
+   * 由 pipeline 从注册表里查好传进来。缺省 = 没声明 ⇒ 审批层要问。
+   */
+  annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { call, send, toolContext, record } = params;
+  const { call, send, toolContext, record, annotations } = params;
   // 决策交给纯函数 decideToolCall（_pipeline/approval/index.ts，已单测覆盖）：
   //   - allow / block / rewrite → 直接用决策
   //   - request → 需要人工确认：这里执行副作用（推帧 + 挂起弹框 + 记轨迹）
@@ -290,6 +300,7 @@ async function handleToolApproval(params: {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
     getApprovalMode,
+    annotations,
   });
   if (decision.action !== "request") return decision;
 

@@ -10,7 +10,12 @@
 // ============================================================
 
 import type { ToolDefinition, ToolResult } from "../types";
-import type { RegisteredTool, ToolExecutorOptions, ToolHooks } from "./types";
+import type {
+  RegisteredTool,
+  ToolAnnotations,
+  ToolExecutorOptions,
+  ToolHooks,
+} from "./types";
 import type { EscapePermits } from "../permission/tool-escape";
 import { createListTool } from "./list";
 import { createReadTool } from "./read";
@@ -32,6 +37,18 @@ export class ToolRegistry {
 
   register(tool: RegisteredTool): void {
     this.tools.set(tool.name, tool);
+  }
+
+  /**
+   * 查一把工具的**自我声明**（审批层用，见 `lib/tools/types.ts` 的 `ToolAnnotations`）。
+   * 返回 `undefined` = 这个工具不在注册表里 / 没声明 ⇒ **审批层要问人**。
+   *
+   * ⚠️ 为什么审批不在这里做：引擎只收 `beforeToolCall` 的决策结果（见
+   * `_pipeline/approval`），注册表只管"回答这把工具声明了什么"——
+   * 决策留在一处，才不会被两个地方各判一次。
+   */
+  annotationsOf(name: string): ToolAnnotations | undefined {
+    return this.tools.get(name)?.annotations;
   }
 
   definitions(): ToolDefinition[] {

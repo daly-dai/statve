@@ -39,9 +39,35 @@ export type ToolExecutor = (
   options?: ToolExecutorOptions,
 ) => Promise<ToolResult>;
 
+/**
+ * 工具的**自我声明**：它会不会改环境、会不会破坏、是不是碰开放世界。
+ *
+ * 为什么要它（2026-12-03，C1 第 7 步 · 用户拍 B 方案）：
+ * 审批以前靠一张**名字白名单**（`TOOLS_NEEDING_CONFIRM`）判断"要不要问人"。
+ * 名字白名单对**动态来源**的工具彻底失效 —— MCP 工具名是运行期从
+ * `tools/list` 来的（`mcp__<别名>__<原始名>`），表里永远没有它。
+ * 所以改成：**每个工具自己声明**，审批层只读声明（抄 pi 的 annotations，
+ * 语义与 MCP 规范的 tool annotations 一致）。
+ *
+ * ⚠️ **这些是"作者说的"，不是我们验证过的**（pi 文档原话 "not verified"）。
+ * 判据只有一条：**缺声明就当"可能要问"** —— 不许因为"看起来无害"就放行。
+ */
+export type ToolAnnotations = {
+  /** 不改环境（只读）。**只有明确 `true` 才放行** */
+  readOnlyHint?: boolean;
+  /** 可能删除/覆盖数据（只在非只读时有意义） */
+  destructiveHint?: boolean;
+  /** 同样参数重复调用不再产生新效果 */
+  idempotentHint?: boolean;
+  /** 会碰到外部的开放世界（网页等），而不是一个封闭域 */
+  openWorldHint?: boolean;
+};
+
 /** 注册表里的完整工具：说明书（给模型看）+ 执行函数（给引擎用） */
 export type RegisteredTool = ToolDefinition & {
   execute: ToolExecutor;
+  /** 自我声明（见 `ToolAnnotations`）。**缺省 = 审批层要问**，不许默默放行 */
+  annotations?: ToolAnnotations;
   /**
    * 这把工具**专属的规矩**（由调用方收集后渲染进系统提示词）。
    *

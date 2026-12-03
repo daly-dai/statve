@@ -59,6 +59,25 @@ describe("createStdioConnection —— 起真进程", () => {
     }
   });
 
+  it("server 声明的注解会带上来；没声明的工具不凭空造默认值", async () => {
+    // 第 7 步（E5）：审批层靠这个判"要不要问人"。
+    // 两条都要：带了（echo）、没带（whoami）—— 后者必须**不出现**字段，
+    // 否则"server 没说"会被我们伪造一句"它说的"。
+    const connection = await createStdioConnection(fixtureConfig());
+    try {
+      const tools = await connection.listTools();
+      const echo = tools.find((tool) => tool.name === "echo");
+      const whoami = tools.find((tool) => tool.name === "whoami");
+      expect(echo?.annotations).toEqual({
+        readOnlyHint: true,
+        openWorldHint: false,
+      });
+      expect(whoami?.annotations).toBeUndefined();
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("配置里的 env 真的进了子进程；isError 走 ok:false", async () => {
     // 真实状态：绝大多数 server 要靠 token 才有工具可用 ⇒ env 穿透是硬需求。
     // 传的值故意不是 ASCII 单词（`s3cret` 里的 3 也顺带证明没被当成数字处理）。

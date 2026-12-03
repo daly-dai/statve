@@ -18,6 +18,7 @@
 // ============================================================
 
 import type { AgentMessage, ToolCallContent, UserMessage } from "@/lib/types";
+import type { ToolAnnotations } from "@/lib/tools/types";
 import type { TeachingModel } from "@/lib/model";
 import type { JsonlSessionStore } from "@/lib/session";
 import type { TraceRecorder } from "@/lib/trace";
@@ -57,8 +58,17 @@ export type RunPipelineParams = {
    * 由 route.ts 组装一次 —— 值与理由见 `lib/tools/index.ts` 的 `ToolContext`。
    */
   toolContext: ToolContext;
-  /** 审批钩子（route 组装，含副作用：日志+弹框） */
-  beforeToolCall: (call: ToolCallContent) => Promise<ToolDecision>;
+  /**
+   * 审批钩子（route 组装，含副作用：日志+弹框）。
+   *
+   * 第二个参数是**这把工具自己声明了什么**（第 7 步 · E5）：由这一层从
+   * 注册表查好传出去 —— route 手里没有注册表，而引擎那边的钩子签名
+   * （`(call) => ToolDecision`）**一个字都不用改**（这是不改红线的关键）。
+   */
+  beforeToolCall: (
+    call: ToolCallContent,
+    annotations?: ToolAnnotations,
+  ) => Promise<ToolDecision>;
 };
 
 // 运行整个 pipeline：用户消息 + 落盘 + Agent Loop + 压缩 + 推 done
@@ -182,8 +192,11 @@ export async function runPipeline(params: RunPipelineParams) {
     toolRegistry,
     // 最大轮数
     maxTurns: config.agent.maxTurns,
-    // 工具调用前审批钩子
-    beforeToolCall: params.beforeToolCall,
+    // 工具调用前审批钩子。
+    // ⚠️ 包一层：引擎只给 `call`，这里补上"这把工具声明了什么"（查注册表）。
+    //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按"要问"处理。
+    beforeToolCall: (call) =>
+      params.beforeToolCall(call, toolRegistry.annotationsOf(call.name)),
     // 取消信号
     signal,
     // 工具调用输出

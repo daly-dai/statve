@@ -35,6 +35,7 @@
 // 要等下一次重连（掉线/重启）才发现。这是"不做 listChanged 订阅"的直接后果。
 // ============================================================
 
+import type { ToolAnnotations } from "../../tools/types";
 import type { McpServerConfig } from "../config";
 
 /** 一台 server 在状态机里的位置 */
@@ -53,6 +54,11 @@ export type RemoteTool = {
   description?: string;
   /** 输入的 JSON Schema（原样；怎么塞进工具定义是适配层的事） */
   inputSchema: unknown;
+  /**
+   * server 声明的注解（`readOnlyHint` 等，含义同 MCP 规范）。
+   * **缺省 = 什么都别说** ⇒ 审批层按"可能要问"处理（决策 10：缺注解就问）。
+   */
+  annotations?: ToolAnnotations;
 };
 
 /** 一次远端调用：成功给原样的内容块，失败给**能给模型看**的人话 */

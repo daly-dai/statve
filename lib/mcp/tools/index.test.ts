@@ -71,6 +71,28 @@ describe("createMcpTools —— 名字与参数", () => {
     ]);
   });
 
+  it("⭐ server 声明了注解 ⇒ 原样带到工具上（审批层靠它判要不要问人）", () => {
+    const { callTool } = recorder();
+    const { tools } = createMcpTools({
+      servers: [
+        runtime("fs", [
+          remote("read_file", { annotations: { readOnlyHint: true } }),
+        ]),
+      ],
+      callTool,
+    });
+    expect(tools[0].annotations).toEqual({ readOnlyHint: true });
+  });
+
+  it("server 没声明 ⇒ 工具上**没有**这个字段（缺注解 = 审批层要问）", () => {
+    const { callTool } = recorder();
+    const { tools } = createMcpTools({
+      servers: [runtime("fs", [remote("write_file")])],
+      callTool,
+    });
+    expect(tools[0].annotations).toBeUndefined();
+  });
+
   it("`$schema` 被丢掉，其余参数约定原样保留", () => {
     // 真机：官方 filesystem server 的每个工具都带 `$schema`（draft/2020-12），
     // 对"选工具/传参数"零信息量，却每把白占约 55 字节。

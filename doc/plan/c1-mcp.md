@@ -1649,7 +1649,7 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 3. **展示**差异与迁移代价 → 用户拍板；
 4. 改 `lib/agent/index.ts` ⇒ **单独一个 commit**，展示清单里显式标注"本 commit 含红线文件改动"。
 
-⚠️ **2026-12-03 修正**：见 **9.16** —— 实读发现**引擎不参与决策**（只收 `beforeToolCall` 的回调结果），工具声明可以由管道层注入 ⇒ 第 7 步**大概率不需要动红线**。真需要改时照上面四步走，不许顺带。
+⚠️ **2026-12-03 修正**：见 **9.16** —— 实读发现**引擎不参与决策**（只收 `beforeToolCall` 的回调结果），工具声明可以由管道层注入 ⇒ 第 7 步**不需要动红线**（已按此实施，红线零改动）。若将来真需要改引擎，照上面四步走，不许顺带。
 
 **判据**：MCP 工具不再靠名字前缀被识别，而是靠工具自己的声明；第 3 步的临时补丁**当天删掉**。
 
@@ -1665,7 +1665,7 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 
 ---
 
-### 9.16 第 7 步（审批声明）· 一手对照（2026-12-03 · **待拍板**）
+### 9.16 第 7 步（审批声明）· 一手对照（2026-12-03 · **已实施 B 方案**）
 
 #### pi 怎么做（一手，仓库 `E:\agents-read\pi`）
 
@@ -1718,6 +1718,24 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 - 内置 5 个写类工具仍弹框；`read_file` 等仍放行
 - 审批层对 `isMcpToolName` **零引用**（grep 可查）
 - `lib/agent/index.ts` **零改动**（若必须改，停下走红线）
+
+#### ✅ 落地记录（2026-12-03）
+
+用户拍 **B 方案**。实际改动与上表一致，**红线文件零触碰**（`git status` 里没有 `lib/agent/index.ts`）：
+
+| 改了什么 | 落点 |
+|---|---|
+| 注解类型 + 工具声明位 | `lib/tools/types.ts`：`ToolAnnotations`（4 个可选布尔）、`RegisteredTool.annotations?` |
+| 注册表能回答"这把工具声明了什么" | `lib/tools/index.ts`：`ToolRegistry.annotationsOf(name)` |
+| server 注解带上来（**不补默认值**） | `lib/mcp/manager/stdio/index.ts` 的 `readAnnotations()`：只挑 4 个布尔；`lib/mcp/manager/index.ts` 的 `RemoteTool.annotations?` |
+| 适配层原样带上（没声明就不带字段） | `lib/mcp/tools/index.ts` |
+| 15 把内置工具各自声明（14 + `tool_search`） | `lib/tools/*/index.ts`：读类 `readOnlyHint`，写类 `destructiveHint`，bash 另加 `openWorldHint` |
+| 审批改成读声明 | `_pipeline/approval/index.ts` 的 `needsHumanConfirm()`；**删掉**名字白名单与 `isMcpToolName` 补丁 |
+| 注解注入钩子 | `_pipeline/index.ts` 包一层：`params.beforeToolCall(call, toolRegistry.annotationsOf(call.name))`；`route.ts` 的 `handleToolApproval` 收 `annotations` 并传进 `decideToolCall` |
+
+**判据全部成立**：`isMcpToolName` 在 `_pipeline/approval` 零引用（grep 可查）；引擎零改动；测试 **1163** 条全绿（+8）。
+
+**已知未验**：真实对话里"弹框 / 不弹框"要人点一次才知道（单测覆盖决策、真机覆盖"注解带上来"为止）。留给用户验收，或与 `C77` 的读数面板一起看。
 
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 

@@ -19,6 +19,7 @@ export function createEditTool(
 ): RegisteredTool {
   return {
     name: "edit_file",
+    annotations: { destructiveHint: true },
     description:
       "用「唯一原文 → 新文」替换文件内容；oldText 必须在文件中唯一出现（找不到或多处都报错，让模型修正）。默认在工作空间内；确实需要改外面的文件时，可以用绝对路径提出（会先向人确认，且只放行这一次）。",
     parameters: {

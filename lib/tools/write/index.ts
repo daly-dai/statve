@@ -16,6 +16,7 @@ export function createWriteTool(
 ): RegisteredTool {
   return {
     name: "write_file",
+    annotations: { destructiveHint: true },
     description:
       "写一个文件（不存在则创建，父目录自动创建）。默认写在工作空间内；确实需要写到外面时，可以用绝对路径提出（会先向人确认，且只放行这一次）。",
     parameters: {

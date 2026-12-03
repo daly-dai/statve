@@ -48,6 +48,7 @@ export function createToolSearchTool(
 
   return {
     name: "tool_search",
+    annotations: { readOnlyHint: true },
     description:
       "按关键词检索**当前没出现在工具列表里**的工具（MCP server 提供的工具默认不直接给出）。命中之后它们从下一轮开始可以直接调用。也可以只给 server 名，一次列出那台 server 的全部工具名。",
     parameters: {

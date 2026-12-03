@@ -14,19 +14,28 @@
 //   - 所以这里只保留一条：**每一次都要问**。想整轮不被打断，用页面上的审批模式
 //     切到 YOLO（运行时状态，重启恢复 —— 不写盘、不留痕）。
 //
-// ⭐ 2026-12-01（C1）：加了「MCP 工具一律弹框」这一条 —— 不是偏好，是实证。
-//   下面 `TOOLS_NEEDING_CONFIRM` 是**写死的名字白名单**，而 MCP 工具的名字来自
-//   外部 server（`mcp__<别名>__<原始名>`，见 `lib/mcp/naming`）—— **表里永远
-//   不会有它** ⇒ 它必然落到最后那句兜底 `return { action: "allow" }`
-//   ⇒ **远端工具一次都不问，直接执行**。这是接上 MCP 第一天就存在的洞。
-//   ⚠️ 这一条是**补丁**（方案 A）：正解是把「要不要问人」搬进每个工具自己的
-//   声明（池子 B5 的 E5 那一半，动红线 `lib/agent/index.ts`）；E5 落地当天
-//   删掉这里的 `isMcpToolName` 分支，规则就只剩一处。
-//   ⇒ 判据：**动态来源的工具，不能靠静态名单把关。**
+// ⭐ 2026-12-01（C1）：当时加了「MCP 工具一律弹框」这一条 —— 不是偏好，是实证。
+//   当时 `TOOLS_NEEDING_CONFIRM` 是**写死的名字白名单**，而 MCP 工具的名字来自
+//   外部 server（`mcp__<别名>__<原始名>`）—— **表里永远不会有它** ⇒ 它必然落到
+//   兜底 `allow` ⇒ 远端工具一次都不问，直接执行。
+//   ⚠️ 那是**补丁**（方案 A）。**2026-12-03 已由 E5 取代**：见文件头那段
+//   「删掉名字白名单」—— 判断依据改成工具自己的声明，`isMcpToolName` 在审批层
+//   已零引用（grep 可查）。
+//   ⇒ 留下的判据：**动态来源的工具，不能靠静态名单把关。**
 // ============================================================
 
-import { isMcpToolName } from "@/lib/mcp/naming";
+// ⭐ 2026-12-03（C1 第 7 步 · E5 落地，用户拍 B 方案）：**删掉名字白名单**。
+//   以前 `TOOLS_NEEDING_CONFIRM` 写死五个名字、外加一个 `isMcpToolName()`
+//   前缀补丁 —— 那条补丁存在的唯一原因是"静态名单对**动态来源**的工具必然失效"
+//   （MCP 工具名是运行期从 `tools/list` 来的）。现在改成**每个工具自己声明**
+//   （`RegisteredTool.annotations`，语义抄 pi 的 tool annotations），审批层只读声明：
+//     · 缺声明 ⇒ **问**（决策 10：缺注解就问）
+//     · 明确 `readOnlyHint: true` 且非破坏 ⇒ 放行
+//     · 其余（含远端声明"可能破坏"）⇒ 问
+//   ⇒ 判据从"名字对不对得上表"变成"这个工具自己说了什么"，前缀补丁随之删除。
+
 import { classifyEscape } from "@/lib/permission/tool-escape";
+import type { ToolAnnotations } from "@/lib/tools/types";
 import type { ToolCallContent } from "@/lib/types";
 import type { ToolDecision } from "@/lib/agent";
 
@@ -47,21 +56,36 @@ export type ApprovalDecision =
 /** 什么让这次调用比普通写操作更危险（前端据此换样式、列绝对路径、改按钮文案） */
 export type EscapeDanger = { kind: "outside-workspace"; targets: string[] };
 
-/** 需要人工确认的工具：全部写/改/删操作 + bash（bash **一律**弹框，不再做静态分析） */
-const TOOLS_NEEDING_CONFIRM = [
-  "write_note",
-  "write_file",
-  "edit_file",
-  "delete_file",
-  "bash",
-] as const;
-
-/** decideToolCall 的外部依赖（注入，测试传 stub） */
+/**
+ * 审批决策的外部依赖（注入，测试传 stub）。
+ */
 export type ApprovalContext = {
   /** 越界判定的基准（会话头的 cwd）—— 没有它，越界判不出来 */
   workspaceRoot: string;
   getApprovalMode: () => "suggest" | "bypass" | "never";
+  /**
+   * **这次调用的工具**声明了什么（`RegisteredTool.annotations`）。
+   * `undefined` = 没声明 / 注册表里没有这把工具 ⇒ 按"要问"处理。
+   */
+  annotations?: ToolAnnotations;
 };
+
+/**
+ * 要不要问人。判据只有一条：**这个工具自己说的**。
+ *
+ *   · 没声明 ⇒ 问（"缺注解就问"——决策 10）
+ *   · 声明只读、且没声明破坏性 ⇒ 放行
+ *   · 其余一律问（包括"声明只读但又说会破坏"这种自相矛盾的，按最坏算）
+ *
+ * ⚠️ 为什么不用名字表：动态来源的工具（MCP）名字是运行期的，表里永远没有它 ——
+ * 那正是 2026-12-01 那个洞的形状（详见文件头）。
+ */
+function needsHumanConfirm(annotations: ToolAnnotations | undefined): boolean {
+  if (!annotations) return true;
+  if (annotations.readOnlyHint !== true) return true;
+  if (annotations.destructiveHint === true) return true;
+  return false;
+}
 
 /**
  * 纯决策：一次工具调用该放行/拦截/弹框/改写。
@@ -95,11 +119,9 @@ export function decideToolCall(
   }
 
   // --- 分级模式（抄 pi defaultProjectTrust / CodeWhale approval_mode）---
-  // MCP 工具**不能**靠下面那张表判：名字来自外部 server，表里永远没有它。
-  // 不做这一条，远端工具会一路滑到文件末尾的兜底 `allow`（见文件头 2026-12-01）。
-  const needsConfirm =
-    (TOOLS_NEEDING_CONFIRM as readonly string[]).includes(call.name) ||
-    isMcpToolName(call.name);
+  // 要不要问人 = **这个工具自己声明的**（见 `needsHumanConfirm`）。
+  // 不再有"名字表 + MCP 前缀补丁"：动态来源的工具名字是运行期的，表里永远没有它。
+  const needsConfirm = needsHumanConfirm(ctx.annotations);
   const approvalMode = ctx.getApprovalMode();
   if (approvalMode === "bypass") {
     // YOLO：除硬性策略外全部放行（没有"人机确认"过程，不记日志）

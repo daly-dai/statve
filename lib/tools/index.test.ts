@@ -57,6 +57,28 @@ describe("createToolRegistry —— 组装出来的工具清单", () => {
     }
   });
 
+  it("⭐ 每把内置工具都**声明了自己是什么**（缺声明 = 审批层每次都问）", () => {
+    // 第 7 步（E5）之后，审批判据从"名字白名单"换成"工具自己的声明"。
+    // 漏声明不会报错，只会让这把工具**每次调用都弹框** —— 静默的体验退化。
+    const reg = registry();
+    for (const def of reg.definitions()) {
+      expect(
+        reg.annotationsOf(def.name),
+        `${def.name} 没声明注解`,
+      ).toBeDefined();
+    }
+  });
+
+  it("写入类声明破坏性、读取类声明只读（两组各抽查，防止写反）", () => {
+    const reg = registry();
+    for (const name of ["write_file", "edit_file", "delete_file", "bash"]) {
+      expect(reg.annotationsOf(name)?.readOnlyHint).not.toBe(true);
+    }
+    for (const name of ["read_file", "list_files", "grep", "find", "skill"]) {
+      expect(reg.annotationsOf(name)?.readOnlyHint).toBe(true);
+    }
+  });
+
   it("web_fetch 必填 url；web_search 必填 queries", () => {
     // 参数名写错（比如 queries → query）不会让任何东西报错，
     // 只会让模型每次调用都失败——所以在这里钉住

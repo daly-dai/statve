@@ -20,6 +20,7 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import type { McpServerConfig } from "../../config";
+import type { ToolAnnotations } from "../../../tools/types";
 import type { McpConnection, McpCallResult, RemoteTool } from "..";
 
 /**
@@ -114,6 +115,11 @@ export async function createStdioConnection(
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        // 注解要**带上去**：审批层靠它判"要不要问人"（第 7 步）。
+        // 只挑我们认识的四个布尔，别把 server 的整包元数据塞进来。
+        ...(tool.annotations
+          ? { annotations: readAnnotations(tool.annotations) }
+          : {}),
       }));
     },
 
@@ -217,6 +223,35 @@ function textOf(content: unknown): string {
     })
     .filter((text) => text.length > 0)
     .join("\n");
+}
+
+/**
+ * 只挑我们认识的四个布尔（`title` 之类与审批无关，不带）。
+ *
+ * ⚠️ **不要在这里补默认值**：server 没声明 = "它没说" ⇒ 交给审批层按
+ * 「缺注解就问」处理。在这里填 `readOnlyHint: false` 会把"不知道"说成
+ * "它自己承认会改环境" —— 两句话不一样，而用户看到的是后者。
+ */
+function readAnnotations(raw: {
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}): ToolAnnotations {
+  const annotations: ToolAnnotations = {};
+  if (typeof raw.readOnlyHint === "boolean") {
+    annotations.readOnlyHint = raw.readOnlyHint;
+  }
+  if (typeof raw.destructiveHint === "boolean") {
+    annotations.destructiveHint = raw.destructiveHint;
+  }
+  if (typeof raw.idempotentHint === "boolean") {
+    annotations.idempotentHint = raw.idempotentHint;
+  }
+  if (typeof raw.openWorldHint === "boolean") {
+    annotations.openWorldHint = raw.openWorldHint;
+  }
+  return annotations;
 }
 
 function messageOf(error: unknown): string {

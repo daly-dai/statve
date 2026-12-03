@@ -140,6 +140,10 @@ function buildTool(input: {
     name: publicToolName(server, remote.name),
     description: describe(server, remote),
     parameters: toParameters(remote.inputSchema),
+    // 注解**原样带上去**（server 声明什么就是什么）：审批层靠它判"要不要问人"。
+    // 没声明就**不带这个字段** ⇒ 审批层按"缺注解就问"处理（决策 10），
+    // 不在这一层替它编一个默认值。
+    ...(remote.annotations ? { annotations: remote.annotations } : {}),
 
     async execute(args: Record<string, unknown>): Promise<ToolResult> {
       const result = await callTool(server, remote.name, args);
