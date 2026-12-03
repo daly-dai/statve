@@ -61,14 +61,16 @@ export type RunPipelineParams = {
   /**
    * 审批钩子（route 组装，含副作用：日志+弹框）。
    *
-   * 第二个参数是**这把工具自己声明了什么**（第 7 步 · E5）：由这一层从
-   * 注册表查好传出去 —— route 手里没有注册表，而引擎那边的钩子签名
-   * （`(call) => ToolDecision`）**一个字都不用改**（这是不改红线的关键）。
+   * ⚠️ **用对象传参，不用第二个位置参数**（2026-12-03 真机抓到的 bug）：
+   * 原先签名是 `(call, annotations)`，而 route 那边的箭头只写了 `(call)` ——
+   * 少接一个位置参数**是合法的**，TS 不报错，注解就被静默丢掉，
+   * 结果所有 MCP 工具又回到一律弹框（真机上验出来的）。
+   * 改成对象之后，route 用 `{ ...request }` 转发就不可能漏掉。
    */
-  beforeToolCall: (
-    call: ToolCallContent,
-    annotations?: ToolAnnotations,
-  ) => Promise<ToolDecision>;
+  beforeToolCall: (request: {
+    call: ToolCallContent;
+    annotations?: ToolAnnotations;
+  }) => Promise<ToolDecision>;
 };
 
 // 运行整个 pipeline：用户消息 + 落盘 + Agent Loop + 压缩 + 推 done
@@ -196,7 +198,10 @@ export async function runPipeline(params: RunPipelineParams) {
     // ⚠️ 包一层：引擎只给 `call`，这里补上"这把工具声明了什么"（查注册表）。
     //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按"要问"处理。
     beforeToolCall: (call) =>
-      params.beforeToolCall(call, toolRegistry.annotationsOf(call.name)),
+      params.beforeToolCall({
+        call,
+        annotations: toolRegistry.annotationsOf(call.name),
+      }),
     // 取消信号
     signal,
     // 工具调用输出

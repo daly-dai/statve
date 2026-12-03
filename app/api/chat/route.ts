@@ -180,9 +180,13 @@ export async function POST(req: NextRequest) {
           // 这次请求的环境：围栏根 = 本会话的工作空间，技能根由它派生（每请求一份，
           // 不再是模块常量 —— 那是 F2「所有会话共用第一个工作空间」的来源）
           toolContext,
-          beforeToolCall: (call) =>
+          // ⚠️ `{ ...request }` 把 call 和 annotations 一起转发 ——
+          // 用对象而不是第二个位置参数，就是为了让"漏接"不可能静默发生
+          // （2026-12-03 真机抓到的 bug：少接一个位置参数 TS 不报错，
+          //  注解被丢掉 ⇒ 所有 MCP 工具又回到一律弹框）。
+          beforeToolCall: (request) =>
             handleToolApproval({
-              call,
+              ...request,
               send,
               toolContext,
               // 审批结论也要进轨迹（C55 补记 14）：引擎只在"非放行"时发
