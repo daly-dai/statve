@@ -107,11 +107,17 @@ function whereOf(problem: McpConfigProblem | McpToolProblem): string {
 
 /** 一台一行：名字 · 状态 · 工具数；待批准的把下一步直接写出来 */
 function describeServer(server: McpServerReadout): string {
-  const state = describeState(server.state);
-  const tools = `${server.toolCount} 把工具`;
   if (!server.approved) {
-    return `  ⏸ ${server.name}：${state} · 未启用 ← 敲 \`/mcp approve ${server.name}\``;
+    return `  ⏸ ${server.name}：还没批准 · 未启用 ← 敲 \`/mcp approve ${server.name}\``;
   }
+  // ⚠️ `idle` 在这里的含义是"刚被踢了一脚、连接还没开始翻页"（本命令自己就
+  // 踢了它一脚，见 manager.snapshot）。直接照抄状态词会说成"还没开始连"，
+  // 用户刚敲完 approve 看到这句会以为没生效 —— 说"准备连接中"才是实情。
+  const state =
+    server.state === "idle"
+      ? "准备连接中（再敲一次看进展）"
+      : describeState(server.state);
+  const tools = `${server.toolCount} 把工具`;
   const error = server.lastError ? ` · ${server.lastError}` : "";
   return `  ${server.state === "ready" ? "✅" : "…"} ${server.name}：${state} · ${tools}${error}`;
 }

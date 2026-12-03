@@ -33,9 +33,11 @@ type FakeInit = {
   approved?: string[];
   problems?: Array<McpConfigProblem | McpToolProblem>;
   reconnectReturns?: boolean;
+  /** 覆盖某台的状态（默认：批准了 = ready，没批准 = pending） */
+  states?: Record<string, McpServerReadout["state"]>;
 };
 
-/** 一台假宿主：状态由 approved 推导，调用都记账 */
+/** 一台假宿主：状态由 approved 推导（可用 `states` 覆盖），调用都记账 */
 function fakeHost(init: FakeInit = {}) {
   const servers = init.servers ?? [FX, SLOW];
   const approved = new Set(init.approved ?? []);
@@ -48,7 +50,7 @@ function fakeHost(init: FakeInit = {}) {
       const isApproved = approved.has(server.name);
       return {
         name: server.name,
-        state: isApproved ? "ready" : "pending",
+        state: init.states?.[server.name] ?? (isApproved ? "ready" : "pending"),
         toolCount: isApproved ? 3 : 0,
         approved: isApproved,
       };
@@ -99,6 +101,18 @@ describe("/mcp —— 列表", () => {
     expect(result.text).toContain("slow：还没批准 · 未启用");
     expect(result.text).toContain("/mcp approve slow");
     expect(result.text).toContain("用法");
+  });
+
+  it("刚批准、连接还没开始 ⇒ 说「准备连接中」，不说「还没开始连」", async () => {
+    // 真实状态：`/mcp approve` 之后紧接着再敲 `/mcp`，读到的是 idle
+    // （本命令自己踢了懒连接一脚，连接在下一个微任务才真正起步）。
+    // 照抄状态词会显示"还没开始连"，用户会以为批准没生效。
+    const { host } = fakeHost({ approved: ["fx"], states: { fx: "idle" } });
+    const result = await run(host, "");
+    expect(result.kind).toBe("success");
+    if (result.kind !== "success") return;
+    expect(result.text).toContain("fx：准备连接中");
+    expect(result.text).not.toContain("还没开始连");
   });
 
   it("一台都没配 ⇒ 说清配置写在哪、改完敲 /reload", async () => {
