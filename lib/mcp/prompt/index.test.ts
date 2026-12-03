@@ -49,3 +49,56 @@ describe("renderMcpServersSection", () => {
     expect(renderMcpServersSection(many).length).toBeLessThanOrEqual(4_096);
   });
 });
+
+// ------------------------------------------------------------------
+// 第 6 步「未授权提醒」：配了但没批准的那些，模型也得知道
+// ------------------------------------------------------------------
+// 为什么要有：批准是**用户**的动作，在用户批准之前模型对这台 server
+// 一无所知 —— 用户问"我配的那个怎么用不了"，模型只能干瞪眼。
+describe("renderMcpServersSection —— 未授权提醒", () => {
+  it("只有未启用的 ⇒ 出现「未启用」那一节，并指向 /mcp approve", () => {
+    const section = renderMcpServersSection([
+      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
+    ]);
+    expect(section).toContain("## 已配置但未启用的 MCP server");
+    expect(section).toContain("groundapi");
+    expect(section).toContain("/mcp approve groundapi");
+    // 关键：不许把它混进"可用的"那一节（模型会以为能调）
+    expect(section).not.toContain("## 可用的 MCP server");
+    expect(section).not.toContain("把工具");
+  });
+
+  it("配了一台在连、没批准 —— 仍然要提醒（否则用户以为白配了）", () => {
+    const section = renderMcpServersSection([
+      { name: "fs", state: "connecting", toolCount: 0, approved: true },
+      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
+    ]);
+    expect(section).toContain("已配置但未启用");
+    expect(section).not.toContain("## 可用的 MCP server");
+  });
+
+  it("能用 + 未启用并存 ⇒ 两节都在，且各说各的", () => {
+    const section = renderMcpServersSection([
+      { name: "fs", state: "ready", toolCount: 14, approved: true },
+      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
+    ]);
+    expect(section).toContain("## 可用的 MCP server");
+    expect(section).toContain("- fs：14 把工具");
+    expect(section).toContain("## 已配置但未启用的 MCP server");
+    expect(section).toContain("/mcp approve groundapi");
+  });
+
+  it("什么都没配 ⇒ 仍是空串（逐字节不变，不废缓存）", () => {
+    expect(renderMcpServersSection([])).toBe("");
+  });
+
+  it("未启用的很多 ⇒ 整段也不超过 4096", () => {
+    const many = Array.from({ length: 200 }, (_, index) => ({
+      name: `server-${index}`,
+      state: "pending",
+      toolCount: 0,
+      approved: false,
+    }));
+    expect(renderMcpServersSection(many).length).toBeLessThanOrEqual(4_096);
+  });
+});
