@@ -183,16 +183,27 @@ type ReloadTarget = {
 
 | # | 判据 | 状态 |
 |---|---|---|
-| R1 | 改完 `mcp.json` 敲 `/reload` ⇒ 新配置生效（别名增删、`enabled`/参数变化都能看出来），**全程不重启进程** | ✅ **真机 2026-12-03**：1 台 → 加一台 → `/reload` 报 `2 台（待批准 2）`，同一进程，无重启 |
+| R1 | 改完 `mcp.json` 敲 `/reload` ⇒ 新配置生效（别名增删、`enabled`/参数变化都能看出来），**全程不重启进程** | ✅ **真机两遍**（函数级 + 真实接口）：`/reload` 后 `/api/mcp/servers` 当场变成 1 台；删配置后回到 0 台 |
 | R2 | 有对话在跑时敲 `/reload` ⇒ **被拒绝**、提示里有"等它们结束"和 `force`；带 `force` 则执行且提示会失效 | ✅ 单测（`lib/reload`）；⬜ GUI 里再点一次更稳 |
 | R3 | 输出**逐项如实**：MCP 有读数；技能那一行写"无需重载"（不是"已重载"） | ✅ 单测 + 真机输出（notes 两行原样带出） |
 | R4 | `mcp.json` 写坏 ⇒ 命令仍返回（不崩），把文件级问题报出来；好的一台不受影响 | ✅ 单测（"一项失败不连累其余"）+ 配置层原有测试 |
 | R5 | 连敲两次不炸；并发时第二次得到"上一次还没跑完" | ✅ 单测 |
-| R6 | 重载**不改变**批准状态：未批准的仍是 `pending`，批准过的仍可用 | ✅ **真机 2026-12-03**：批准 fx ⇒ 3 把工具；`/reload` 后 fx 仍 ready + 3 把工具，fx2 仍 `pending` |
+| R6 | 重载**不改变**批准状态：未批准的仍是 `pending`，批准过的仍可用 | ✅ **真机两遍**：批准后 `/reload` 仍 `ready` + 3 把工具；未批准的 fx2 仍 `pending` |
 | R7 | 单测：报告拼装、`force` 解析、busy 拒绝、某项抛错不影响其余 | ✅（`lib/reload` 6 条 + `lib/commands/reload` 6 条） |
 
 **真机怎么跑的**（2026-12-03，临时用例跑完即删）：真 `~/.statve/mcp.json` + 真 `node fixture-server.mjs` 子进程 + 真进程级单例；跑前备份用户配置、跑后还原（已核：数据根只剩 `sessions/` 与 `workspaces.json`，无残留 `fixture-server` 进程）。
 ⚠️ **没走 `/api/chat/command`**：它先要求"模型可用"（`selectModelSafe()`），本机无 key 就走不到命令 —— 见 ⑥ 的新发现。
+
+**第二遍：走真实接口**（2026-12-03，dev server 在跑、`.env.local` 有 key）。这一遍比函数级更硬 —— 命令、MCP 读数、批准全在**同一个服务端进程**里：
+
+| 步骤 | 观察 |
+|---|---|
+| `/reload`（无配置） | `✅ MCP：0 台，配置问题 0 条…` |
+| 写一份真 `mcp.json`（node + fixture）再 `/reload` | `✅ MCP：1 台，其中待批准 1 台` |
+| `GET /api/mcp/servers` | `{"fx": pending, toolCount 0, approved false}`，`visibleTools: []`（**安全边界：没批准就一把都看不见**） |
+| `POST /api/mcp/approve` | `idle` → 随后 `ready`，`toolCount 3`，`visibleTools` 直接是 `mcp__fx__echo / fail / whoami`（`exposure: direct` 生效，**不需要 `tool_search`**） |
+| 再 `/reload` | `✅ MCP：1 台`（**没有"待批准"**了）→ fx 仍 `ready` + 3 把工具 |
+| 删配置再 `/reload` | `✅ MCP：0 台`，`servers: []`；数据根复原、无残留子进程 |
 
 ## ⑥ ⚠️ 缺什么才能定案
 
