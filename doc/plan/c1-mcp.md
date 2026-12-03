@@ -1649,6 +1649,8 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 3. **展示**差异与迁移代价 → 用户拍板；
 4. 改 `lib/agent/index.ts` ⇒ **单独一个 commit**，展示清单里显式标注"本 commit 含红线文件改动"。
 
+⚠️ **2026-12-03 修正**：见 **9.16** —— 实读发现**引擎不参与决策**（只收 `beforeToolCall` 的回调结果），工具声明可以由管道层注入 ⇒ 第 7 步**大概率不需要动红线**。真需要改时照上面四步走，不许顺带。
+
 **判据**：MCP 工具不再靠名字前缀被识别，而是靠工具自己的声明；第 3 步的临时补丁**当天删掉**。
 
 #### 每批的回滚与提交纪律
@@ -1662,6 +1664,60 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 | B4 | 单独分支 | **红线单独 commit** |
 
 ---
+
+### 9.16 第 7 步（审批声明）· 一手对照（2026-12-03 · **待拍板**）
+
+#### pi 怎么做（一手，仓库 `E:\agents-read\pi`）
+
+| 事实 | 出处 |
+|---|---|
+| **没有"每工具一个 `needsConfirm` 布尔"**。工具带 **annotations**（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`），文档原话：「They come from the tool's author and are **not verified**; **permission extensions can use them** to decide which calls to confirm」 | `packages/coding-agent/src/core/extensions/types.ts:540-550` |
+| 审批由**扩展**在 `on("tool_call")` 里做（官方示例 `permission-gate.ts`：拦危险命令） | `docs/extensions.md:22` · `:3310` |
+| **MCP 调用也过这条管道**：「Every MCP call passes through Pi's tool pipeline. Extension `tool_call` / `tool_result` handlers, including permission gates, therefore apply to MCP tools」 | `docs/mcp.md:281` |
+| MCP 工具带 server 声明的注解；**缺注解时按 MCP 默认：不是只读、可能破坏、开放世界** ⇒ 等价于"缺注解就问" | `docs/mcp.md:283` |
+| 顺带印证：pi 的 `ToolExposure` 正好五档（`direct` / `model-only` / `codemode` / `deferred` / `hidden`），与我们照抄的一致 | `core/extensions/types.ts:540` |
+
+#### 我们今天（一手）
+
+- 决策在**产品层**：`app/api/chat/route.ts:289` 的 `handleToolApproval` 调 `decideToolCall`（`_pipeline/approval/index.ts`）；引擎只收 `ToolDecision`。
+- 判据是**名字**：`TOOLS_NEEDING_CONFIRM` 白名单（write_note / write_file / edit_file / delete_file / bash）+ `isMcpToolName()` 前缀补丁。
+- **MCP 的注解被我们扔了**：`lib/mcp/manager/stdio/index.ts` 的 `listTools` 只映射 `name` / `description` / `inputSchema`。
+
+#### ⭐ 一个修正计划的发现：第 7 步**大概率不用动红线**
+
+计划原写"动红线 `lib/agent/index.ts`"。实读下来：**引擎不参与决策** —— 它只收一个 `beforeToolCall(call) => ToolDecision` 的回调。
+⇒ 工具声明可以由**管道层**（`_pipeline/index.ts`，它手里有 registry）注入：把引擎那个一参回调包一层，在内部带上"这次调用的是什么工具、它声明了什么"。**引擎签名一个字都不用改。**
+
+⚠️ 仍按最坏打算：实施时若发现必须改 `lib/agent/index.ts`，**立即停手**、走红线流程（精读 pi → 对比 → 展示 → 拍板）。
+
+#### 两条路（**待拍板**）
+
+| | **A. 布尔** | **B. 注解**（pi 同形 · 推荐） |
+|---|---|---|
+| 工具声明 | `needsApproval: boolean` | `annotations: { readOnlyHint?, destructiveHint?, idempotentHint?, openWorldHint? }` |
+| 判据 | 直接读布尔 | 策略函数：**明确"只读且非破坏"才放行，其余都问**（缺注解 ⇒ 问，对齐决策 10） |
+| MCP | 远端一律声明 true（全问） | 转发 server 注解；**缺注解 ⇒ 问** |
+| 好处 | 简单直白 | 与已拍的**决策 10**（"缺注解就问"）一致；能区分"只读远端工具"与"能删数据的远端工具"；pi 同形 |
+| 代价 | 远端全问，噪音大 | 注解要从 stdio 适配层一路带上来（3 处映射）+ 策略函数 + 测试 |
+
+#### 改动清单（若走 B）
+
+1. `lib/mcp/manager/index.ts`：`RemoteTool` 加 `annotations?`（4 个可选布尔）
+2. `lib/mcp/manager/stdio/index.ts`：`listTools` 转发 `tool.annotations`
+3. `lib/mcp/tools/index.ts`：适配层把注解带到 `RegisteredTool`
+4. `lib/tools/types.ts`：`RegisteredTool` 加 `annotations?`（内置工具共用）
+5. 14 个内置工具工厂各自声明（read/list/grep/find/web_*/skill/todo/ask = 只读；write/edit/delete/bash = 破坏性）
+6. `_pipeline/approval/index.ts`：`decideToolCall` 改读注解，**删掉**名字白名单与 `isMcpToolName` 补丁
+7. `_pipeline/index.ts`：把工具声明注入 `beforeToolCall`
+8. 测试：现有 31 条 + 新增"缺注解 ⇒ 问""只读远端 ⇒ 放行"
+
+#### 验收判据
+
+- 远端工具**缺注解** ⇒ 弹框（现状保持）
+- 远端工具声明 `readOnlyHint: true` 且非破坏 ⇒ **不弹框**（今天做不到）
+- 内置 5 个写类工具仍弹框；`read_file` 等仍放行
+- 审批层对 `isMcpToolName` **零引用**（grep 可查）
+- `lib/agent/index.ts` **零改动**（若必须改，停下走红线）
 
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 
