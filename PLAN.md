@@ -291,6 +291,10 @@
 
 | C87 | **「请求观察」页面**：把**每次请求真正发出去的东西**看见 —— 系统提示词全文、工具清单（含 schema）、上下文消息条数与首尾、模型名、审批模式。现在「轨迹」tab 只能看**发生过的动作**，看不到"模型当时被要求了什么" | 用户 2026-12-04 原话：「后面还需要搭建一个页面，当前 trace 看不到 系统提示词等数据 只能看到轨迹 但是系统提示词也很重要」。真实痛点：提示词某一节没生效（技能清单 / MCP 那一节 / 工作区记忆）时，只能靠读代码推断"它到底长什么样"；今天为核对"模型手上到底有哪些工具"也只能开 F12 抓 SSE。⚠️ 纯 UI ⇒ `AGENTS.md` 11.8 必须先出静态 demo；数据源可先复用 `GET /api/tools`（C86 顺手加的只读接口）。⚠️ **2026-12-04 实测约束**：服务重启后**不强刷页面**，看到的仍是旧的系统提示词（而提示词其实是每请求现算的 —— 说明缓存/旧状态在你**看它的那条链路**上）⇒ 这个视图必须**每次现取**（不许在客户端 store 或 HTTP 层缓存），验收要加一条「重启服务后**不强刷**也能看到新内容」 | — | — | 未开始 |
 
+| C88 | **MCP `resources` 原语**：让 server 提供的资源（文档 / 文件树 / 数据库行…）能被列出来并读进来 —— 三把工具：列资源 · 列资源模板 · 按 URI 读；只有声明了 resources 能力的 server 才注册它们 | 一手：pi 的 `extensions/mcp/resources.js` 就是这三把（`list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`），连 `describeState` 都会标 `· resources`；DSH 也正好是这三把（我这边的工具列表里就有）。触发：接 docs / 文件树类 server 时 tools 不够用 —— **资源是 MCP 三大原语之一，我们只接了 tools**（2026-12-04 审计见 `c1-mcp` 9.18 之后） | — | — | 未开始 |
+| C89 | **MCP `prompts` 原语**：把 server 声明的提示词模板（比如一个 `/review-pr`）列出来并取用 —— **先要定"取回来的模板怎么进对话"**：当作用户消息注入？还是给模型一把工具让它调？ | MCP 规范把 prompts 列为三大原语之一；⚠️ **一手先例薄**：pi 的 MCP 扩展（`dist/extensions/mcp/`）**不处理 prompts**（grep 无 `listPrompts` / `getPrompt`）⇒ "取回来怎么用"没有可抄的答案，语义得自己定（这也是为什么它单独一项、不是 C88 的附赠）。触发：用户接的 server 带 prompts（Claude 生态里 slash-command 类 server 常见） | — | — | 未开始 |
+| C90 | **订阅 `notifications/tools/list_changed`**：server 在长连期间加了 / 换了工具，我们能立刻知道并刷新那一代工具清单，**不用等重连** | 我们代码自认没做：`lib/mcp/manager/index.ts:34` 的注释「第一版**不订阅 `listChanged`** ⇒ 长连期间 server 换了工具我们看不到，要等下一次重连（掉线/重启）才发现」。官方 client 支持订阅（`setNotificationHandler`，类型里明写 `notifications/tools/list_changed`）。⚠️ pi 的 MCP 扩展也没订阅（grep 无 `listChanged`）⇒ 没有一手实现可抄，只有官方 API。与 `doc/plan/c79-reload.md` 里的 **H3 层**（server 端清单变化）是同一件事 | — | — | 未开始 |
+
 #### 7.3.4 项目级事项（不属于任何功能/优化）
 
 | # | 做什么 | 依据 | 详细设计 | 验收（怎么算做完） | 状态 |
