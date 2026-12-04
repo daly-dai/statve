@@ -33,12 +33,13 @@ async function writeSkill(
 }
 
 describe("COMMAND_FACTORIES —— 命令清单单一事实源", () => {
-  it("当前内置 4 个命令（compact/clear/export/mcp）", () => {
+  it("当前内置 5 个命令（compact/clear/export/mcp/reload）", () => {
     expect(COMMAND_FACTORIES.map((f) => f().name)).toEqual([
       "compact",
       "clear",
       "export",
       "mcp",
+      "reload",
     ]);
   });
 });
@@ -51,6 +52,7 @@ describe("commandDescriptors —— 查询（不注册、不建注册表）", ()
       "compact",
       "export",
       "mcp",
+      "reload",
     ]);
     for (const command of descriptors) {
       expect(command.source).toBe("builtin");
@@ -69,10 +71,10 @@ describe("commandDescriptors —— 查询（不注册、不建注册表）", ()
 });
 
 describe("createCommands —— 执行（才实例化注册）", () => {
-  it("注册了全部内置命令（compact/clear/export/mcp）", () => {
+  it("注册了全部内置命令（compact/clear/export/mcp/reload）", () => {
     const registry = createCommands();
     expect(registry.names()).toEqual(
-      new Set(["compact", "clear", "export", "mcp"]),
+      new Set(["compact", "clear", "export", "mcp", "reload"]),
     );
   });
 });
@@ -124,6 +126,7 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
       "compact",
       "export",
       "mcp",
+      "reload",
       "code-review",
       "前端设计",
     ]);
@@ -157,6 +160,7 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
       "compact",
       "export",
       "mcp",
+      "reload",
     ]);
     expect(diagnostics.map((d) => d.name)).toEqual(["no-desc"]);
 
@@ -172,6 +176,7 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
       "compact",
       "export",
       "mcp",
+      "reload",
     ]);
     expect(diagnostics).toEqual([]);
   });
