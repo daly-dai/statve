@@ -55,6 +55,7 @@ export type { SessionLocation, SessionSummary } from "./session";
 
 // 工具系统（子模块门面：lib/tools/index.ts）
 export { ToolRegistry, createToolRegistry } from "./tools";
+export type { ToolAnnotations } from "./tools/types";
 export type { ToolContext } from "./tools";
 
 // 压缩总结（B2：真摘要生成）
@@ -98,6 +99,7 @@ export type {
 export { createCompactCommand } from "./commands/compact";
 export { createClearCommand } from "./commands/clear";
 export { createExportCommand } from "./commands/export";
+export { createMcpCommand } from "./commands/mcp";
 
 // 配置（唯一配置入口）
 export { config } from "./config";

@@ -108,6 +108,7 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
 
   return {
     name: "bash",
+    annotations: { destructiveHint: true, openWorldHint: true },
     description:
       "在工作区内执行一条 shell 命令，流式返回输出；执行前会弹框请用户确认。命令在 Windows 环境的 PowerShell 中运行（pwsh），可用 dir/type/get-content 等；避免 ls 等 Unix 专属命令。返回的是 stdout 与 stderr 合并后的文本。",
     // 这把工具**专属的规矩**：住工具文件里，不住提示词文件里（判据见 `RegisteredTool.guidelines`）。

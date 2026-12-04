@@ -22,7 +22,13 @@ export function createPipelineTools(params: {
    */
   toolContext: ToolContext;
   store: JsonlSessionStore;
-  recorder: TraceRecorder;
+  /**
+   * 轨迹记录器。这里**只用到 `runId`**（`ask_user_question` 的挂起问答要按 run 找回）。
+   *
+   * 收窄成 `Pick<…, "runId">` 是为了让只读探测（`GET /api/tools`）能不建真记录器 ——
+   * 否则每探一次就多一个空轨迹文件。生产照旧传完整 recorder。
+   */
+  recorder: Pick<TraceRecorder, "runId">;
   send: (frame: StreamFrame) => void;
 }) {
   return createToolRegistry(params.toolContext, {

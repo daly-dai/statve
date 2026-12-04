@@ -29,7 +29,12 @@ import {
   runControllers,
   config,
 } from "@/lib";
-import type { ToolCallContent, ToolDecision, ToolContext } from "@/lib";
+import type {
+  ToolAnnotations,
+  ToolCallContent,
+  ToolDecision,
+  ToolContext,
+} from "@/lib";
 import type { StreamFrame } from "./_pipeline/frames";
 import {
   decideToolCall,
@@ -175,9 +180,13 @@ export async function POST(req: NextRequest) {
           // 这次请求的环境：围栏根 = 本会话的工作空间，技能根由它派生（每请求一份，
           // 不再是模块常量 —— 那是 F2「所有会话共用第一个工作空间」的来源）
           toolContext,
-          beforeToolCall: (call) =>
+          // ⚠️ `{ ...request }` 把 call 和 annotations 一起转发 ——
+          // 用对象而不是第二个位置参数，就是为了让"漏接"不可能静默发生
+          // （2026-12-03 真机抓到的 bug：少接一个位置参数 TS 不报错，
+          //  注解被丢掉 ⇒ 所有 MCP 工具又回到一律弹框）。
+          beforeToolCall: (request) =>
             handleToolApproval({
-              call,
+              ...request,
               send,
               toolContext,
               // 审批结论也要进轨迹（C55 补记 14）：引擎只在"非放行"时发
@@ -281,8 +290,13 @@ async function handleToolApproval(params: {
   toolContext: ToolContext;
   /** 把审批结论写进轨迹（越界被批准时引擎不会发事件，需要在这里补一条） */
   record: (event: AgentEvent) => void;
+  /**
+   * **这把工具自己声明了什么**（`RegisteredTool.annotations`）——
+   * 由 pipeline 从注册表里查好传进来。缺省 = 没声明 ⇒ 审批层要问。
+   */
+  annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { call, send, toolContext, record } = params;
+  const { call, send, toolContext, record, annotations } = params;
   // 决策交给纯函数 decideToolCall（_pipeline/approval/index.ts，已单测覆盖）：
   //   - allow / block / rewrite → 直接用决策
   //   - request → 需要人工确认：这里执行副作用（推帧 + 挂起弹框 + 记轨迹）
@@ -290,6 +304,7 @@ async function handleToolApproval(params: {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
     getApprovalMode,
+    annotations,
   });
   if (decision.action !== "request") return decision;
 

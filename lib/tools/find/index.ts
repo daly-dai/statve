@@ -15,6 +15,7 @@ export function createFindTool(
 ): RegisteredTool {
   return {
     name: "find",
+    annotations: { readOnlyHint: true },
     description:
       "按文件名模式查找文件（支持 * 通配符），返回相对路径（工作空间内）或绝对路径（工作空间外）。默认在工作空间内；确实需要查外面时，可以用绝对路径作为起点提出（会先向人确认）。",
     parameters: {

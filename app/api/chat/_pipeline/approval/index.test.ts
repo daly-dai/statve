@@ -92,10 +92,13 @@ describe("decideToolCall —— 分级模式", () => {
     expect(r.action).toBe("block");
   });
 
-  it("never 模式 + 只读工具 → allow（不在确认名单）", () => {
+  it("never 模式 + 只读工具 → allow（声明只读就不在确认之列）", () => {
     const r = decideToolCall(
       call("read_file", { path: "x.ts" }),
-      ctx({ getApprovalMode: () => "never" }),
+      ctx({
+        getApprovalMode: () => "never",
+        annotations: { readOnlyHint: true },
+      }),
     );
     expect(r.action).toBe("allow");
   });
@@ -136,9 +139,70 @@ describe("decideToolCall —— bash 不再做静态分析", () => {
   });
 });
 
+// ============================================================
+// 工具自我声明（E5 · 2026-12-03）：审批不再看名字，只看工具自己说了什么
+// ============================================================
+// 以前这里钉的是「`mcp__` 前缀 ⇒ 一律弹框」（名字白名单 + 前缀补丁）。
+// 现在判据换成 `RegisteredTool.annotations`：
+//   · **缺注解 ⇒ 问**（决策 10）—— MCP server 没声明时就是这个形状
+//   · 明确"只读且非破坏" ⇒ 放行（这是这次新获得的能力）
+//   · 其余（含自相矛盾：说只读又说会破坏）⇒ 问
+describe("decideToolCall —— 工具声明（annotations）决定要不要问", () => {
+  it("缺注解 ⇒ request（MCP server 没声明时就是这种）", () => {
+    // 真实状态：接上任何一个 server，它的写操作工具就长这样
+    // （github 的 create_issue、filesystem 的 write_file……）。
+    expect(
+      decideToolCall(call("mcp__github__create_issue"), ctx()).action,
+    ).toBe("request");
+  });
+
+  it("⭐ 远端声明「只读且非破坏」 ⇒ allow（以前做不到：一切按前缀全问）", () => {
+    const c = ctx({ annotations: { readOnlyHint: true } });
+    expect(decideToolCall(call("mcp__fs__read_file"), c).action).toBe("allow");
+  });
+
+  it("声明「可能破坏」 ⇒ request（哪怕同时说只读，也按最坏算）", () => {
+    const c = ctx({
+      annotations: { readOnlyHint: true, destructiveHint: true },
+    });
+    expect(decideToolCall(call("mcp__github__delete_repo"), c).action).toBe(
+      "request",
+    );
+  });
+
+  it("声明了但没声明只读 ⇒ request（`destructiveHint:false` 不等于只读）", () => {
+    const c = ctx({ annotations: { destructiveHint: false } });
+    expect(decideToolCall(call("mcp__x__do"), c).action).toBe("request");
+  });
+
+  it("never 模式 + 缺注解 ⇒ block（MCP 不是 never 的例外）", () => {
+    expect(
+      decideToolCall(
+        call("mcp__github__create_issue"),
+        ctx({ getApprovalMode: () => "never" }),
+      ).action,
+    ).toBe("block");
+  });
+
+  it("bypass（YOLO）+ 缺注解 ⇒ allow（模式是唯一的「别再问」开关）", () => {
+    expect(
+      decideToolCall(
+        call("mcp__github__create_issue"),
+        ctx({ getApprovalMode: () => "bypass" }),
+      ).action,
+    ).toBe("allow");
+  });
+
+  it("注册表里没有的工具名 ⇒ 也 request（动态来源不许兜底放行）", () => {
+    // 这是那次洞的**本形**：名字随便起一个、注解也没有 —— 以前滑到兜底 allow。
+    expect(decideToolCall(call("create_issue"), ctx()).action).toBe("request");
+  });
+});
+
 describe("decideToolCall —— list_files 补默认参数", () => {
   it("list_files 无 path → rewrite 补 '.'", () => {
-    const r = decideToolCall(call("list_files", {}), ctx());
+    const c = ctx({ annotations: { readOnlyHint: true } });
+    const r = decideToolCall(call("list_files", {}), c);
     expect(r.action).toBe("rewrite");
     if (r.action === "rewrite") {
       expect(r.args).toEqual({ path: "." });
@@ -146,34 +210,40 @@ describe("decideToolCall —— list_files 补默认参数", () => {
   });
 
   it("list_files 有 path → 不动", () => {
-    expect(
-      decideToolCall(call("list_files", { path: "src" }), ctx()).action,
-    ).toBe("allow");
+    const c = ctx({ annotations: { readOnlyHint: true } });
+    expect(decideToolCall(call("list_files", { path: "src" }), c).action).toBe(
+      "allow",
+    );
   });
 });
 
 describe("decideToolCall —— 只读工具默认放行", () => {
-  it("read_file / grep / find → allow", () => {
+  it("read_file / grep / find（声明只读）→ allow", () => {
+    const c = ctx({ annotations: { readOnlyHint: true } });
     for (const name of ["read_file", "grep", "find"]) {
-      expect(decideToolCall(call(name), ctx()).action).toBe("allow");
+      expect(decideToolCall(call(name), c).action).toBe("allow");
     }
   });
 });
 
 describe("decideToolCall —— A5 的两个 web 工具不弹框", () => {
-  it("web_fetch / web_search → allow（只读放行，不在 TOOLS_NEEDING_CONFIRM）", () => {
+  it("web_fetch / web_search → allow（声明只读 + 开放世界）", () => {
     // ⭐ 这不是"顺带断言"，它钉的是一条**设计决策**（A5 详案）：
     // web_fetch 之所以要拦 loopback，正是因为它是**放行档、没人把关**。
-    // 哪天有人把它加进 TOOLS_NEEDING_CONFIRM，那条决策的前提就变了——
+    // 哪天有人把它们改成"要确认"（删掉 readOnlyHint），那条决策的前提就变了——
     // 这条用例会红，提醒去重读 A5 详案。
+    const c = ctx({ annotations: { readOnlyHint: true, openWorldHint: true } });
     for (const name of ["web_fetch", "web_search"]) {
-      expect(decideToolCall(call(name), ctx()).action).toBe("allow");
+      expect(decideToolCall(call(name), c).action).toBe("allow");
     }
   });
 
-  it("对照：确认清单里的 bash → request（证明上面的 allow 不是恒真）", () => {
+  it("对照：bash（声明破坏性）→ request（证明上面的 allow 不是恒真）", () => {
     // 没有这条对照，上面那条在"所有工具都放行"的实现下也会绿——等于没测。
-    expect(decideToolCall(call("bash", { command: "ls" }), ctx()).action).toBe(
+    const c = ctx({
+      annotations: { destructiveHint: true, openWorldHint: true },
+    });
+    expect(decideToolCall(call("bash", { command: "ls" }), c).action).toBe(
       "request",
     );
   });

@@ -51,6 +51,7 @@ const DESCRIPTION = [
 export function createSkillTool(skillsRoots: string[]): RegisteredTool {
   return {
     name: "skill",
+    annotations: { readOnlyHint: true },
     description: DESCRIPTION,
     parameters: {
       type: "object",

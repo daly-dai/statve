@@ -18,6 +18,7 @@
 // ============================================================
 
 import type { AgentMessage, ToolCallContent, UserMessage } from "@/lib/types";
+import type { ToolAnnotations } from "@/lib/tools/types";
 import type { TeachingModel } from "@/lib/model";
 import type { JsonlSessionStore } from "@/lib/session";
 import type { TraceRecorder } from "@/lib/trace";
@@ -39,6 +40,8 @@ import {
 import type { StreamFrame } from "./frames";
 import { buildSystemPrompt } from "./prompt";
 import { createPipelineTools } from "./tools";
+import { getMcpHost } from "@/lib/mcp/runtime";
+import { renderMcpServersSection } from "@/lib/mcp/prompt";
 import { maybeCompact } from "./compact";
 import { computeContextPressure } from "./context";
 
@@ -55,8 +58,19 @@ export type RunPipelineParams = {
    * 由 route.ts 组装一次 —— 值与理由见 `lib/tools/index.ts` 的 `ToolContext`。
    */
   toolContext: ToolContext;
-  /** 审批钩子（route 组装，含副作用：日志+弹框） */
-  beforeToolCall: (call: ToolCallContent) => Promise<ToolDecision>;
+  /**
+   * 审批钩子（route 组装，含副作用：日志+弹框）。
+   *
+   * ⚠️ **用对象传参，不用第二个位置参数**（2026-12-03 真机抓到的 bug）：
+   * 原先签名是 `(call, annotations)`，而 route 那边的箭头只写了 `(call)` ——
+   * 少接一个位置参数**是合法的**，TS 不报错，注解就被静默丢掉，
+   * 结果所有 MCP 工具又回到一律弹框（真机上验出来的）。
+   * 改成对象之后，route 用 `{ ...request }` 转发就不可能漏掉。
+   */
+  beforeToolCall: (request: {
+    call: ToolCallContent;
+    annotations?: ToolAnnotations;
+  }) => Promise<ToolDecision>;
 };
 
 // 运行整个 pipeline：用户消息 + 落盘 + Agent Loop + 压缩 + 推 done
@@ -133,6 +147,17 @@ export async function runPipeline(params: RunPipelineParams) {
     send,
   });
 
+  // 1e-2) MCP：把这一代该给模型的工具注册进去。
+  //   一次做完三件事：① 从 messages 重放激活记录 ② 决定要不要注册 tool_search
+  //   ③ 顺手拿到每台 server 的状态与工具数（提示词那一节要用）。
+  //   ⚠️ 没有配置 / 没批准 / 没连上时它返回空数组 —— 行为与没有 MCP 时一致。
+  // ⭐ C86：`onActivate` 让 `tool_search` 命中时**当场**把真工具注册进来 ——
+  //    没有它，激活要等到下一次请求才生效，同一轮里逐把调用全是 `Tool not found`。
+  const mcp = getMcpHost().toolsForRequest(context, {
+    onActivate: (tool) => toolRegistry.register(tool),
+  });
+  for (const tool of mcp.tools) toolRegistry.register(tool);
+
   // 1f) 系统提示词的**唯一装配点**（C34，2026-09-16 从 route.ts 搬来）。
   //     为什么搬：提示词有三个输入，其中"各工具专属的规矩"来自 `toolRegistry.guidelines()`
   //     —— 而注册表是在这一层建的。放在 route.ts 就只能装两个，第三个没地方来。
@@ -156,6 +181,7 @@ export async function runPipeline(params: RunPipelineParams) {
     skillCatalog: buildSkillCatalog(skills, diagnostics),
     toolGuidelines: toolRegistry.guidelines(),
     workspaceMemory,
+    mcpServers: renderMcpServersSection(mcp.servers),
   });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
@@ -165,15 +191,23 @@ export async function runPipeline(params: RunPipelineParams) {
     // 上下文
     messages: context,
     // ·工具注册表
-    tools: toolRegistry.definitions(),
+    //   ⚠️ 必须是 `liveDefinitions()`（活视图），不是 `definitions()`（快照）——
+    //   引擎每轮读同一个数组引用，`tool_search` 运行期注册的工具才能被下一轮看见（C86）。
+    tools: toolRegistry.liveDefinitions(),
     // 模型
     model,
     // 工具注册表
     toolRegistry,
     // 最大轮数
     maxTurns: config.agent.maxTurns,
-    // 工具调用前审批钩子
-    beforeToolCall: params.beforeToolCall,
+    // 工具调用前审批钩子。
+    // ⚠️ 包一层：引擎只给 `call`，这里补上"这把工具声明了什么"（查注册表）。
+    //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按"要问"处理。
+    beforeToolCall: (call) =>
+      params.beforeToolCall({
+        call,
+        annotations: toolRegistry.annotationsOf(call.name),
+      }),
     // 取消信号
     signal,
     // 工具调用输出

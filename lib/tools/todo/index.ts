@@ -25,6 +25,7 @@ export type TodoCounts = {
 export function createTodoTool(hooks: ToolHooks): RegisteredTool {
   return {
     name: "todo_write",
+    annotations: { readOnlyHint: true },
     description:
       "记录并更新当前工作的任务清单。每次调用发送整个列表，它会替换之前的列表（没有部分更新、没有单条编辑）。复杂任务开始前先列出任务，任务状态变化时更新整表。状态：pending（未开始）/ in_progress（进行中）/ completed（已完成）；同时最多一个进行中。",
     // 专属规矩：上面 description 已经覆盖"每次发整个列表 / 先列任务 / 状态语义"，

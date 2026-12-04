@@ -56,6 +56,7 @@ export function createWebSearchTool(
 
   return {
     name: "web_search",
+    annotations: { readOnlyHint: true, openWorldHint: true },
     description:
       "搜索互联网上的最新信息，返回若干条带 URL 的来源。" +
       `一次可以给 1-${maxQueries} 条查询（会并发搜并合并去重）；` +

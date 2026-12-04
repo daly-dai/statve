@@ -15,6 +15,7 @@ export function createDeleteTool(
 ): RegisteredTool {
   return {
     name: "delete_file",
+    annotations: { destructiveHint: true },
     description:
       "删除一个文件（不可逆；调用前会弹框请你确认）。默认在工作空间内；确实需要删外面的文件时，可以用绝对路径提出（会先向人确认，且只放行这一次）。",
     parameters: {

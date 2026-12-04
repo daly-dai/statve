@@ -14,6 +14,7 @@ export function createListTool(
 ): RegisteredTool {
   return {
     name: "list_files",
+    annotations: { readOnlyHint: true },
     description:
       "列出一个目录里的文件。默认在工作空间内；确实需要列工作空间外的目录时，可以用绝对路径提出（会先向人确认）。",
     parameters: {

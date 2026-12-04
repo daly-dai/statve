@@ -16,6 +16,7 @@ export function createGrepTool(
 ): RegisteredTool {
   return {
     name: "grep",
+    annotations: { readOnlyHint: true },
     description:
       "按正则表达式搜索文件内容，返回 路径:行号:匹配行。默认在工作空间内；确实需要搜工作空间外时，可以用绝对路径作为起点提出（会先向人确认）。",
     parameters: {

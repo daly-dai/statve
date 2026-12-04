@@ -229,7 +229,10 @@ function parseFrontmatter(raw: string): Frontmatter | null {
   if (endIndex === -1) return null;
 
   const fields = new Map<string, string>();
-  for (const line of lines.slice(1, endIndex)) {
+  const header = lines.slice(1, endIndex);
+
+  for (let i = 0; i < header.length; i++) {
+    const line = header[i];
     const match = /^([A-Za-z0-9_-]+):[ \t]*(.*)$/.exec(line);
     if (!match) {
       // 合法的"非键行"三类：空行 / 缩进行（上一个键的嵌套块 —— 真实技能里
@@ -243,7 +246,20 @@ function parseFrontmatter(raw: string): Frontmatter | null {
       // 绝不能让前半段正文被当成字段静默吞掉（2026-09-17 T8a · a1）。
       return null;
     }
+
     const [, key, rawValue] = match;
+
+    // ⭐ YAML 块标量（`|` 字面 / `>` 折叠）：值在**后面的缩进行**里，
+    // `key:` 这一行只有一个标记。见下面 `blockScalarStyle` 的注释。
+    const style = blockScalarStyle(rawValue);
+    if (style) {
+      const block = collectBlockScalar(header, i + 1);
+      i = block.nextIndex - 1;
+      if (!fields.has(key))
+        fields.set(key, renderBlockScalar(style, block.lines));
+      continue;
+    }
+
     if (!fields.has(key)) fields.set(key, unquote(rawValue));
   }
 
@@ -255,6 +271,76 @@ function parseFrontmatter(raw: string): Frontmatter | null {
       .replace(/^\n+/, "")
       .trimEnd(),
   };
+}
+
+/**
+ * 从 `start` 起收集块标量的**缩进行**（空行算块内，回到顶格即结束）。
+ *
+ * 拆成独立函数是为了压住嵌套层数（`max-depth` 限 3）：主循环已经在
+ * for + if 里了，再嵌两层就报错。
+ */
+function collectBlockScalar(
+  lines: readonly string[],
+  start: number,
+): { lines: string[]; nextIndex: number } {
+  const body: string[] = [];
+  let index = start;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (line.trim() === "") {
+      body.push("");
+      index += 1;
+      continue;
+    }
+    if (!/^[ \t]/.test(line)) break; // 回到顶格 = 块结束
+    body.push(line);
+    index += 1;
+  }
+  return { lines: body, nextIndex: index };
+}
+
+/**
+ * 块标量的标记：`|`（literal，保留换行）/ `>`（folded，行间补空格），
+ * 允许带 chomping 指示符 `-` / `+`（我们统一 trim，不保留结尾空行）。
+ *
+ * ⚠️ 为什么必须支持（2026-12-04 真机）：`~/.agents/skills/article-writer/SKILL.md`
+ * 就是这么写的 —— 旧解析器把 `|` 当成了描述，它**非空**所以通过了"description
+ * 必填"的校验，于是提示词里那一条变成 ``- `article-writer`: |``。不报错、不告警。
+ */
+function blockScalarStyle(rawValue: string): "literal" | "folded" | undefined {
+  const trimmed = rawValue.trim();
+  if (!/^[|>][+-]?$/.test(trimmed)) return undefined;
+  return trimmed.startsWith("|") ? "literal" : "folded";
+}
+
+/** 把块标量的缩进行还原成值：先去掉公共缩进，再按 `|` / `>` 的语义拼接 */
+function renderBlockScalar(
+  style: "literal" | "folded",
+  lines: readonly string[],
+): string {
+  const indents = lines
+    .filter((line) => line.trim() !== "")
+    .map((line) => /^[ \t]*/.exec(line)?.[0].length ?? 0);
+  const common = indents.length > 0 ? Math.min(...indents) : 0;
+  const dedented = lines.map((line) => line.slice(common));
+
+  if (style === "literal") return dedented.join("\n").trim();
+
+  // folded：普通换行折成空格，**空行**保留成段落分隔
+  const folded: string[] = [];
+  let pendingBreak = false;
+  for (const line of dedented) {
+    const text = line.trim();
+    if (text === "") {
+      pendingBreak = true;
+      continue;
+    }
+    if (folded.length === 0) folded.push(text);
+    else if (pendingBreak) folded.push("\n" + text);
+    else folded.push(" " + text);
+    pendingBreak = false;
+  }
+  return folded.join("").trim();
 }
 
 /** 去掉 YAML 里包 value 的引号（真实样本里两种都有：纯文本 / 带转义引号的双引号） */

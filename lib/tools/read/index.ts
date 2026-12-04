@@ -29,6 +29,7 @@ export function createReadTool(
 ): RegisteredTool {
   return {
     name: "read_file",
+    annotations: { readOnlyHint: true },
     description:
       "读取一个 UTF-8 文本文件。默认在工作空间内；确实需要工作空间外的文件时，可以直接用绝对路径提出（会先向人确认，且只放行这一次）。大文件可以按行区间分段读（offset / limit）。",
     parameters: {

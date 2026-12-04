@@ -19,6 +19,7 @@ export function createWriteNoteTool(
 ): RegisteredTool {
   return {
     name: "write_note",
+    annotations: { destructiveHint: true },
     description: "在 workspace/notes/ 下写入一条 markdown 笔记。",
     parameters: {
       type: "object",

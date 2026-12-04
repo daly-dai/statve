@@ -1,0 +1,573 @@
+// ============================================================
+// lib/mcp/manager —— 连接持有 / 每台 server 一份状态 / 退避重连（6.9-5 的落地）
+// ============================================================
+// 为什么需要"持有者"：`connect` 起的是**子进程**，它比一次请求活得久。
+// 工具对象每次请求重新组装（既有前提，不动），但它们只是薄壳 ——
+// 真正的东西（client / 管道 / 进程）住在这里。
+//
+// 状态机（每台 server 一份，互不影响）：
+//
+//   pending ──批准──→ idle ──第一次组装──→ connecting ──成功──→ ready
+//                       ↑                     │                  │
+//                       │                     └─失败─→ backoff ←──┴─断线
+//                       └──────窗口到点（1,2,4,8,16,30,30…秒）──────┘
+//   （任意状态 ──退出/禁用──→ stopped）
+//
+// 四条关键设计（都不是实现细节，改了就是另一个东西）：
+//
+// ① **懒连接 ≠ 首轮就有工具**：`snapshot()` 是**同步**的，它读到的是缓存，
+//    顺手踢一脚连接就立刻返回。代价：刚配好的 server，**第一轮模型看不到它的
+//    工具**，连上之后的下一轮才有。换成"等它连上再返回"就是把一轮对话押在
+//    一个可能起不来的外部进程上，不接受。
+//
+// ② **断线不删工具**：`backoff` 期间 `tools` 照旧给出去。两个理由 ——
+//    工具清单突变 = 提示词变了 = 整段前缀缓存作废；而且"工具突然消失"会让
+//    模型以为自己调错了。它会尝试调用、拿到一条人话错误，这才是正确的信号。
+//
+// ③ **单飞 + 并发上限**：同一个 server 的连接尝试只有一个在飞（否则 3 个并发
+//    请求起 3 个进程）；跨 server 也有上限（默认 3）—— 200 台配置不该在第一个
+//    请求里同时 spawn 200 个进程。
+//
+// ④ **只重试"建立连接"，不重放调用**：`tools/call` 失败就把错误交回模型。
+//    重放可能重复写一次，而模型看得懂"这次没成、要不要再来一次"。
+//
+// ⚠️ 第一版**不订阅 `listChanged`** ⇒ 长连期间 server 换了工具我们看不到，
+// 要等下一次重连（掉线/重启）才发现。这是"不做 listChanged 订阅"的直接后果。
+// ============================================================
+
+import type { ToolAnnotations } from "../../tools/types";
+import type { McpServerConfig } from "../config";
+
+/** 一台 server 在状态机里的位置 */
+export type McpServerState =
+  | "pending" // 配了但没批准 —— 不连
+  | "idle" // 已批准，还没连（懒）
+  | "connecting" // 正在起进程 + 握手
+  | "ready" // 连上了
+  | "backoff" // 连不上 / 掉线，等窗口
+  | "stopped"; // 退出 / 禁用
+
+/** 远端工具的原样描述 —— 公开名（`mcp__…`）是适配层算的，不在这 */
+export type RemoteTool = {
+  /** 远端自报的原始名 */
+  name: string;
+  description?: string;
+  /** 输入的 JSON Schema（原样；怎么塞进工具定义是适配层的事） */
+  inputSchema: unknown;
+  /**
+   * server 声明的注解（`readOnlyHint` 等，含义同 MCP 规范）。
+   * **缺省 = 什么都别说** ⇒ 审批层按"可能要问"处理（决策 10：缺注解就问）。
+   */
+  annotations?: ToolAnnotations;
+};
+
+/** 一次远端调用：成功给原样的内容块，失败给**能给模型看**的人话 */
+export type McpCallResult =
+  { ok: true; content: unknown } | { ok: false; error: string };
+
+/**
+ * 一条连接。**注入进来的**（生产 = 官方 `Client` + `StdioClientTransport`，
+ * 测试 = 假连接）—— 这条缝让状态机能在沙箱里测，一个进程都不用起。
+ */
+export type McpConnection = {
+  /**
+   * server 在 `initialize` 里自己声明的"我是干什么的"（官方 client 的
+   * `getInstructions()`）。可选：多数 server 不给。
+   *
+   * 用途：配置里没写 `description` 时，提示词的 MCP 那一节拿它兜底（pi 同款）。
+   */
+  instructions?: string;
+  listTools(): Promise<RemoteTool[]>;
+  callTool(
+    rawName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpCallResult>;
+  close(): Promise<void> | void;
+  /** 断线通知（进程退出 / 管道断）。不实现就只能等下一次调用报错才发现 */
+  onClosed?(handler: (reason: string) => void): void;
+  /** 子进程 pid（诊断 / 清孤儿进程用；内存传输没有这个概念，所以可选） */
+  pid?(): number | null;
+};
+
+/** 留痕用的事件（读数 / 日志 / 轨迹都从这里接） */
+export type McpEvent = {
+  kind: "approved" | "connected" | "failed" | "disconnected" | "tools-changed";
+  server: string;
+  detail?: string;
+};
+
+/** 给外面看的快照（不含连接对象本身 —— 那是内部的事） */
+export type McpServerRuntime = {
+  name: string;
+  state: McpServerState;
+  /** 这一代工具清单（断线时**保留**上一代，见文件头 ②） */
+  tools: RemoteTool[];
+  /**
+   * 一句"这台是干什么的"：配置的 `description` 优先，连上后用 server 自己的
+   * `instructions` 兜底（只取第一行）。给提示词那一节用。
+   */
+  summary?: string;
+  /** 最近一次失败的人话原因（连上后清空） */
+  lastError?: string;
+  /** `backoff` 时下一次重试的时刻（毫秒时间戳） */
+  retryAt?: number;
+};
+
+/** 定时器，注入为了测退避（默认 `setTimeout`，返回取消函数） */
+export type ScheduleFn = (fn: () => void, delayMs: number) => () => void;
+
+export type CreateMcpManagerOptions = {
+  servers: McpServerConfig[];
+  /** 已批准的别名（第 6 步从记档读；现在测试直接给） */
+  approved?: string[];
+  /** 起一条连接 */
+  connect: (server: McpServerConfig) => Promise<McpConnection>;
+  schedule?: ScheduleFn;
+  /** 同时在连的 server 上限（默认 3 —— 见文件头 ③） */
+  maxParallelConnects?: number;
+  /** 一次 `tools/call` 等多久（默认 60s —— 只防挂死，不替代 server 自己的超时） */
+  callTimeoutMs?: number;
+  now?: () => number;
+  onEvent?: (event: McpEvent) => void;
+};
+
+export type McpManager = {
+  /** 同步读快照；顺手踢一脚懒连接（**不等**，见文件头 ①） */
+  snapshot(): McpServerRuntime[];
+  /** 调一次远端工具（找不到 server / 没批准 / 连不上都给 `ok: false`） */
+  callTool(
+    serverName: string,
+    rawName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpCallResult>;
+  /** 批准一台（`pending → idle`）—— 记档落盘是第 6 步的事 */
+  approve(serverName: string): void;
+  /**
+   * 手动重连一台：关掉当前连接、清掉退避、立刻重开。
+   * 返回 false = 没有这台（或宿主已停用）。
+   * 为什么需要它：连接可能"活着但没用"（server 卡死 / 换了 token），
+   * 等它自己断太慢 —— 用户要能按一下重来（第 6 步的 `/mcp reconnect`）。
+   */
+  reconnect(serverName: string): boolean;
+  /** 关掉所有连接和定时器 */
+  dispose(): Promise<void>;
+};
+
+/** 退避：1s 起，每次翻倍，封顶 30s，无限重试 */
+const BACKOFF_BASE_MS = 1_000;
+const BACKOFF_CAP_MS = 30_000;
+
+/** 第 n 次重试前等多久（n 从 0 数：1s, 2s, 4s, 8s, 16s, 30s, 30s…） */
+export function backoffDelay(attempt: number): number {
+  return Math.min(BACKOFF_BASE_MS * 2 ** attempt, BACKOFF_CAP_MS);
+}
+
+/** 内部运行态：比对外快照多连接、退避计数、在飞的那次尝试 */
+type Runtime = {
+  config: McpServerConfig;
+  state: McpServerState;
+  tools: RemoteTool[];
+  /** 一句"这台是干什么的"（配置 description 优先，连上后 instructions 兜底） */
+  summary?: string;
+  lastError?: string;
+  retryAt?: number;
+  /** 已经失败了几次（退避用；连上就归零） */
+  attempt: number;
+  connection?: McpConnection;
+  /** 在飞的那次连接（单飞，见文件头 ③） */
+  connecting?: Promise<void>;
+  /** 取消退避定时器 */
+  cancelRetry?: () => void;
+};
+
+export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
+  const {
+    connect,
+    schedule = defaultSchedule,
+    maxParallelConnects = 3,
+    callTimeoutMs = 60_000,
+    now = Date.now,
+    onEvent,
+  } = options;
+
+  const approved = new Set(options.approved ?? []);
+  const runtimes = new Map<string, Runtime>();
+  for (const server of options.servers) {
+    runtimes.set(server.name, {
+      config: server,
+      state: approved.has(server.name) ? "idle" : "pending",
+      tools: [],
+      ...(server.description ? { summary: server.description } : {}),
+      attempt: 0,
+    });
+  }
+
+  let disposed = false;
+  let activeConnects = 0;
+  const slotWaiters: Array<() => void> = [];
+
+  function emit(event: McpEvent): void {
+    onEvent?.(event);
+  }
+
+  // --- 并发闸门：同时在连的 server 不超过 maxParallelConnects ---
+  function acquireSlot(): Promise<void> {
+    if (activeConnects < maxParallelConnects) {
+      activeConnects += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      slotWaiters.push(() => {
+        activeConnects += 1;
+        resolve();
+      });
+    });
+  }
+
+  function releaseSlot(): void {
+    activeConnects -= 1;
+    slotWaiters.shift()?.();
+  }
+
+  /**
+   * 连上（或失败）这一台。**单飞**：已有一次在飞就复用同一个 promise，
+   * 否则 3 个并发请求会起 3 个进程。
+   */
+  function ensureConnected(runtime: Runtime): Promise<void> {
+    if (runtime.connecting) return runtime.connecting;
+    if (runtime.state !== "idle" && runtime.state !== "backoff") {
+      return Promise.resolve();
+    }
+
+    const attempt = (async () => {
+      await acquireSlot();
+      try {
+        await connectOnce(runtime);
+      } finally {
+        releaseSlot();
+      }
+    })();
+
+    runtime.connecting = attempt.finally(() => {
+      runtime.connecting = undefined;
+    });
+    return runtime.connecting;
+  }
+
+  async function connectOnce(runtime: Runtime): Promise<void> {
+    clearRetry(runtime);
+    runtime.state = "connecting";
+
+    let connection: McpConnection | undefined;
+    try {
+      connection = await connect(runtime.config);
+      const tools = await connection.listTools();
+      if (disposed) {
+        await closeQuietly(connection);
+        return;
+      }
+
+      runtime.connection = connection;
+      runtime.lastError = undefined;
+      runtime.attempt = 0;
+      runtime.state = "ready";
+      // 摘要兜底：配置没写 description 时，用 server 自己 initialize 里说的第一行
+      if (!runtime.summary) {
+        runtime.summary = firstLine(connection.instructions);
+      }
+      const change = swapGeneration(runtime, tools);
+      watchClosed(runtime, connection);
+      emit({
+        kind: "connected",
+        server: runtime.config.name,
+        detail: `${tools.length} 把工具`,
+      });
+      if (change.changed) {
+        // 留痕（6.9-5 的"server 升级跟着变 + 变化留痕"）
+        emit({
+          kind: "tools-changed",
+          server: runtime.config.name,
+          detail: change.detail,
+        });
+      }
+    } catch (error) {
+      // 起了半个进程的情况也要收拾干净，不然会留孤儿
+      if (connection) await closeQuietly(connection);
+      runtime.lastError = messageOf(error);
+      emit({
+        kind: "failed",
+        server: runtime.config.name,
+        detail: runtime.lastError,
+      });
+      scheduleRetry(runtime);
+    }
+  }
+
+  /** 断线：**保留 tools**（文件头 ②），进入退避 */
+  function handleClosed(runtime: Runtime, reason: string): void {
+    if (runtime.state === "stopped" || disposed) return;
+    runtime.connection = undefined;
+    runtime.lastError = reason;
+    emit({ kind: "disconnected", server: runtime.config.name, detail: reason });
+    scheduleRetry(runtime);
+  }
+
+  function watchClosed(runtime: Runtime, connection: McpConnection): void {
+    connection.onClosed?.((reason) => {
+      // 已经被换掉的那条连接迟到的通知，不认
+      if (runtime.connection !== connection) return;
+      handleClosed(runtime, reason || "连接断开");
+    });
+  }
+
+  function scheduleRetry(runtime: Runtime): void {
+    if (disposed) return;
+    runtime.state = "backoff";
+    const delay = backoffDelay(runtime.attempt);
+    runtime.attempt += 1;
+    runtime.retryAt = now() + delay;
+    runtime.cancelRetry = schedule(() => {
+      runtime.cancelRetry = undefined;
+      void ensureConnected(runtime);
+    }, delay);
+  }
+
+  function clearRetry(runtime: Runtime): void {
+    runtime.cancelRetry?.();
+    runtime.cancelRetry = undefined;
+    runtime.retryAt = undefined;
+  }
+
+  // --- 对外 ---
+
+  function snapshot(): McpServerRuntime[] {
+    if (!disposed) {
+      // 懒连接：踢一脚就走，不等（文件头 ①）
+      for (const runtime of runtimes.values()) {
+        if (runtime.state === "idle") void ensureConnected(runtime);
+      }
+    }
+    return [...runtimes.values()].map(toPublic);
+  }
+
+  async function callTool(
+    serverName: string,
+    rawName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpCallResult> {
+    // ⚠️ 这条必须在"查 runtimes"**之前**：dispose 会清空 runtimes，
+    // 于是老写法会报「配置里没有这一台」—— 而配置里明明有，是热重载把它关了。
+    // 那句话会把用户指向"我配置写错了？"，实测踩过。
+    if (disposed) {
+      return {
+        ok: false,
+        error:
+          "MCP 宿主已经重载（配置或批准变了），这一轮的工具已失效 —— 下一轮会重新给出工具清单。",
+      };
+    }
+
+    const runtime = runtimes.get(serverName);
+    if (!runtime) {
+      return {
+        ok: false,
+        error: `没有叫「${serverName}」的 MCP server（配置里没有这一台）。`,
+      };
+    }
+    if (runtime.state === "pending") {
+      return {
+        ok: false,
+        error: `「${serverName}」还没被批准启用，不能调用它的工具。`,
+      };
+    }
+    if (runtime.state === "stopped") {
+      return { ok: false, error: `「${serverName}」已停用。` };
+    }
+
+    // 模型**已经**在调用了，所以这里等连接是合理的（和 snapshot 的"不等"相对）
+    if (runtime.state !== "ready") await ensureConnected(runtime);
+
+    const connection = runtime.connection;
+    if (runtime.state !== "ready" || !connection) {
+      return {
+        ok: false,
+        error: `「${serverName}」现在没连上（${describeState(runtime.state)}）${
+          runtime.lastError ? `：${runtime.lastError}` : ""
+        }`,
+      };
+    }
+
+    try {
+      return await callWithTimeout({ runtime, rawName, args, connection });
+    } catch (error) {
+      // 连接层的异常也要变成人话 —— 别让引擎看到一条裸异常
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  /**
+   * 调一次并加超时。为什么放在这一层：它**与传输无关**（stdio / 将来的 HTTP
+   * 都适用），而且它防的是"远端卡住"这种最容易把一轮对话挂死的情况。
+   * ⚠️ 超时后**不取消**远端那次调用（JSON-RPC 没有取消语义）—— 它可能还在
+   * server 上跑完，我们只是不再等它。这是已知代价，写进能力声明。
+   */
+  async function callWithTimeout(input: {
+    runtime: Runtime;
+    rawName: string;
+    args: Record<string, unknown>;
+    connection: McpConnection;
+  }): Promise<McpCallResult> {
+    const { runtime, rawName, args, connection } = input;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        connection.callTool(rawName, args),
+        new Promise<McpCallResult>((resolve) => {
+          timer = setTimeout(() => {
+            resolve({
+              ok: false,
+              error: `「${runtime.config.name}」的 ${rawName} 超过 ${callTimeoutMs}ms 没回来（server 可能卡住了）。`,
+            });
+          }, callTimeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function approve(serverName: string): void {
+    const runtime = runtimes.get(serverName);
+    if (!runtime || runtime.state !== "pending") return;
+    approved.add(serverName);
+    runtime.state = "idle";
+    emit({ kind: "approved", server: serverName });
+  }
+
+  /**
+   * 手动重连。⚠️ 顺序：**先**把状态改回 `idle`、**再**异步关旧连接 ——
+   * `ensureConnected` 只认 `idle`/`backoff`，顺序反了就踢不动它。
+   * 旧连接用 `closeQuietly`：关的时候报错没人能处理，不能把重连卡住。
+   */
+  function reconnect(serverName: string): boolean {
+    if (disposed) return false;
+    const runtime = runtimes.get(serverName);
+    if (!runtime) return false;
+    // ⚠️ 重连**绝不能**顺带把"没批准"变成"能连" —— 那是绕过批准关口。
+    // 想启用的正路是 `/mcp approve`（写记档 + 有人点过）。
+    if (runtime.state === "pending") return false;
+
+    clearRetry(runtime);
+    const connection = runtime.connection;
+    runtime.connection = undefined;
+    runtime.lastError = undefined;
+    runtime.state = "idle";
+    void closeQuietly(connection);
+    void ensureConnected(runtime);
+    return true;
+  }
+
+  async function dispose(): Promise<void> {
+    disposed = true;
+    for (const runtime of runtimes.values()) {
+      clearRetry(runtime);
+      runtime.state = "stopped";
+      const connection = runtime.connection;
+      runtime.connection = undefined;
+      await closeQuietly(connection);
+    }
+    runtimes.clear();
+  }
+
+  return { snapshot, callTool, approve, reconnect, dispose };
+}
+
+/** 默认定时器（返回取消函数 —— 统一成 ScheduleFn 的形状） */
+function defaultSchedule(fn: () => void, delayMs: number): () => void {
+  const timer = setTimeout(fn, delayMs);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * 换这一代工具。返回这一代算不算"变了" —— **规范化比较**（按名字排序后比
+ * 名字 + 描述 + schema），顺序变了但内容一样不算变，否则 server 每次换个
+ * 返回顺序我们就重发一遍提示词。
+ */
+function swapGeneration(
+  runtime: Runtime,
+  next: RemoteTool[],
+): { changed: boolean; detail?: string } {
+  const previous = runtime.tools;
+  runtime.tools = next;
+  if (previous.length === 0) return { changed: false };
+
+  const detail = `${previous.length} → ${next.length} 把工具`;
+  return { changed: !sameGeneration(previous, next), detail };
+}
+
+function sameGeneration(a: RemoteTool[], b: RemoteTool[]): boolean {
+  if (a.length !== b.length) return false;
+  return normalizeGeneration(a) === normalizeGeneration(b);
+}
+
+function normalizeGeneration(tools: RemoteTool[]): string {
+  return JSON.stringify(
+    tools
+      .map((tool) => [
+        tool.name,
+        tool.description ?? "",
+        JSON.stringify(tool.inputSchema ?? null),
+      ])
+      .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+  );
+}
+
+function toPublic(runtime: Runtime): McpServerRuntime {
+  return {
+    name: runtime.config.name,
+    state: runtime.state,
+    tools: runtime.tools,
+    ...(runtime.summary ? { summary: runtime.summary } : {}),
+    lastError: runtime.lastError,
+    retryAt: runtime.retryAt,
+  };
+}
+
+/** 取第一行：MCP 的 `instructions` 可能是一整段，提示词里只放一句 */
+function firstLine(text: string | undefined): string | undefined {
+  const line = text?.split("\n", 1)[0]?.trim();
+  return line && line.length > 0 ? line : undefined;
+}
+
+/** 状态的中文说法（错误信息里给用户看）。用 Record 而不是 switch：漏一档编译期就报 */
+const STATE_TEXT: Record<McpServerState, string> = {
+  pending: "还没批准",
+  idle: "还没开始连",
+  connecting: "正在连",
+  backoff: "连不上，正在重试",
+  ready: "已连上",
+  stopped: "已停用",
+};
+
+/**
+ * 状态的人话（命令输出 / 读数面板共用一份）。
+ * 为什么导出：`/mcp` 命令要显示它，**不能**再抄一份映射 ——
+ * 两份映射迟早会说出不同的话，而用户只信他看到的那一份。
+ */
+export function describeState(state: McpServerState): string {
+  return STATE_TEXT[state];
+}
+
+async function closeQuietly(
+  connection: McpConnection | undefined,
+): Promise<void> {
+  if (!connection) return;
+  try {
+    await connection.close();
+  } catch {
+    // 关的时候报错没人能处理，也不能让它把关闭流程卡住
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
