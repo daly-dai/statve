@@ -12,8 +12,10 @@ export type ConfigMcpServer = {
   /** 文件里开没开（`enabled: false` = 关掉了） */
   enabled: boolean;
   exposure: "direct" | "deferred";
-  command: string;
-  args: string[];
+  /** 走哪条管子：本地进程（stdio）还是远程服务（http，C78） */
+  transport: "stdio" | "http";
+  /** 一行等宽小字：stdio 是命令 + 参数，http 是服务地址 */
+  endpoint: string;
   description?: string;
   /** 连接状态机的当前档（`idle` / `connecting` / `ready` / `backoff` / `stopped`） */
   state: string;

@@ -21,6 +21,7 @@ import {
 function server(name: string): McpServerConfig {
   return {
     name,
+    transport: "stdio",
     command: "fake",
     args: [],
     env: {},

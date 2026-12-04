@@ -33,6 +33,7 @@ import {
   type McpManager,
   type McpServerRuntime,
 } from "../manager";
+import { createHttpConnection } from "../manager/http";
 import { createStdioConnection } from "../manager/stdio";
 import {
   createMcpStatusTool,
@@ -77,6 +78,18 @@ export function defaultMcpConfigPath(): string {
 }
 
 /**
+ * 按配置选管子：本地进程走 stdio，远程服务走 streamable HTTP（C78）。
+ *
+ * 为什么判断在这里、不在 manager：manager 只管"状态机 + 什么时候连"，
+ * 它不该知道有哪些传输方式 —— 加第三种传输时，只有这一行要动。
+ */
+function connectionFor(server: McpServerConfig): Promise<McpConnection> {
+  return server.transport === "http"
+    ? createHttpConnection(server)
+    : createStdioConnection(server);
+}
+
+/**
  * 建一个宿主（测试直接调它；生产走 `getMcpHost` 的单例）。
  * 传进来的路径是为了让测试能用临时文件，不碰用户真配置。
  */
@@ -98,7 +111,7 @@ export function createMcpHost(options?: {
 
   const manager = createMcpManager({
     servers: activeServers,
-    connect: options?.connect ?? createStdioConnection,
+    connect: options?.connect ?? connectionFor,
     onEvent: options?.onEvent,
   });
 

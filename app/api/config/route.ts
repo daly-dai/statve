@@ -63,8 +63,12 @@ export async function GET() {
       name: server.name,
       enabled: server.enabled,
       exposure: server.exposure,
-      command: server.command,
-      args: server.args,
+      transport: server.transport,
+      // 界面那一行等宽小字：本地进程显示命令，远程服务显示地址
+      endpoint:
+        server.transport === "http"
+          ? server.url
+          : [server.command, ...server.args].join(" "),
       ...(server.description ? { description: server.description } : {}),
       state: readout?.state ?? "idle",
       toolCount: readout?.toolCount ?? 0,

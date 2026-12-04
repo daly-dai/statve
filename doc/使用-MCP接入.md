@@ -52,6 +52,35 @@
 > ```
 > 它有三个工具：`echo`（声明了只读）、`whoami`（**没声明**注解）、`fail`（永远失败）。
 
+### 1.1 远程 HTTP server（C78，2026-12-04 起）
+
+很多 SaaS 类 MCP 是**远程服务**，没有命令可跑 —— 它们的配置里写 `url`：
+
+```json
+{
+  "mcpServers": {
+    "deepwiki": {
+      "url": "https://mcp.deepwiki.com/mcp",
+      "description": "DeepWiki：GitHub 仓库的 AI 文档问答",
+      "exposure": "deferred"
+    },
+    "parallel": {
+      "url": "https://mcp.parallel.ai/mcp",
+      "headers": { "X-API-Key": "如果这台要 key 就填在这里" },
+      "description": "Parallel：联网搜索 / 抓网页 / 图片搜索"
+    }
+  }
+}
+```
+
+| 规则 | 说明 |
+|---|---|
+| **写 `url` = 远程，写 `command` = 本地** | 和 Claude Desktop / Cursor / Cline 的约定一致，别人的配置粘过来就能用 |
+| `url` 和 `command` **只能二选一** | 两个都写会报错（说不清是哪一种就不猜） |
+| 凭据只放 `headers` | 这条路不起进程、没有 `env`；头名随各家（`X-API-Key` / `Authorization` 都行） |
+| `type: "sse"` 会被拒绝 | 那是旧传输；去掉 `type`、只留 `url` 就是现在的 streamable HTTP |
+| 这两台**都不需要 key**（2026-12-04 实测） | deepwiki 3 把工具、parallel 7 把工具，连上就能用 |
+
 ## 2. 看状态：`/mcp`
 
 在**任意会话**的输入框里敲 `/mcp` 再回车：

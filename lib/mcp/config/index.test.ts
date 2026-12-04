@@ -70,6 +70,7 @@ describe("loadMcpConfig —— 一台 server 的字段", () => {
     expect(result.servers).toEqual([
       {
         name: "github",
+        transport: "stdio",
         command: "npx",
         args: [],
         env: {},
@@ -224,17 +225,103 @@ describe("loadMcpConfig —— exposure：不静默降级（6.11 的警告）", 
   });
 });
 
-describe("loadMcpConfig —— 第一版不支持的形态要**说出来**", () => {
-  it("写了 `url`（HTTP server）⇒ 报「只支持 stdio」，不静默忽略", () => {
-    // 真实状态：Cursor / VS Code 文档里 HTTP 的写法很常见，人会直接抄过来；
-    // 静默忽略的后果是"接上了但一把工具都没有"，查不到原因。
+describe("远程 HTTP server（C78）—— 写 url 就是远程，写 command 就是本地", () => {
+  it("只给 url ⇒ transport=http、headers 默认空对象", () => {
+    // 真实状态：SaaS 类 MCP 的官方配置就是一段 url（Parallel / DeepWiki 都是）。
     const result = loadMcpConfig(
-      writeConfig(configWith('{"url": "https://example.com/mcp"}')),
+      writeConfig(configWith('{"url": "https://mcp.deepwiki.com/mcp"}')),
     );
-    expect(result.servers).toEqual([]);
-    expect(result.problems[0].message).toMatch(/只支持 stdio/);
+    expect(result.problems).toEqual([]);
+    expect(result.servers).toEqual([
+      {
+        name: "github",
+        transport: "http",
+        url: "https://mcp.deepwiki.com/mcp",
+        headers: {},
+        exposure: "deferred",
+        enabled: true,
+      },
+    ]);
   });
 
+  it("url + headers：原样带上（API key 放头里，这条路没有 env）", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith(
+          JSON.stringify({
+            url: "https://mcp.parallel.ai/mcp",
+            headers: { "X-API-Key": "k-123", "X-Extra": "1" },
+            description: "联网搜索",
+          }),
+        ),
+      ),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.servers[0]).toMatchObject({
+      transport: "http",
+      headers: { "X-API-Key": "k-123", "X-Extra": "1" },
+      description: "联网搜索",
+    });
+  });
+
+  it("url 不是 http(s) ⇒ 该台问题（不静默放行）", () => {
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"url": "mcp.deepwiki.com/mcp"}')),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toMatch(/https?:/);
+  });
+
+  it("url 和 command 同时写 ⇒ 该台问题（说不清是哪一种就不猜）", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith('{"command": "npx", "url": "https://x.example/mcp"}'),
+      ),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toMatch(/二选一/);
+  });
+
+  it("两个都没写 ⇒ 说清「写哪个」", () => {
+    const result = loadMcpConfig(writeConfig(configWith("{}")));
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toMatch(/command/);
+    expect(result.problems[0]?.message).toMatch(/url/);
+  });
+
+  it("headers 形状不对 ⇒ 该台问题", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith('{"url": "https://x.example/mcp", "headers": {"A": 1}}'),
+      ),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toMatch(/headers/);
+  });
+
+  it("旧 SSE（type: sse）⇒ 明确拒绝，并告诉人改成什么", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith('{"type": "sse", "url": "https://x.example/sse"}'),
+      ),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toMatch(/sse/i);
+    expect(result.problems[0]?.message).toMatch(/把 type 去掉/);
+  });
+
+  it("单测里那条「只支持 stdio」的老断言已经作废（改成 url + command 二选一）", () => {
+    // 这一条不是断言某个实现细节，而是**守住口径别再回潮**：
+    // 2026-12-04 之前凡是写 url 的都被拒，现在必须能进。
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"url": "https://mcp.deepwiki.com/mcp"}')),
+    );
+    expect(result.servers).toHaveLength(1);
+    expect(result.problems).toEqual([]);
+  });
+});
+
+describe("loadMcpConfig —— 形状不对要说清哪一项", () => {
   it.each([
     ['{"command": "npx", "args": "x"}', "args 要是字符串数组"],
     ['{"command": "npx", "args": ["x", 1]}', "args 要是字符串数组"],

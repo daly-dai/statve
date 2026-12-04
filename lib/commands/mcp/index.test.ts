@@ -22,6 +22,7 @@ import { createMcpCommand, type McpCommandHost } from ".";
 
 const FX: McpServerConfig = {
   name: "fx",
+  transport: "stdio",
   command: "node",
   args: ["fixture.mjs"],
   env: {},
@@ -31,6 +32,7 @@ const FX: McpServerConfig = {
 
 const SLOW: McpServerConfig = {
   name: "slow",
+  transport: "stdio",
   command: "npx",
   args: ["-y", "some-mcp"],
   env: {},
@@ -41,6 +43,7 @@ const SLOW: McpServerConfig = {
 /** 关掉的那台（`enabled: false`）—— 读数里 state 恒为 `stopped` */
 const OFF: McpServerConfig = {
   name: "off",
+  transport: "stdio",
   command: "npx",
   args: ["-y", "off-mcp"],
   env: {},

@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { McpServerConfig } from "../../config";
+import type { McpStdioConfig } from "../../config";
 import { createMcpManager } from "..";
 import { createStdioConnection, killProcessTree } from ".";
 
@@ -24,10 +24,11 @@ const FIXTURE = join(
 );
 
 function fixtureConfig(
-  overrides: Partial<McpServerConfig> = {},
-): McpServerConfig {
+  overrides: Partial<McpStdioConfig> = {},
+): McpStdioConfig {
   return {
     name: "fixture",
+    transport: "stdio",
     command: execPath,
     args: [FIXTURE],
     env: {},
@@ -188,7 +189,9 @@ describe("createStdioConnection —— 起真进程", () => {
     // 必须是「manager 用真实连接工厂」这一对。
     const manager = createMcpManager({
       servers: [fixtureConfig({ name: "fixture" })],
-      connect: createStdioConnection,
+      // manager 的 `connect` 收的是两类配置的联合；这条测试只喂 stdio，
+      // 所以这里收窄一下参数类型（生产那侧由 `lib/mcp/runtime` 按 transport 分流）
+      connect: (config) => createStdioConnection(config as McpStdioConfig),
     });
 
     try {

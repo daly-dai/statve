@@ -304,9 +304,7 @@ function McpPane(input: {
                       ? "direct · 直接进工具列表"
                       : "deferred · 用 tool_search 取"}
                   </span>
-                  <span className={styles.metaCommand}>
-                    {[server.command, ...server.args].join(" ")}
-                  </span>
+                  <span className={styles.metaCommand}>{server.endpoint}</span>
                 </div>
                 {error ? <div className={styles.rowError}>{error}</div> : null}
               </div>
