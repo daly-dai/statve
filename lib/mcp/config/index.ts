@@ -57,6 +57,15 @@ export type McpServerConfig = {
   /** 暴露方式（`deferred` = 不进 `tools` 清单，靠 `tool_search` 激活） */
   exposure: McpExposure;
   /**
+   * 一句「这台 server 是干什么的」——**给模型看的**，会进系统提示词的 MCP 那一节。
+   *
+   * 为什么需要（2026-12-04）：提示词里原来只有「weather：6 把工具」——
+   * 模型知道有 6 把，但不知道**它是查天气的**，于是查天气时更容易想到 `web_search`。
+   * pi 的做法正是每台带一句摘要（`config.description` 优先，兜底用 server 自己
+   * `initialize` 返回的 `instructions`，见 `lib/mcp/manager`）。
+   */
+  description?: string;
+  /**
    * 协议版本协商模式（6.9-0b 的子开关）。不写 = 用官方默认 `legacy`。
    * `auto` 会先探测"新代次"再回退 —— 实验档，第一版只给需要的人开。
    */
@@ -230,6 +239,13 @@ function readServerFields({
     return fail("cwd 要是字符串路径");
   }
 
+  const description = readDescription(entry);
+  if (description === null) {
+    return fail(
+      "description 要是字符串（一句「这台是干什么的」，会进提示词给模型看）",
+    );
+  }
+
   const exposure = readExposure(entry.exposure);
   if (exposure === undefined) return fail(exposureMessage(entry.exposure));
 
@@ -249,7 +265,23 @@ function readServerFields({
   const server: McpServerConfig = { name, command, args, env, exposure };
   if (typeof entry.cwd === "string") server.cwd = entry.cwd;
   if (versionNegotiation) server.versionNegotiation = versionNegotiation;
+  if (description) server.description = description;
   return server;
+}
+
+/**
+ * 读可选的 `description`。
+ *
+ * 三种结果：`undefined` = 没写 / 写了空串；字符串 = 有；`null` = 写成了非字符串。
+ * 拆成独立函数是为了压住 `readServerFields` 的圈复杂度（eslint `complexity` 限 15）。
+ */
+function readDescription(
+  entry: Record<string, unknown>,
+): string | undefined | null {
+  if (entry.description === undefined) return undefined;
+  if (typeof entry.description !== "string") return null;
+  const trimmed = entry.description.trim();
+  return trimmed === "" ? undefined : trimmed;
 }
 
 /** 这一项是不是 remote（HTTP / SSE）形态 —— 第一版不支持，但必须认出来 */

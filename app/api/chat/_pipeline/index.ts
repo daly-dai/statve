@@ -151,7 +151,11 @@ export async function runPipeline(params: RunPipelineParams) {
   //   一次做完三件事：① 从 messages 重放激活记录 ② 决定要不要注册 tool_search
   //   ③ 顺手拿到每台 server 的状态与工具数（提示词那一节要用）。
   //   ⚠️ 没有配置 / 没批准 / 没连上时它返回空数组 —— 行为与没有 MCP 时一致。
-  const mcp = getMcpHost().toolsForRequest(context);
+  // ⭐ C86：`onActivate` 让 `tool_search` 命中时**当场**把真工具注册进来 ——
+  //    没有它，激活要等到下一次请求才生效，同一轮里逐把调用全是 `Tool not found`。
+  const mcp = getMcpHost().toolsForRequest(context, {
+    onActivate: (tool) => toolRegistry.register(tool),
+  });
   for (const tool of mcp.tools) toolRegistry.register(tool);
 
   // 1f) 系统提示词的**唯一装配点**（C34，2026-09-16 从 route.ts 搬来）。
@@ -180,6 +184,8 @@ export async function runPipeline(params: RunPipelineParams) {
     mcpServers: renderMcpServersSection(mcp.servers),
   });
 
+  console.log("systemPrompt", systemPrompt);
+
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
   const result = await runAgentLoop({
     // 系统提示词
@@ -187,7 +193,9 @@ export async function runPipeline(params: RunPipelineParams) {
     // 上下文
     messages: context,
     // ·工具注册表
-    tools: toolRegistry.definitions(),
+    //   ⚠️ 必须是 `liveDefinitions()`（活视图），不是 `definitions()`（快照）——
+    //   引擎每轮读同一个数组引用，`tool_search` 运行期注册的工具才能被下一轮看见（C86）。
+    tools: toolRegistry.liveDefinitions(),
     // 模型
     model,
     // 工具注册表

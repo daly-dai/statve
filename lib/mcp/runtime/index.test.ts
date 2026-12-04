@@ -53,9 +53,10 @@ function approvalsFor(configPath: string): string {
   return configPath.replace(/mcp-\d+\.json$/, `approvals-${seq++}.json`);
 }
 
-/** 一条假连接：给固定工具、能调、能关 */
-function fakeConnect(tools: RemoteTool[]) {
+/** 一条假连接：给固定工具、能调、能关（`instructions` 模拟 server 自己声明的那段） */
+function fakeConnect(tools: RemoteTool[], instructions?: string) {
   return async (): Promise<McpConnection> => ({
+    ...(instructions ? { instructions } : {}),
     listTools: async () => tools,
     callTool: async (rawName) => ({
       ok: true,
@@ -126,8 +127,34 @@ describe("createMcpHost —— 配置与批准", () => {
     try {
       expect(host.servers).toEqual([]);
       const request = host.toolsForRequest([]);
-      expect(request.tools).toEqual([]);
+      // 0 台也有一把 `mcp_status`（C82）：模型被问「MCP 状态」时唯一的依据
+      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
       expect(request.problems).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("⭐ 0 台也注册 mcp_status，且执行后能说出配置路径（C82 真机事故的防线）", async () => {
+    // 事故现场：用户问「帮我看一下 mcp 的状态」，模型去翻 Claude Code / VS Code
+    // 的配置文件 —— 因为它手上没有任何能回答这个问题的东西。
+    const configPath = join(base, "absent-status.json");
+    const host = createMcpHost({
+      configPath,
+      approvalsPath: join(base, "absent-status-approvals.json"),
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      const [status] = host.toolsForRequest([]).tools;
+      expect(status.name).toBe("mcp_status");
+      expect(status.annotations?.readOnlyHint).toBe(true); // 只读 ⇒ 不弹审批框
+
+      const result = await status.execute({});
+      const [content] = result.content;
+      expect(content.type === "text" ? content.text : "").toContain(configPath);
+      expect(content.type === "text" ? content.text : "").toContain(
+        "MCP：0 台",
+      );
     } finally {
       await host.dispose();
     }
@@ -150,13 +177,18 @@ describe("createMcpHost —— 配置与批准", () => {
       connect: fakeConnect(FS_TOOLS),
     });
     try {
-      expect(host.toolsForRequest([]).tools).toEqual([]); // 第一次：踢一脚
+      expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
+        "mcp_status",
+      ]); // 第一次：踢一脚
       expect(
         await waitFor(() => host.manager.snapshot()[0].state === "ready"),
       ).toBe(true);
 
       const request = host.toolsForRequest([]);
-      expect(request.tools.map((tool) => tool.name)).toEqual(["tool_search"]);
+      expect(request.tools.map((tool) => tool.name)).toEqual([
+        "tool_search",
+        "mcp_status",
+      ]);
       expect(request.servers[0]).toMatchObject({
         name: "fs",
         state: "ready",
@@ -198,6 +230,7 @@ describe("createMcpHost —— 配置与批准", () => {
       expect(request.tools.map((tool) => tool.name)).toEqual([
         "mcp__fs__read_file",
         "tool_search",
+        "mcp_status",
       ]);
     } finally {
       await host.dispose();
@@ -213,7 +246,9 @@ describe("createMcpHost —— 配置与批准", () => {
     });
     try {
       const request = host.toolsForRequest([]);
-      expect(request.tools).toEqual([]);
+      // 待批准 ⇒ 一把远端工具都不给、也不给 tool_search（搜也搜不到东西）；
+      // 只剩那把"查状态的手"，这样模型还能把"它没启用"说出来
+      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
       expect(request.servers[0]).toMatchObject({
         name: "fs",
         state: "pending",
@@ -313,7 +348,11 @@ describe("createMcpHost —— 配置与批准", () => {
       host.toolsForRequest([]);
       await waitFor(() => host.manager.snapshot()[0].state === "ready");
       const names = host.toolsForRequest([]).tools.map((tool) => tool.name);
-      expect(names).toEqual(["mcp__fs__read_file", "mcp__fs__write_file"]);
+      expect(names).toEqual([
+        "mcp__fs__read_file",
+        "mcp__fs__write_file",
+        "mcp_status",
+      ]);
       expect(names).not.toContain("tool_search");
     } finally {
       await host.dispose();
@@ -341,7 +380,112 @@ describe("createMcpHost —— 配置与批准", () => {
       await waitFor(() => host.manager.snapshot()[0].state === "ready");
       expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
         "tool_search",
+        "mcp_status",
       ]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("⭐ tool_search 命中 ⇒ onActivate 拿到**真工具**（同一轮就能注册，C86）", async () => {
+    // 真机事故（2026-12-03）：`tool_search` 说"下一轮可以直接调用"，模型下一轮逐把
+    // 调用全是 `Tool not found` —— 因为激活只写进 `messages`、要等**下一次请求**才重放。
+    // 修法：命中时把真工具交出去，由装配层当场注册进这一代的注册表。
+    const configPath = writeConfig({ fs: serverBody() });
+    const approvalsPath = approvalsFor(configPath);
+    const pre = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    approveOnDisk(approvalsPath, configPath, pre);
+    await pre.dispose();
+
+    const host = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+
+      const activated: string[] = [];
+      const request = host.toolsForRequest([], {
+        onActivate: (tool) => activated.push(tool.name),
+      });
+      const search = request.tools.find((tool) => tool.name === "tool_search");
+      expect(search).toBeDefined();
+
+      await search!.execute({ server: "fs" });
+
+      // 顺序跟 deferredTools 一致（适配层已按公开名排好）
+      expect(activated).toEqual(["mcp__fs__read_file", "mcp__fs__write_file"]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("⭐ 读数的 description：配置没写 ⇒ 用 server 的 instructions 第一行（2026-12-04）", async () => {
+    // 现场：提示词里只有「fs：2 把工具」⇒ 模型不知道这台是干什么的。
+    // pi 的优先序是 `config.description` → `connection.instructions`。
+    const configPath = writeConfig({ fs: serverBody() });
+    const approvalsPath = approvalsFor(configPath);
+    const pre = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(
+        FS_TOOLS,
+        "File system tools for reading files\n第二行不该进提示词",
+      ),
+    });
+    approveOnDisk(approvalsPath, configPath, pre);
+    await pre.dispose();
+
+    const host = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(
+        FS_TOOLS,
+        "File system tools for reading files\n第二行不该进提示词",
+      ),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+
+      expect(host.toolsForRequest([]).servers[0]?.description).toBe(
+        "File system tools for reading files",
+      );
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("配置写了 description ⇒ 优先用它（不用 instructions）", async () => {
+    const configPath = writeConfig({
+      fs: { ...serverBody(), description: "配置里写的说明" },
+    });
+    const approvalsPath = approvalsFor(configPath);
+    const pre = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS, "服务器自己说的"),
+    });
+    approveOnDisk(approvalsPath, configPath, pre);
+    await pre.dispose();
+
+    const host = createMcpHost({
+      configPath,
+      approvalsPath,
+      connect: fakeConnect(FS_TOOLS, "服务器自己说的"),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+      expect(host.toolsForRequest([]).servers[0]?.description).toBe(
+        "配置里写的说明",
+      );
     } finally {
       await host.dispose();
     }

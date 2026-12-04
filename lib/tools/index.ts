@@ -35,8 +35,27 @@ import { createSkillTool } from "./skill";
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>();
 
+  /**
+   * 给模型看的定义数组 —— **保持同一个实例**，`register` 时原地更新（C86）。
+   *
+   * ⚠️ 这条约定是"运行期注册的工具下一轮就能被模型看见"的**唯一原因**：
+   * 引擎每一轮都读 `options.tools` 这个引用（`_pipeline` 传的是 `liveDefinitions()`）。
+   * 谁把它换成"每次新数组"、或者把引用提到循环外，这个能力就**静默失效** ——
+   * 症状是"搜到了、调不通"（2026-12-03 真机就这么坏过一次）。
+   */
+  private readonly view: ToolDefinition[] = [];
+
   register(tool: RegisteredTool): void {
     this.tools.set(tool.name, tool);
+    // 同名覆盖：重复注册不该在模型那儿出现两份定义
+    const definition = {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    };
+    const at = this.view.findIndex((item) => item.name === tool.name);
+    if (at >= 0) this.view[at] = definition;
+    else this.view.push(definition);
   }
 
   /**
@@ -51,14 +70,18 @@ export class ToolRegistry {
     return this.tools.get(name)?.annotations;
   }
 
+  /** 一份**快照**（日志 / 只读接口用；改它不影响注册表） */
   definitions(): ToolDefinition[] {
-    return Array.from(this.tools.values()).map(
-      ({ name, description, parameters }) => ({
-        name,
-        description,
-        parameters,
-      }),
-    );
+    return this.view.map((item) => ({ ...item }));
+  }
+
+  /**
+   * **活视图**：同一个数组实例，运行期 `register` 之后下一轮就能看见。
+   *
+   * 只给"每轮都会重新读它"的消费者（引擎）。别拿它当快照存起来 —— 见 `view` 的注释。
+   */
+  liveDefinitions(): ToolDefinition[] {
+    return this.view;
   }
 
   /**

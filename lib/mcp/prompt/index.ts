@@ -26,6 +26,14 @@ export type McpPromptServer = {
   toolCount: number;
   /** 没批准 = 用户还没启用它（这时 toolCount 一定是 0） */
   approved?: boolean;
+  /**
+   * 一句"这台是干什么的"（配置 `description` → server 自己的 `instructions`）。
+   *
+   * ⚠️ 为什么必须有（2026-12-04）：只有「weather：6 把工具」时，模型知道有 6 把
+   * 却不知道**它是查天气的** ⇒ 查天气时更容易想到 `web_search`。pi 的 `mcp_servers`
+   * 段正是每台带一句摘要（`config.description || connection.instructions`）。
+   */
+  description?: string;
 };
 
 /** 每台一行的字符上限 */
@@ -60,15 +68,18 @@ function renderUsable(servers: readonly McpPromptServer[]): string {
     "",
     "下面这些 server 的工具**不在**工具列表里。要用的时候先 `tool_search`：",
     "给 `query`（英文关键词最好）按关键词找，或者给 `server` 一次列出那台的全部工具名。",
-    "命中的工具从下一轮开始可以直接调用。",
+    "命中之后**当场**就能调用（同一轮里继续就行）。",
     "",
   ];
 
   const result: string[] = [];
   let used = header.join("\n").length;
   for (const server of servers) {
+    // 一行里放三件事：别名、几把工具、**这台是干什么的**（最后一件是 2026-12-04 加的，
+    // 没有它模型只知道"有 6 把"，不知道"它是查天气的"）
+    const summary = server.description ? ` · ${server.description}` : "";
     const line = clip(
-      `- ${server.name}：${server.toolCount} 把工具` +
+      `- ${server.name}：${server.toolCount} 把工具${summary}` +
         (server.state === "ready" ? "" : "（当前未连上，调用会失败）"),
       MAX_LINE_CHARS,
     );

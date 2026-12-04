@@ -131,3 +131,81 @@ describe("tool_search —— 什么都不给 / 池子为空", () => {
     expect(tool.guidelines).toBeUndefined();
   });
 });
+
+describe("tool_search —— 命中即注册（C86）", () => {
+  it("⭐ 按关键词命中 ⇒ 立刻回调 activate（不等下一次请求）", async () => {
+    // 2026-12-03 真机：只写 `[activated: …]` 的话激活要等到下一次请求，
+    // 而同一次 run 的下一轮逐把调用全是 `Tool not found`。
+    const activated: string[][] = [];
+    const tool = createToolSearchTool({
+      tools: pool(),
+      activate: (names) => activated.push([...names]),
+    });
+
+    await tool.execute({ query: "read file" });
+
+    expect(activated).toHaveLength(1);
+    expect(activated[0]).toContain("mcp__fs__read_file");
+  });
+
+  it("按 server 列举也激活（那条路同样是「我要用它们」）", async () => {
+    const activated: string[][] = [];
+    const tool = createToolSearchTool({
+      tools: pool(),
+      activate: (names) => activated.push([...names]),
+    });
+
+    await tool.execute({ server: "fs" });
+
+    expect(activated[0]).toEqual(["mcp__fs__read_file", "mcp__fs__write_file"]);
+  });
+
+  it("落空时**不**回调 activate（没命中就没有可注册的）", async () => {
+    let calls = 0;
+    const tool = createToolSearchTool({
+      tools: pool(),
+      activate: () => {
+        calls += 1;
+      },
+    });
+
+    await tool.execute({ query: "读文件" });
+
+    expect(calls).toBe(0);
+  });
+
+  it("给了 parametersOf ⇒ 结果里带一行参数（远程工具的参数模型猜不出来）", async () => {
+    const tool = createToolSearchTool({
+      tools: pool(),
+      parametersOf: (name) =>
+        name === "mcp__fs__read_file"
+          ? {
+              type: "object",
+              properties: {
+                path: { type: "string" },
+                limit: { type: "number" },
+              },
+              required: ["path"],
+            }
+          : undefined,
+    });
+
+    const body = bodyOf(await tool.execute({ query: "read file" }));
+
+    expect(body).toContain("参数：path: string（必填） · limit: number");
+  });
+
+  it("按 server 列举**不**带参数（一台 200 把时会吃掉整段上下文）", async () => {
+    const tool = createToolSearchTool({
+      tools: pool(),
+      parametersOf: () => ({
+        type: "object",
+        properties: { path: { type: "string" } },
+      }),
+    });
+
+    const body = bodyOf(await tool.execute({ server: "fs" }));
+
+    expect(body).not.toContain("参数：");
+  });
+});

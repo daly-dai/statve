@@ -189,3 +189,60 @@ describe("工具规矩投稿（guidelines）", () => {
     }
   });
 });
+
+describe("ToolRegistry —— 运行期注册（C86）", () => {
+  /** 一把"运行期才出现"的工具（内容不重要，只要形状对） */
+  function lateTool(
+    name = "late_tool",
+  ): Parameters<ToolRegistry["register"]>[0] {
+    return {
+      name,
+      description: "运行期才出现的工具",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        return { content: [] };
+      },
+    };
+  }
+
+  it("⭐ liveDefinitions() 是**同一个数组实例**，register 之后原地变长", () => {
+    // 这是"tool_search 命中后同一轮就能调"的机械前提：引擎每轮读 `options.tools`
+    // 这个引用，只有数组**原地**变长它才看得见。换成"每次返回新数组"这个能力就静默失效。
+    const reg = registry();
+    const live = reg.liveDefinitions();
+    const before = live.length;
+
+    reg.register(lateTool());
+
+    expect(reg.liveDefinitions()).toBe(live); // 还是同一个引用
+    expect(live.length).toBe(before + 1);
+    expect(live.at(-1)?.name).toBe("late_tool");
+  });
+
+  it("definitions() 是快照：拿在手上之后不会被后来的 register 改写", () => {
+    const reg = registry();
+    const snapshot = reg.definitions();
+    const before = snapshot.length;
+
+    reg.register(lateTool());
+
+    expect(snapshot.length).toBe(before);
+    expect(reg.definitions().length).toBe(before + 1);
+  });
+
+  it("同名重复注册是**替换**，不是出现两份定义", () => {
+    const reg = registry();
+    const before = reg.liveDefinitions().length;
+    const names = new Set(reg.liveDefinitions().map((item) => item.name));
+
+    reg.register({ ...lateTool("bash"), description: "覆盖版" });
+
+    expect(reg.liveDefinitions().length).toBe(before);
+    expect(new Set(reg.liveDefinitions().map((item) => item.name))).toEqual(
+      names,
+    );
+    expect(
+      reg.liveDefinitions().find((item) => item.name === "bash")?.description,
+    ).toBe("覆盖版");
+  });
+});

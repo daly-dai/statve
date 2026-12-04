@@ -40,6 +40,38 @@ describe("renderMcpServersSection", () => {
     expect(section).toContain("未连上");
   });
 
+  it("⭐ 带上「这台是干什么的」—— 没有它模型只知道“有 6 把”（2026-12-04）", () => {
+    // 真机现场：提示词只有「weather：6 把工具」⇒ 查天气时模型直接去 web_search。
+    // pi 的 mcp_servers 段正是每台带一句摘要（config.description → instructions）。
+    const section = renderMcpServersSection([
+      {
+        name: "weather",
+        state: "ready",
+        toolCount: 6,
+        description: "天气预报与逐小时预报（Open-Meteo 数据源）",
+      },
+    ]);
+
+    expect(section).toContain(
+      "- weather：6 把工具 · 天气预报与逐小时预报（Open-Meteo 数据源）",
+    );
+  });
+
+  it("摘要太长 ⇒ 被每行上限截断（外部文本不许把提示词吃光）", () => {
+    const section = renderMcpServersSection([
+      {
+        name: "weather",
+        state: "ready",
+        toolCount: 6,
+        description: "很长".repeat(300),
+      },
+    ]);
+    const line = section
+      .split("\n")
+      .find((item) => item.startsWith("- weather"))!;
+    expect(line.length).toBeLessThanOrEqual(250);
+  });
+
   it("server 很多 ⇒ 整节不超过 4096 字符", () => {
     const many = Array.from({ length: 200 }, (_, index) => ({
       name: `server-${index}`,

@@ -8,7 +8,8 @@
 
 import { describe, expect, it } from "vitest";
 import type { McpConfigProblem, McpServerConfig } from "../../mcp/config";
-import type { McpServerReadout } from "../../mcp/runtime";
+import { defaultMcpConfigPath } from "../../mcp/runtime";
+import { renderMcpStatus, type McpServerReadout } from "../../mcp/status";
 import type { McpToolProblem } from "../../mcp/tools";
 import { createMcpCommand, type McpCommandHost } from ".";
 
@@ -73,7 +74,7 @@ function fakeHost(init: FakeInit = {}) {
     },
   };
 
-  return { host, approveCalls, reconnectCalls };
+  return { host, approveCalls, reconnectCalls, readouts };
 }
 
 /** 一次命令调用（api 这层用不到） */
@@ -123,6 +124,22 @@ describe("/mcp —— 列表", () => {
     expect(result.text).toContain("MCP：0 台");
     expect(result.text).toContain("mcp.json");
     expect(result.text).toContain("/reload");
+  });
+
+  it("⚠️ 文字与 mcp_status 工具**同源**（共用 renderMcpStatus，不许各写一份）", async () => {
+    // 分叉的代价：用户看到的和模型看到的不是一回事，排障时两边互相打脸。
+    const { host, readouts } = fakeHost({ approved: ["fx"] });
+    const result = await run(host, "");
+    expect(result.kind).toBe("success");
+    if (result.kind !== "success") return;
+
+    expect(result.text).toBe(
+      renderMcpStatus({
+        servers: readouts(),
+        problems: [],
+        configPath: defaultMcpConfigPath(),
+      }),
+    );
   });
 
   it("有配置问题时带出来（文件级 / 某一台两种都要能说清在哪）", async () => {

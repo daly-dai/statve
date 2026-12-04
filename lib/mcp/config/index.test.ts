@@ -114,6 +114,35 @@ describe("loadMcpConfig —— 一台 server 的字段", () => {
       "zeta",
     ]);
   });
+
+  it("description：给模型看的一句「这台是干什么的」会被保留（2026-12-04）", () => {
+    // 现场：提示词里只有「weather：6 把工具」⇒ 模型不知道它是查天气的，
+    // 于是查天气时更容易想到 web_search（真机撞到过）。
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith(
+          JSON.stringify({
+            command: "npx",
+            args: ["-y", "@dangahagan/weather-mcp@latest"],
+            description: "  天气预报与逐小时预报（Open-Meteo 数据源）  ",
+          }),
+        ),
+      ),
+    );
+
+    expect(result.problems).toEqual([]);
+    expect(result.servers[0]?.description).toBe(
+      "天气预报与逐小时预报（Open-Meteo 数据源）",
+    );
+  });
+
+  it("description 写成了非字符串 ⇒ 报出来，不静默丢掉", () => {
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"command": "npx", "description": 42}')),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]?.message).toContain("description");
+  });
 });
 
 describe("loadMcpConfig —— 坏一台不连累别的（软降级）", () => {

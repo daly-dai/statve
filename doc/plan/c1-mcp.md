@@ -1754,6 +1754,49 @@ pending ──批准──→ idle ──第一次组装──→ connecting ─
 **修法（结构上堵住）**：钩子改成**对象传参** `{ call, annotations }`，route 用 `{ ...request }` 转发 —— 漏接不再可能静默发生（`_pipeline/index.ts` 类型 + `route.ts` 调用点）。
 **教训写进纪律**：跨层回调别用"可选的第二个位置参数"传必需信息。
 
+### 9.17 补记：模型侧「能查状态」的手（C82 · 2026-12-03）
+
+**事故**：用户会话 `s_2026-12-03T06-01-37-998Z_7tma3w`，问「帮我看一下 mcp 的状态」——模型**跑去翻 Claude Code / VS Code / Copilot 的配置**，然后答「这台机器上几乎没有 MCP 服务器在运行」。那天数据根里**一台都没配**（已核实：只有 `sessions/` + `workspaces.json`）。
+
+**为什么 9.11 那节没兜住**：`renderMcpServersSection` 在 0 台时返回**空串**（当时的理由：让提示词与"没接 MCP"逐字节相同，缓存友好）。于是模型对"自己所在的应用就有 MCP 客户端"一无所知；而配置在 `<数据根>`、工作空间之外，`read_file` / `bash` 也够不着 ⇒ 它只能去翻它认得的那些配置文件。**这是能力缺口，不是服从性问题。**
+
+**被否掉的第一版**：在提示词里加 6 行常量（"配置在哪、你读不到、不要去翻别家配置、状态让用户敲 `/mcp`"）。用户当场否：「这种警告的意义是啥……你给我这种低质量的提示词干嘛」。四条硬伤记在 `c82-mcp-status-tool.md` 2.3：是禁令不是能力 / 一句说三遍 / 点名竞品 / 没有先例（pi 是**空就不写**，`extensions/mcp/index.js` 的 `before_agent_start` 直接 `delete sections`）。
+
+**最终修法（C82）**：给模型一把**只读**工具 `mcp_status`，`readOnlyHint: true`（不弹审批框），随每次请求进工具列表（**0 台时也进**），执行时现取读数。文字与 `/mcp` **同一个渲染器**（`lib/mcp/status` 的 `renderMcpStatus`）——两处各写一份必然分叉，分叉之后用户看到的和模型看到的不是一回事。**系统提示词一个字都没加。**
+
+**参照**：DSH 把 MCP 能力全放在工具描述里（`mcp_connector_status`），提示词里没有一句"别去翻别家配置"；pi 的 `<docs>` 段是**指针型**（"read only when the user asks about pi itself"）而不是禁令型。⇒ 「能力放工具」这条与 C34 的归属规则同源。
+
+**真机对照**（同一句问题，见 `c82-mcp-status-tool.md` ⑤）：修前 20+ 次工具调用、翻遍别家配置、答成了 DSH 自己的 3 个连接器、还漏了一个 token；修后 **1 次** `mcp_status`、答案正确、0 次审批框。⚠️ 一个操作坑：改完代码后 `getMcpHost` 槽里还是**旧的宿主对象**（连旧 `toolsForRequest`），要么重启 dev server，要么动一下 `mcp.json` / `mcp-approvals.json` 让指纹变。
+
+### 9.18 补记：MCP 那一节补「这台是干什么的」（2026-12-04）
+
+**问题**：提示词里那节只有 `- weather：6 把工具` —— 模型知道有 6 把，**不知道它是查天气的**。真机表现：问「明天去东京怎么穿搭」，模型直接 `web_search` + `web_fetch` 抓网页，**`tool_search` 一次都不碰**。
+
+**一手对照（pi）**：`extensions/mcp/index.js:99` 的 `serverSummary()` = `config.description?.trim() || connection.instructions || ""` —— 每台 server 带一句摘要，优先用配置写的，兜底用 server 自己 `initialize` 里声明的 `instructions`。
+
+**我们的实现**（三处小改，行为全在 `lib/mcp/`，不碰引擎/提示词文件结构）：
+
+| 位置 | 改了什么 |
+|---|---|
+| `lib/mcp/config` | `McpServerConfig` 加可选 `description`（非字符串报错，不静默丢） |
+| `lib/mcp/manager/stdio` | 握手成功后 `client.getInstructions()`（官方 client 2.4.0 有现成 API），挂在连接的 `instructions` 上 |
+| `lib/mcp/manager` | `Runtime.summary` = 配置 `description`，为空则用 `instructions` 的第一行；`toPublic` 带出去 |
+| `lib/mcp/status` + `lib/mcp/runtime` | 读数加 `description`（`/mcp`、`mcp_status`、提示词共用同一份） |
+| `lib/mcp/prompt` | 每台一行：`- weather：6 把工具 · 天气预报与逐小时预报`（仍受每行 250 / 整节 4096 的上限） |
+
+**真机对照**（同一句自然提问，不改一个字）：
+
+| | 模型走了什么 |
+|---|---|
+| 改前 | `web_search` → `web_fetch`（中国天气网 / weather.com 404 / tenki.jp 403）→ 用网页数据作答 |
+| 改后 | `tool_search` → `mcp__weather__get_weather_summary` + `get_forecast`（**成功返回**）→ 用 MCP 数据作答 |
+
+⚠️ **别把这条当成"通用优先级规则"**：pi 和 DSH 都**没有**"优先用 MCP"的提示词条款（唯一先例是 Claude Code 把这话写进 **WebFetch 工具自己的描述**里）。我们抄的是 **"给事实"**，不是"劝"：告诉模型这台能干什么，让它自己选。
+
+⚠️ **成本**：每台多几十字节（不是工具 schema 的几 KB）—— 不动 `tools` 字段、不改 exposure、不废缓存结构。
+
+**没做的**：`exposure: direct`（把 6 把 schema 塞进 `tools`）与"在 web 工具 guidelines 里加优先级"。都有代价，等这条真机效果不够再说。
+
 ## 十、外部世界怎么接入（各家一手证据 · 2026-09-21 侦察）
 
 > **这一节干什么用**：给 **6.9-3（安装同意）** 和 **6.9-9（配置住哪）** 提供一手依据；顺带回答"**我们拿到的 MCP 服务到底是什么形态**"。

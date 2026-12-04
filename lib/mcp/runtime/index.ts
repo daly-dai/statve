@@ -37,21 +37,16 @@ import {
   type McpConnection,
   type McpEvent,
   type McpManager,
-  type McpServerState,
+  type McpServerRuntime,
 } from "../manager";
 import { createStdioConnection } from "../manager/stdio";
+import {
+  createMcpStatusTool,
+  renderMcpStatus,
+  type McpServerReadout,
+} from "../status";
 import { createMcpTools, type McpToolProblem } from "../tools";
 import type { ActivationMessage } from "../activation";
-
-/** 一台 server 给界面/提示词看的读数（不含连接对象） */
-export type McpServerReadout = {
-  name: string;
-  state: McpServerState;
-  toolCount: number;
-  /** 没批准就是 false（界面该显示"待启用"） */
-  approved: boolean;
-  lastError?: string;
-};
 
 export type McpRequestTools = {
   /** 这一代要注册进去的工具（`tool_search` + 激活过的远端工具） */
@@ -60,13 +55,26 @@ export type McpRequestTools = {
   problems: Array<McpConfigProblem | McpToolProblem>;
 };
 
+export type McpRequestToolsInput = {
+  /**
+   * 激活回调：`tool_search` 命中时**立刻**把真工具交给调用方去注册（C86）。
+   *
+   * 不给（测试 / 只读探测）⇒ 退回老行为：只写 `[activated: …]`，
+   * 激活**等下一次请求**从 `messages` 重放才生效。
+   */
+  onActivate?: (tool: RegisteredTool) => void;
+};
+
 export type McpHost = {
   manager: McpManager;
   /** 配置 + 批准状态（进程级，只读一次） */
   servers: McpServerConfig[];
   approvals: Approvals;
   /** 每请求算一次：给哪些工具 */
-  toolsForRequest(messages: readonly ActivationMessage[]): McpRequestTools;
+  toolsForRequest(
+    messages: readonly ActivationMessage[],
+    input?: McpRequestToolsInput,
+  ): McpRequestTools;
   /** 批准一台（写记档 + 告诉 manager）—— 第 6 步的同意框调用它 */
   approve(serverName: string): void;
   dispose(): Promise<void>;
@@ -120,19 +128,14 @@ export function createMcpHost(options?: {
 
   function toolsForRequest(
     messages: readonly ActivationMessage[],
+    input?: McpRequestToolsInput,
   ): McpRequestTools {
     const snapshot = manager.snapshot();
     const problems: Array<McpConfigProblem | McpToolProblem> = [
       ...loaded.problems,
     ];
 
-    const serversReadout = snapshot.map((runtime) => ({
-      name: runtime.name,
-      state: runtime.state,
-      toolCount: runtime.tools.length,
-      approved: runtime.state !== "pending" && runtime.state !== "stopped",
-      lastError: runtime.lastError,
-    }));
+    const serversReadout = snapshot.map(toReadout);
 
     const toolset = createMcpTools({
       servers: snapshot,
@@ -163,6 +166,13 @@ export function createMcpHost(options?: {
     const tools: RegisteredTool[] = [...directTools, ...activated];
     if (deferredTools.length > 0) {
       // 只有真有"要检索的工具"时才注册它 —— 否则提示词里多一把永远搜不到东西的工具
+      //
+      // ⭐ C86：命中时**当场注册**（`onActivate`），不再只写标记等下一次请求 ——
+      // 真机上 `tool_search` 说"下一轮能调"，模型下一轮逐把调用全是 `Tool not found`。
+      // 顺带把参数 schema 一起给出去（远端工具的参数是 server 定的，模型猜不出来）。
+      const parametersByName = new Map(
+        deferredTools.map((tool) => [tool.name, tool.parameters]),
+      );
       tools.push(
         createToolSearchTool({
           tools: deferredTools.map((tool) => ({
@@ -170,9 +180,32 @@ export function createMcpHost(options?: {
             description: tool.description,
             server: serverOfPublicName(tool.name),
           })),
+          parametersOf: (name) => parametersByName.get(name),
+          activate: (names) => {
+            const wanted = new Set(names);
+            for (const tool of deferredTools) {
+              if (wanted.has(tool.name)) input?.onActivate?.(tool);
+            }
+          },
         }),
       );
     }
+
+    // ⭐ C82：`mcp_status` **无条件**进列表（0 台时也进）。
+    // 它正是"模型手上那把能查状态的手" —— 没配 server 时最需要它，否则被问
+    // 「MCP 状态」就只能去翻别家客户端的配置（真机事故，见 `../status` 文件头）。
+    // 读数在**执行时**现取：连接是活的，请求开始时还是 `connecting`、执行时可能已 `ready`。
+    tools.push(
+      createMcpStatusTool({
+        configPath,
+        read: () =>
+          renderMcpStatus({
+            servers: manager.snapshot().map(toReadout),
+            problems,
+            configPath,
+          }),
+      }),
+    );
 
     return { tools, servers: serversReadout, problems };
   }
@@ -204,6 +237,20 @@ export function createMcpHost(options?: {
     toolsForRequest,
     approve,
     dispose: () => manager.dispose(),
+  };
+}
+
+/** 连接对象 → 读数（对外只出去掉连接细节的那一份） */
+function toReadout(runtime: McpServerRuntime): McpServerReadout {
+  return {
+    name: runtime.name,
+    state: runtime.state,
+    toolCount: runtime.tools.length,
+    // `pending` / `stopped` 都是"没被批准"：前者还没同意，后者是被配置改动打回去了
+    approved: runtime.state !== "pending" && runtime.state !== "stopped",
+    // 一句"这台是干什么的"（配置 description → server instructions，见 manager）
+    ...(runtime.summary ? { description: runtime.summary } : {}),
+    lastError: runtime.lastError,
   };
 }
 

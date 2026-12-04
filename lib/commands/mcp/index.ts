@@ -18,7 +18,11 @@
 import type { SlashCommand } from "../types";
 import { describeState } from "../../mcp/manager";
 import { defaultMcpConfigPath, getMcpHost } from "../../mcp/runtime";
-import type { McpServerReadout } from "../../mcp/runtime";
+import {
+  MCP_USAGE,
+  renderMcpStatus,
+  type McpServerReadout,
+} from "../../mcp/status";
 import type { McpConfigProblem, McpServerConfig } from "../../mcp/config";
 import type { McpToolProblem } from "../../mcp/tools";
 
@@ -32,9 +36,6 @@ export type McpCommandHost = {
     problems: Array<McpConfigProblem | McpToolProblem>;
   };
 };
-
-const USAGE =
-  "用法：`/mcp`（列表）· `/mcp approve <别名>`（启用）· `/mcp reconnect <别名>`（重连）";
 
 export function createMcpCommand(options?: {
   host?: () => McpCommandHost;
@@ -64,62 +65,23 @@ export function createMcpCommand(options?: {
 
 type CommandResult = ReturnType<SlashCommand["handler"]>;
 
-/** `/mcp` —— 列出来 */
+/**
+ * `/mcp` —— 列出来。
+ *
+ * ⚠️ **文字不在这个文件里**：它和模型的 `mcp_status` 工具共用
+ * `renderMcpStatus`（`lib/mcp/status`）。各写一份必然分叉，分叉之后用户看到的
+ * 和模型看到的不是一回事 —— 排障时两边互相打脸。
+ */
 function list(host: McpCommandHost): CommandResult {
   const request = host.toolsForRequest([]);
-  const approved = request.servers.filter((server) => server.approved);
-
-  if (request.servers.length === 0) {
-    return {
-      kind: "success",
-      text: [
-        "MCP：0 台（还没有配置任何 server）",
-        "",
-        `配置写在 ${defaultMcpConfigPath()}；改完敲 \`/reload\` 生效（不用重启）。`,
-      ].join("\n"),
-    };
-  }
-
-  const lines = [
-    `MCP：${request.servers.length} 台（已启用 ${approved.length} / 待批准 ${
-      request.servers.length - approved.length
-    }）`,
-    "",
-    ...request.servers.map(describeServer),
-  ];
-
-  if (request.problems.length > 0) {
-    lines.push("", `配置问题 ${request.problems.length} 条：`);
-    for (const problem of request.problems) {
-      lines.push(`  · ${whereOf(problem)}：${problem.message}`);
-    }
-  }
-
-  lines.push("", USAGE);
-  return { kind: "success", text: lines.join("\n") };
-}
-
-/** 问题出在哪：配置文件级 / 某一台（两种 problem 形状不同，收窄在这里） */
-function whereOf(problem: McpConfigProblem | McpToolProblem): string {
-  if (!("scope" in problem)) return problem.server;
-  return problem.scope === "file" ? "配置文件" : (problem.server ?? "某一台");
-}
-
-/** 一台一行：名字 · 状态 · 工具数；待批准的把下一步直接写出来 */
-function describeServer(server: McpServerReadout): string {
-  if (!server.approved) {
-    return `  ⏸ ${server.name}：还没批准 · 未启用 ← 敲 \`/mcp approve ${server.name}\``;
-  }
-  // ⚠️ `idle` 在这里的含义是"刚被踢了一脚、连接还没开始翻页"（本命令自己就
-  // 踢了它一脚，见 manager.snapshot）。直接照抄状态词会说成"还没开始连"，
-  // 用户刚敲完 approve 看到这句会以为没生效 —— 说"准备连接中"才是实情。
-  const state =
-    server.state === "idle"
-      ? "准备连接中（再敲一次看进展）"
-      : describeState(server.state);
-  const tools = `${server.toolCount} 把工具`;
-  const error = server.lastError ? ` · ${server.lastError}` : "";
-  return `  ${server.state === "ready" ? "✅" : "…"} ${server.name}：${state} · ${tools}${error}`;
+  return {
+    kind: "success",
+    text: renderMcpStatus({
+      servers: request.servers,
+      problems: request.problems,
+      configPath: defaultMcpConfigPath(),
+    }),
+  };
 }
 
 /** `/mcp approve <别名>` —— 启用一台（= 那次"同意"的落地点） */
@@ -186,5 +148,5 @@ function unknownServer(host: McpCommandHost, name: string): CommandResult {
 }
 
 function usageError(got: string): CommandResult {
-  return { kind: "error", text: `不认识的参数：\`${got}\`\n${USAGE}` };
+  return { kind: "error", text: `不认识的参数：\`${got}\`\n${MCP_USAGE}` };
 }

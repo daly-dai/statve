@@ -70,6 +70,13 @@ export type McpCallResult =
  * 测试 = 假连接）—— 这条缝让状态机能在沙箱里测，一个进程都不用起。
  */
 export type McpConnection = {
+  /**
+   * server 在 `initialize` 里自己声明的"我是干什么的"（官方 client 的
+   * `getInstructions()`）。可选：多数 server 不给。
+   *
+   * 用途：配置里没写 `description` 时，提示词的 MCP 那一节拿它兜底（pi 同款）。
+   */
+  instructions?: string;
   listTools(): Promise<RemoteTool[]>;
   callTool(
     rawName: string,
@@ -95,6 +102,11 @@ export type McpServerRuntime = {
   state: McpServerState;
   /** 这一代工具清单（断线时**保留**上一代，见文件头 ②） */
   tools: RemoteTool[];
+  /**
+   * 一句"这台是干什么的"：配置的 `description` 优先，连上后用 server 自己的
+   * `instructions` 兜底（只取第一行）。给提示词那一节用。
+   */
+  summary?: string;
   /** 最近一次失败的人话原因（连上后清空） */
   lastError?: string;
   /** `backoff` 时下一次重试的时刻（毫秒时间戳） */
@@ -155,6 +167,8 @@ type Runtime = {
   config: McpServerConfig;
   state: McpServerState;
   tools: RemoteTool[];
+  /** 一句"这台是干什么的"（配置 description 优先，连上后 instructions 兜底） */
+  summary?: string;
   lastError?: string;
   retryAt?: number;
   /** 已经失败了几次（退避用；连上就归零） */
@@ -183,6 +197,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       config: server,
       state: approved.has(server.name) ? "idle" : "pending",
       tools: [],
+      ...(server.description ? { summary: server.description } : {}),
       attempt: 0,
     });
   }
@@ -256,6 +271,10 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       runtime.lastError = undefined;
       runtime.attempt = 0;
       runtime.state = "ready";
+      // 摘要兜底：配置没写 description 时，用 server 自己 initialize 里说的第一行
+      if (!runtime.summary) {
+        runtime.summary = firstLine(connection.instructions);
+      }
       const change = swapGeneration(runtime, tools);
       watchClosed(runtime, connection);
       emit({
@@ -507,9 +526,16 @@ function toPublic(runtime: Runtime): McpServerRuntime {
     name: runtime.config.name,
     state: runtime.state,
     tools: runtime.tools,
+    ...(runtime.summary ? { summary: runtime.summary } : {}),
     lastError: runtime.lastError,
     retryAt: runtime.retryAt,
   };
+}
+
+/** 取第一行：MCP 的 `instructions` 可能是一整段，提示词里只放一句 */
+function firstLine(text: string | undefined): string | undefined {
+  const line = text?.split("\n", 1)[0]?.trim();
+  return line && line.length > 0 ? line : undefined;
 }
 
 /** 状态的中文说法（错误信息里给用户看）。用 Record 而不是 switch：漏一档编译期就报 */

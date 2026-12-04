@@ -107,7 +107,13 @@ export async function createStdioConnection(
     );
   };
 
+  // server 在 initialize 握手里可以带一段 `instructions`（"我是干什么的、怎么用我"）。
+  // 抓下来给提示词兜底用：配置没写 `description` 时，就显示 server 自己说的那句
+  // （pi 同款优先序：`config.description` → `connection.instructions`）。
+  const instructions = client.getInstructions();
+
   return {
+    ...(instructions ? { instructions } : {}),
     async listTools(): Promise<RemoteTool[]> {
       const result = await client.listTools();
       // 官方 2.2.0 起 listTools 会自己跟 nextCursor，不用我们翻页
