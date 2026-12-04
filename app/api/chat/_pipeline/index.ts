@@ -184,8 +184,6 @@ export async function runPipeline(params: RunPipelineParams) {
     mcpServers: renderMcpServersSection(mcp.servers),
   });
 
-  console.log("systemPrompt", systemPrompt);
-
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
   const result = await runAgentLoop({
     // 系统提示词
