@@ -17,11 +17,16 @@
   width: 100%;
   height: 40px;
   padding: 0 14px;
+  /* ⚠️ globals.css 没有 button 重置 ⇒ 每个 button 自带 UA 边框和 cursor: default。
+     不写这三行，左下角那个入口会是个带边框的方块、鼠标移上去也不变手形
+     （2026-12-04 用户实拍：弹框里一排"无意义的边框"） */
+  border: 0;
   border-top: 1px solid var(--line);
+  background: var(--recorder);
   color: var(--ink-mid);
   font-size: 12.5px;
   text-align: left;
-  background: var(--recorder);
+  cursor: pointer;
 }
 
 .entry:hover {
@@ -88,9 +93,13 @@
   height: 24px;
   display: grid;
   place-items: center;
+  /* 同上：不重置就是浏览器默认的方框按钮 */
+  border: 0;
+  background: none;
   border-radius: 4px;
   color: var(--ink-faint);
   font-size: 12px;
+  cursor: pointer;
 }
 
 .close:hover {
@@ -130,10 +139,14 @@
   gap: 8px;
   width: 100%;
   padding: 7px 8px;
+  /* 同上：两个 tab 不许带 UA 边框 */
+  border: 0;
+  background: none;
   border-radius: 4px;
   color: var(--ink-mid);
   font-size: 12.5px;
   text-align: left;
+  cursor: pointer;
 }
 
 .navItem:hover {
@@ -147,13 +160,6 @@
   background: var(--plate);
   box-shadow: inset 0 0 0 1px var(--line);
   font-weight: 500;
-}
-
-.navCount {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-faint);
 }
 
 .navFuture {
@@ -243,6 +249,7 @@
   font-size: 11.5px;
   color: var(--ink-mid);
   background: var(--plate);
+  cursor: pointer;
 }
 
 .addButton:hover:not(:disabled) {
@@ -412,9 +419,15 @@
 /* ---------------- 开关 ---------------- */
 
 .sw {
+  /* 同上：开关的外面那层"框"全是 UA 默认样式 —— border/背景/padding 一起清掉，
+     只留里面的 .swTrack */
+  border: 0;
+  background: none;
+  padding: 0;
   padding-top: 2px;
   display: flex;
   align-items: center;
+  cursor: pointer;
 }
 
 .sw:disabled {

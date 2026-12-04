@@ -144,11 +144,6 @@ export function ConfigDialog({ onClose }: { onClose: () => void }) {
     [load],
   );
 
-  const counts = {
-    mcp: data?.mcp.servers.length ?? 0,
-    skills: data?.skills.skills.length ?? 0,
-  };
-
   return (
     <div
       className={styles.overlay}
@@ -190,10 +185,10 @@ export function ConfigDialog({ onClose }: { onClose: () => void }) {
                 aria-current={tab === item.id ? "page" : undefined}
                 onClick={() => setTab(item.id)}
               >
+                {/* ⚠️ 这里原来有个"条目数"（MCP 4 / 技能 39）。2026-12-04 用户：
+                    「skill mcp 禁用之后 左侧 tab 的统计数据没有变化 移除掉……没啥用」
+                    —— 它数的是**条目数**，关掉一台/一个不会变，所以既不动也没意义。 */}
                 <span>{item.label}</span>
-                <span className={styles.navCount}>
-                  {data ? counts[item.id] : ""}
-                </span>
               </button>
             ))}
             <div className={styles.navFuture}>
