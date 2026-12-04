@@ -30,16 +30,16 @@ export type ConfigProblem = {
   message: string;
 };
 
-/** 一个技能：开关写的是 `file` 这一份（**不按名字**） */
+/** 一个技能：开关记在 `<数据根>/skill-state.json`（按名字），**不写 `SKILL.md`** */
 export type ConfigSkill = {
   name: string;
   description: string;
-  /** `SKILL.md` 的绝对路径 */
-  file: string;
+  /** 用户的开关：false = 我们关掉的（提示词 / 面板 / `skill` 工具 / 手打 全关） */
+  enabled: boolean;
+  /** 作者在 `SKILL.md` 里写了「只许手动」：这类技能不进提示词，但**面板照列** */
+  authorManualOnly: boolean;
   /** 它从哪个技能根加载的（`~/.statve/skills` 或 `~/.agents/skills`） */
   root: string;
-  /** 模型能不能自己调它（false = frontmatter 里的 `disable-model-invocation`） */
-  modelInvocable: boolean;
 };
 
 export type ConfigSkillDiagnostic = {

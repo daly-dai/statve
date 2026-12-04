@@ -180,4 +180,56 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
     ]);
     expect(diagnostics).toEqual([]);
   });
+
+  it("⭐ 作者写「只许手动」的技能**仍然进面板**（手动是它唯一入口）", async () => {
+    // 真实状态：`handoff` / `retro` / `teach` 这些技能的 SKILL.md 里作者写了
+    // `disable-model-invocation: true`。它只该"模型不许自己调"，
+    // **不能**被我们从面板藏掉 —— 否则用户「我想用这几个 skill 咋办 面板上也没有」。
+    const root = await mkdtemp(join(tmpdir(), "statve-catalog-manual-"));
+    await mkdir(join(root, "handoff-like"), { recursive: true });
+    await writeFile(
+      join(root, "handoff-like", "SKILL.md"),
+      "---\nname: handoff-like\ndescription: 只许手动\ndisable-model-invocation: true\n---\n\nbody\n",
+      "utf8",
+    );
+
+    const names = commandCatalog([root]).commands.map((c) => c.name);
+    expect(names).toContain("handoff-like");
+
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("⭐ 用户自己关掉的（skill-state.json）才不进面板", async () => {
+    // 2026-12-04 用户原话：「我们要过滤的是**我们自己禁用的** skill」。
+    // 判据是那本账（`<数据根>/skill-state.json`），**不是** `modelInvocable`。
+    const root = await mkdtemp(join(tmpdir(), "statve-catalog-off-"));
+    await writeFile(
+      join(root, "state.json"),
+      JSON.stringify({ version: 1, disabled: ["off-skill"] }),
+      "utf8",
+    );
+    await mkdir(join(root, "kept"), { recursive: true });
+    await writeFile(
+      join(root, "kept", "SKILL.md"),
+      "---\nname: kept\ndescription: 正常技能\n---\n\nbody\n",
+      "utf8",
+    );
+    await mkdir(join(root, "off-skill"), { recursive: true });
+    await writeFile(
+      join(root, "off-skill", "SKILL.md"),
+      "---\nname: off-skill\ndescription: 用户关掉的\n---\n\nbody\n",
+      "utf8",
+    );
+
+    const { commands, diagnostics } = commandCatalog([root], {
+      statePath: join(root, "state.json"),
+    });
+    const names = commands.map((c) => c.name);
+    expect(names).toContain("kept");
+    expect(names).not.toContain("off-skill");
+    // 关掉是有意的，不是"坏技能" ⇒ 不产生诊断噪音
+    expect(diagnostics.map((d) => d.name)).not.toContain("off-skill");
+
+    await rm(root, { recursive: true, force: true });
+  });
 });

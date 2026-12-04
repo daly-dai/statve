@@ -23,7 +23,7 @@ import styles from "./config-dialog.module.css";
 import {
   getConfig,
   setMcpServerEnabled,
-  setSkillInvocable,
+  setSkillEnabled,
 } from "@/app/services/config";
 import type {
   ConfigData,
@@ -44,9 +44,17 @@ const TABS: Array<{ id: Tab; label: string }> = [
  *
  * 为什么入口和弹框住在一个文件夹：入口只做"开门"一件事，拆成两个组件会让
  * 那个 open 状态在两个文件夹之间来回传，而它没有任何别的地方要用。
+ *
+ * `onClosed`：弹框关掉后通知页面刷一次**命令面板的快照**。
+ * 那个快照只跟着 `sessionId` 拉，而拨技能开关不会换会话 ——
+ * 不刷就会出现"我启用了，面板还是没有"（2026-12-04 真机撞到）。
  */
-export function ConfigEntry() {
+export function ConfigEntry({ onClosed }: { onClosed?: () => void } = {}) {
   const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+    onClosed?.();
+  };
   return (
     <>
       <button
@@ -60,7 +68,7 @@ export function ConfigEntry() {
         </span>
         配置
       </button>
-      {open ? <ConfigDialog onClose={() => setOpen(false)} /> : null}
+      {open ? <ConfigDialog onClose={close} /> : null}
     </>
   );
 }
@@ -121,14 +129,11 @@ export function ConfigDialog({ onClose }: { onClose: () => void }) {
 
   const toggleSkill = useCallback(
     async (skill: ConfigSkill) => {
-      const key = `skill:${skill.file}`;
+      const key = `skill:${skill.name}`;
       setBusy(key);
       setRowErrors((prev) => withoutKey(prev, key));
       try {
-        await setSkillInvocable({
-          skillFile: skill.file,
-          invocable: !skill.modelInvocable,
-        });
+        await setSkillEnabled({ name: skill.name, enabled: !skill.enabled });
         await load();
       } catch (error) {
         setRowErrors((prev) => ({ ...prev, [key]: messageOf(error) }));
@@ -352,9 +357,9 @@ function SkillsPane(input: {
           <h2 className={styles.paneTitle}>技能</h2>
           <div className={styles.hint}>
             全局技能（<code>~/.agents/skills</code>
-            ）。关掉一个，模型就不再把它的描述 读进提示词；你仍可用{" "}
-            <code>/名称</code> 手动触发。改动
-            <b>下一次请求</b>生效。
+            ）。关掉一个 = <b>彻底不用</b>：提示词、<code>/</code> 面板、
+            <code>skill</code> 工具、手打 <code>/名称</code> 四处一起关，而且
+            <b>不改那份 SKILL.md</b>。 改动<b>下一次请求</b>生效。
           </div>
         </div>
         <div className={styles.paneActions}>
@@ -391,27 +396,32 @@ function SkillsPane(input: {
         ) : null}
 
         {data?.skills.skills.map((skill) => {
-          const key = `skill:${skill.file}`;
+          const key = `skill:${skill.name}`;
           const error = rowErrors[key];
           return (
             <div
-              key={skill.file}
+              key={skill.name}
               className={styles.row}
-              data-on={skill.modelInvocable ? "true" : "false"}
+              data-on={skill.enabled ? "true" : "false"}
             >
               <div className={styles.rowMain}>
                 <div className={styles.name}>
                   <span className={styles.label}>{skill.name}</span>
                   <span className={styles.tag}>用户级</span>
+                  {/* 作者写了「只许手动」：这类技能不进提示词，但面板里照列 ——
+                      标出来，免得用户以为"我明明开着，模型怎么不用" */}
+                  {skill.authorManualOnly ? (
+                    <span className={styles.tag}>作者限定：只许手动</span>
+                  ) : null}
                 </div>
                 <div className={styles.desc}>{skill.description}</div>
                 <div className={styles.meta}>
-                  <span className={styles.metaCommand}>{skill.file}</span>
+                  <span className={styles.metaCommand}>{skill.root}</span>
                 </div>
                 {error ? <div className={styles.rowError}>{error}</div> : null}
               </div>
               <Switch
-                checked={skill.modelInvocable}
+                checked={skill.enabled}
                 disabled={busy !== null}
                 label={`启用 ${skill.name}`}
                 onToggle={() => onToggle(skill)}
@@ -422,9 +432,11 @@ function SkillsPane(input: {
       </div>
 
       <div className={styles.foot}>
-        关掉的技能<b>不删文件</b>：它只是在这份 <code>SKILL.md</code> 里多一行{" "}
-        <code>disable-model-invocation: true</code>
-        ，别的键与正文一个字不动。项目级技能不在本页 —— 本页只看全局。
+        关掉的技能<b>不删文件</b>、也<b>不改那份 SKILL.md</b> ——
+        开关记在我们自己的账上 （<code>~/.statve/skill-state.json</code>）。带
+        <b>「作者限定：只许手动」</b>标签的是作者在 SKILL.md
+        里写了不许模型自己调： 它不进提示词，但面板里照列，你随时能{" "}
+        <code>/名字</code> 用它。项目级技能不在本页 —— 本页只看全局。
       </div>
     </section>
   );

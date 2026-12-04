@@ -1,26 +1,29 @@
 // ============================================================
-// PATCH /api/config/skills —— 打开 / 关掉一个技能（写 `SKILL.md` 的 frontmatter）
+// PATCH /api/config/skills —— 关掉 / 打开一个技能（写**我们自己的账**）
 // ============================================================
-// 落点同样是**文件本身**：`disable-model-invocation: true`（2026-12-04 用户拍板）。
-// pi-web 做的是同一件事（`lib/skill-frontmatter.ts:54`），而且这个键**别家客户端也认**
-// —— 写在 `SKILL.md` 里才是"大家都看得懂的位置"，另开一份状态文件只有我们自己认。
+// ⚠️ 2026-12-04 改判：这里**不再改 `SKILL.md`**，只写
+// `<数据根>/skill-state.json` 的 `disabled` 名单。
 //
-// ⚠️ 这个路由是**能写用户家目录的入口**，所以护栏先于功能：
-//   1. 只认用户级技能根（`~/.statve/skills` 与 `~/.agents/skills`）底下的文件
-//      —— 项目级技能不在本页管理（用户 2026-12-04 定：先只做全局）
-//   2. 文件名必须是 `SKILL.md`
-//   3. 判定走 `isInside`（会跟软链、按真实位置判）—— 技能根里常有符号链接，
-//      字面路径在根里、真实位置在根外的情况是**正常**的（全局技能就是这么装的），
-//      所以这里额外允许"字面路径在根内"那一种，但绝不接受"两边都在根外"。
+// 为什么改：`SKILL.md` 里的 `disable-model-invocation` 是**作者**的意愿
+// （"只许手动、不许模型自己喊"）；用户按的开关是另一件事（"我不要它了"）。
+// 两种意图共用一个键，结果两边都错（用户原话：「我们要过滤的是**我们自己
+// 禁用的** skill」）。所以：作者的键我们只读，用户的开关记在我们自己的账上。
+//
+// 判据（三处一致，改一处就要三处一起看）：
+//   · 提示词目录（`buildSkillCatalog`）—— 两种都滤
+//   · `/` 面板（`commandCatalog`）      —— **只滤用户关的**（作者那种要留手动入口）
+//   · `skill` 工具与手打 `/名字`         —— 两种都拒
+//
+// 入参按**名字**（不是路径）：账本里存的就是名字，而全局技能名唯一。
+// 名字必须真的在用户级技能根里 —— 否则这条接口就成了"随便往账本里塞名字"的入口。
 // ============================================================
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 import { config } from "@/lib/config";
-import { isInside } from "@/lib/permission/tool-escape";
-import { setModelInvocable } from "@/lib/skill/toggle";
+import { loadSkillsWithState, setSkillDisabled } from "@/lib/skill/state";
 
 export const runtime = "nodejs";
 
@@ -31,15 +34,6 @@ function globalSkillRoots(): string[] {
   ];
 }
 
-/** 这个文件在不在允许写的那几个根里 */
-function isAllowedSkillFile(skillFile: string): boolean {
-  if (basename(skillFile).toLowerCase() !== "skill.md") return false;
-  const absolute = resolve(skillFile);
-  return globalSkillRoots().some(
-    (root) => isInside(root, absolute) || isInside(root, skillFile),
-  );
-}
-
 export async function PATCH(req: NextRequest) {
   let body: unknown;
   try {
@@ -48,39 +42,43 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "请求体要是 JSON" }, { status: 400 });
   }
 
-  const { skillFile, invocable } = (body ?? {}) as {
-    skillFile?: unknown;
-    invocable?: unknown;
+  const { name, enabled } = (body ?? {}) as {
+    name?: unknown;
+    enabled?: unknown;
   };
-  if (typeof skillFile !== "string" || skillFile === "") {
+  if (typeof name !== "string" || name === "") {
     return NextResponse.json(
-      { error: "缺 skillFile（那个 SKILL.md 的路径）" },
+      { error: "缺 name（技能名，就是它的目录名）" },
       { status: 400 },
     );
   }
-  if (typeof invocable !== "boolean") {
+  if (typeof enabled !== "boolean") {
     return NextResponse.json(
-      { error: "invocable 要是 true / false" },
+      { error: "enabled 要是 true / false" },
       { status: 400 },
-    );
-  }
-  if (!isAllowedSkillFile(skillFile)) {
-    return NextResponse.json(
-      {
-        error:
-          "只能改用户级技能（~/.statve/skills 或 ~/.agents/skills 下的 SKILL.md）",
-      },
-      { status: 403 },
     );
   }
 
-  const result = setModelInvocable({ skillFile, invocable });
+  // 名字必须真的在**用户级**技能根里（这一页只管全局，项目级不归它）
+  const known = loadSkillsWithState(globalSkillRoots()).skills.some(
+    (skill) => skill.name === name,
+  );
+  if (!known) {
+    return NextResponse.json(
+      { error: `用户级技能里没有叫「${name}」的（可能已被删掉或改名）` },
+      { status: 404 },
+    );
+  }
+
+  const result = setSkillDisabled({ name, disabled: !enabled });
   if (!result.ok) {
-    return NextResponse.json(
-      { error: result.message, reason: result.reason },
-      { status: result.reason === "write-failed" ? 500 : 409 },
-    );
+    return NextResponse.json({ error: result.message }, { status: 500 });
   }
 
-  return NextResponse.json({ ok: true, skillFile, invocable });
+  return NextResponse.json({
+    ok: true,
+    name,
+    enabled,
+    disabled: result.disabled,
+  });
 }

@@ -114,3 +114,13 @@ export {
   findSkillInvocations,
 } from "./skill";
 export type { Skill, SkillDiagnostic, LoadSkillsResult } from "./skill";
+
+// 技能的**用户开关**（`<数据根>/skill-state.json`）：关掉 = 四处全关
+// （提示词 / 面板 / `skill` 工具 / 手打 `/名字`）。作者写的
+// `disable-model-invocation` 是另一回事，见 `Skill.userDisabled` 的注释。
+export {
+  defaultSkillStatePath,
+  loadSkillsWithState,
+  readDisabledSkills,
+  setSkillDisabled,
+} from "./skill/state";

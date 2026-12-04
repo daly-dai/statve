@@ -38,8 +38,23 @@ export type Skill = {
   content: string;
   /** 目录下的文件（相对路径、递归、字母序、不含 SKILL.md） */
   files: string[];
-  /** false = frontmatter 写了 disable-model-invocation（作者禁止模型自己喊） */
+  /**
+   * false = frontmatter 写了 `disable-model-invocation`（**作者**禁止模型自己喊）。
+   *
+   * ⚠️ 这是**作者的**意愿，不是用户的开关（见 `userDisabled`）：
+   * 它只挡"模型自己调用"，`/名字` 手动触发与面板里那一行都照旧。
+   */
   modelInvocable: boolean;
+  /**
+   * true = **用户在配置弹框里关掉了它**（记在 `<数据根>/skill-state.json`）。
+   *
+   * 和 `modelInvocable` 是两件事（2026-12-04 用户原话：「我们要过滤的是
+   * **我们自己禁用的** skill」）：
+   *   · 作者写键 = "只许手动"，面板里要留着（手动是它唯一的入口）
+   *   · 用户关掉 = "我不要它了"，提示词 / 面板 / `skill` 工具 / 手打 `/名字` **全关**
+   * 混成一条键会两边都错 —— 这是踩过的坑，别再合回去。
+   */
+  userDisabled: boolean;
 };
 
 /** 一条"这个技能没加载成功 / 加载了但有毛病"的记录（必须能被看见） */
@@ -72,11 +87,26 @@ export const MAX_LISTED_FILES = 10;
  * 为什么**不**为缺失的根记诊断：四层里通常有两层是不存在的（项目级多半没有），
  * 记了就是每次请求两条噪音；"这技能从哪来"由 `Skill.root` 回答。
  */
-export function loadSkills(roots: string[]): LoadSkillsResult {
+export type LoadSkillsOptions = {
+  /**
+   * 用户在配置弹框里关掉的那些（技能名）。缺省 = 一个都没关。
+   *
+   * 为什么从这里传进来、而不是让 `lib/skill` 直接读状态文件：这一层是**纯扫描**，
+   * 它不知道数据根在哪（测试天天用临时目录）。状态由 `lib/skill/state` 负责，
+   * 生产侧走 `loadSkillsWithState` 把两边合起来。
+   */
+  disabledByUser?: readonly string[];
+};
+
+export function loadSkills(
+  roots: string[],
+  options: LoadSkillsOptions = {},
+): LoadSkillsResult {
   const skills: Skill[] = [];
   const diagnostics: SkillDiagnostic[] = [];
   // 已经出现过的技能名：先到的根赢，后面的同名项不再进列表
   const taken = new Set<string>();
+  const disabled = new Set(options.disabledByUser ?? []);
 
   for (const root of roots) {
     const loaded = loadSkillsFromRoot(root);
@@ -85,7 +115,7 @@ export function loadSkills(roots: string[]): LoadSkillsResult {
     for (const skill of loaded.skills) {
       if (taken.has(skill.name)) continue;
       taken.add(skill.name);
-      skills.push(skill);
+      skills.push({ ...skill, userDisabled: disabled.has(skill.name) });
     }
   }
 
@@ -199,6 +229,8 @@ function loadOneSkill(
       content: parsed.body,
       files: collectFiles(baseDir),
       modelInvocable: parsed.fields.get("disable-model-invocation") !== "true",
+      // 用户开关由 `loadSkills` 合上（这一层只扫目录，不知道谁被关了）
+      userDisabled: false,
     },
     diagnostics,
   };
@@ -421,7 +453,10 @@ export function buildSkillCatalog(
 ): string {
   const sections: string[] = [];
 
-  const visible = skills.filter((skill) => skill.modelInvocable);
+  // 两道都要滤：作者写了「只许手动」的和**用户关掉**的，都不进提示词
+  const visible = skills.filter(
+    (skill) => skill.modelInvocable && !skill.userDisabled,
+  );
   if (visible.length > 0) {
     sections.push(
       [
@@ -569,6 +604,9 @@ export function findSkillInvocations(text: string, skills: Skill[]): Skill[] {
 
     const skill = findSkill(skills, name);
     if (skill === undefined) continue; // 查不中 = 静默：可能是路径 / 分数 / 打错的字
+    // 用户关掉的**连手打也不触发**（关就是关干净）；作者写「只许手动」的照旧能用 ——
+    // 那两个是两回事，见 `Skill.userDisabled` 的注释
+    if (skill.userDisabled) continue;
     seen.add(name);
     found.push(skill);
   }

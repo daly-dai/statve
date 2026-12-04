@@ -122,6 +122,17 @@ export function useCommandMenu({
   // react-hooks/set-state-in-effect）。
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const commandsLoaded = loadedSessionId === sessionId;
+  /**
+   * 重取快照的"票数"。拨一次 +1 ⇒ 下面那个 effect 重跑。
+   *
+   * 为什么需要它（2026-12-04 真机）：配置弹框里启用/关掉技能**不会换会话**，
+   * 而这个快照只跟着 `sessionId` 拉 —— 于是"我启用了，面板还是没有"。
+   * 关弹框时拨一票，面板立刻跟上，且**不用重载页面**。
+   */
+  const [reloadToken, setReloadToken] = useState(0);
+  const refreshCommands = useCallback(() => {
+    setReloadToken((token) => token + 1);
+  }, []);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [commandActiveIndex, setCommandActiveIndex] = useState(0);
   const commandMenuRef = useRef<HTMLDivElement>(null); // 失焦关闭判定用
@@ -148,7 +159,7 @@ export function useCommandMenu({
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [sessionId, reloadToken]);
 
   // 输入框随内容长高（上限由 CSS 的 max-height 兜住）
   useEffect(() => {
@@ -364,6 +375,8 @@ export function useCommandMenu({
     submit,
     /** C59：会话被删时把它的草稿一起扔掉（页面在删会话的三条路径上调） */
     forgetDraft,
+    /** 重取命令快照（配置弹框关掉后调用：技能启停不换会话，快照得手动刷） */
+    refreshCommands,
   };
 }
 

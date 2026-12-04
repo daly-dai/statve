@@ -24,10 +24,10 @@ export function setMcpServerEnabled(params: {
   return api("/api/config/mcp", { method: "PATCH", body: params });
 }
 
-/** PATCH /api/config/skills —— 打开 / 关掉一个技能（写那份 `SKILL.md` 的 frontmatter） */
-export function setSkillInvocable(params: {
-  skillFile: string;
-  invocable: boolean;
+/** PATCH /api/config/skills —— 关掉 / 打开一个技能（写我们自己的账，不动 SKILL.md） */
+export function setSkillEnabled(params: {
+  name: string;
+  enabled: boolean;
 }): Promise<{ ok: true }> {
   return api("/api/config/skills", { method: "PATCH", body: params });
 }

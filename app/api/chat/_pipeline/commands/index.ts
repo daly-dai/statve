@@ -13,7 +13,7 @@ import {
   createCommandRegistry,
   toDescriptor,
   sortByName,
-  loadSkills,
+  loadSkillsWithState,
   createCompactCommand,
   createClearCommand,
   createExportCommand,
@@ -68,10 +68,26 @@ export type CommandCatalog = {
  * 只比主名的话，一个撞上**别名**的技能会进面板、选中后被路由到内置命令（**静默的错**）。
  * ⚠️ 今天三个内置命令都没写别名，所以"别名那一半"暂时**没有用例守着**；留着它是因为
  * `SlashCommand.aliases` 是既有能力（codex ALIAS_COMMANDS），而漏了的后果是静默的。
+ *
+ * ⭐ **用户关掉的技能不进面板**（2026-12-04 用户拍板：「面板当然也要过滤啊」，
+ * 紧接着又纠正了过滤范围：「我们要过滤的是**我们自己禁用的** skill」）。
+ *
+ * 所以判据是 `skill.userDisabled`（`<数据根>/skill-state.json` 里那本账），
+ * **不是** `modelInvocable` —— 后者是**作者**写的「只许手动」，那种技能的
+ * 唯一入口就是面板，过滤掉等于把它废了（`handoff` / `retro` / `teach` 就是例子）。
  */
-export function commandCatalog(skillsRoots: string[]): CommandCatalog {
+export function commandCatalog(
+  skillsRoots: string[],
+  options?: {
+    /**
+     * 用户开关那本账的位置。**只有测试会传**（用临时文件，不碰用户真状态）；
+     * 生产走 `<数据根>/skill-state.json`。
+     */
+    statePath?: string;
+  },
+): CommandCatalog {
   const commands = commandDescriptors();
-  const { skills, diagnostics } = loadSkills(skillsRoots);
+  const { skills, diagnostics } = loadSkillsWithState(skillsRoots, options);
 
   const taken = new Set(
     commands.flatMap((command) => [command.name, ...(command.aliases ?? [])]),
@@ -79,6 +95,8 @@ export function commandCatalog(skillsRoots: string[]): CommandCatalog {
 
   const skillCommands: CommandDescriptor[] = [];
   for (const skill of skills) {
+    // 用户关掉的**才**不进面板；作者写「只许手动」的照列（手动是它唯一入口）
+    if (skill.userDisabled) continue;
     if (taken.has(skill.name)) {
       diagnostics.push({
         name: skill.name,

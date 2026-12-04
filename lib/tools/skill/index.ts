@@ -17,12 +17,8 @@
 
 import type { RegisteredTool } from "../types";
 import { stringArg } from "../path-utils";
-import {
-  findSkill,
-  loadSkills,
-  MAX_LISTED_FILES,
-  renderSkillContent,
-} from "../../skill";
+import { findSkill, MAX_LISTED_FILES, renderSkillContent } from "../../skill";
+import { loadSkillsWithState } from "../../skill/state";
 import { text } from "../../message";
 
 /**
@@ -72,11 +68,17 @@ export function createSkillTool(skillsRoots: string[]): RegisteredTool {
 
       // 每次执行现扫：技能是用户随时会改的文件，缓存换不来可感知的收益
       // （实测热态 3.9ms），却要处理失效。
-      const { skills } = loadSkills(skillsRoots);
+      const { skills } = loadSkillsWithState(skillsRoots);
       const skill = findSkill(skills, name);
       if (!skill) {
         throw new Error(
           `没有叫 "${name}" 的技能（名字打错了，或者这个技能已经不在技能目录里了）。可用技能见系统提示词里的清单。`,
+        );
+      }
+      if (skill.userDisabled) {
+        // 用户在配置弹框里关掉了它 —— 连手动也不该能用，模型更不行
+        throw new Error(
+          `技能 "${name}" 已被用户在配置里关掉（<数据根>/skill-state.json）。不要自己找别的路加载它；需要的话请用户去配置页打开。`,
         );
       }
       if (!skill.modelInvocable) {

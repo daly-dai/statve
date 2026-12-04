@@ -339,8 +339,9 @@ export default function Home() {
             }}
           />
           {/* 左侧栏最底部的固定入口（C77 / C80）：点开就是那个配置弹框。
-              它不跟着会话列表滚 —— `.leftColumn` 的第三行（grid auto）就是给它留的。 */}
-          <ConfigEntry />
+              它不跟着会话列表滚 —— `.leftColumn` 的第三行（grid auto）就是给它留的。
+              关掉后刷一次命令快照：技能启停不换会话，不刷会出现"启用了面板还没有"。 */}
+          <ConfigEntry onClosed={command.refreshCommands} />
         </div>
 
         <main

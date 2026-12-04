@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { config } from "@/lib/config";
 import { loadMcpConfig } from "@/lib/mcp/config";
 import { defaultMcpConfigPath, getMcpHost } from "@/lib/mcp/runtime";
-import { loadSkills } from "@/lib/skill";
+import { loadSkillsWithState } from "@/lib/skill/state";
 
 export const runtime = "nodejs";
 
@@ -76,7 +76,7 @@ export async function GET() {
     };
   });
 
-  const { skills, diagnostics } = loadSkills(globalSkillRoots());
+  const { skills, diagnostics } = loadSkillsWithState(globalSkillRoots());
 
   return NextResponse.json({
     mcp: {
@@ -100,10 +100,14 @@ export async function GET() {
       skills: skills.map((skill) => ({
         name: skill.name,
         description: skill.description,
-        /** 开关写的是**这一份文件**（不是按名字） */
-        file: join(skill.baseDir, "SKILL.md"),
+        /** 开关 = **用户的**（记在 `<数据根>/skill-state.json`），不是作者那个键 */
+        enabled: !skill.userDisabled,
+        /**
+         * 作者写的「只许手动」：这类技能**不进提示词、面板照列**。
+         * 界面用它加一个小标签，免得用户以为"开关坏了"。
+         */
+        authorManualOnly: !skill.modelInvocable,
         root: skill.root,
-        modelInvocable: skill.modelInvocable,
       })),
       diagnostics,
     },
