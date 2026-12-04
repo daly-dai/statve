@@ -1,0 +1,475 @@
+/* ============================================================
+   config-dialog.module.css —— 配置弹框（C77 MCP + C80 技能）
+   归属：app/components/config-dialog/index.tsx
+   形态来源：workspace/prototype-config-dialog-v3.html（用户逐条确认过）
+
+   ⚠️ 只用 globals.css 的令牌，不自创色值/字号（AGENTS 11.8）。
+   ⚠️ 行悬停底色靠「padding + 负 margin」外扩 10px：文字仍与面板标题对齐，
+      底色却不会贴到文字上（2026-12-04 用户：「每一行选中 没有左右内边距」）。
+   ============================================================ */
+
+/* ---------------- 左侧栏最底部的固定入口 ---------------- */
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-mid);
+  font-size: 12.5px;
+  text-align: left;
+  background: var(--recorder);
+}
+
+.entry:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
+.entryIcon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* ---------------- 遮罩 + 弹框 ---------------- */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(17, 19, 21, 0.28);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(880px, 100%);
+  /* 高度固定、超出滚动（用户 2026-12-04 定）：弹框不许随内容长到满屏 */
+  height: min(620px, calc(100vh - 64px));
+  min-height: 0;
+  overflow: hidden;
+  background: var(--plate);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: 0 18px 48px rgba(17, 19, 21, 0.18);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.subtitle {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+}
+
+.close {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--ink-faint);
+  font-size: 12px;
+}
+
+.close:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* tab 在左，内容在右（用户 2026-12-04 定） */
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 10px 8px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--recorder);
+}
+
+.navLabel {
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-faint);
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 4px;
+  color: var(--ink-mid);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.navItem:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
+/* 当前 tab：只有它带底色（`aria-current` 是语义，样式跟它走） */
+.navItem[aria-current="page"] {
+  color: var(--ink);
+  background: var(--plate);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 500;
+}
+
+.navCount {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.navFuture {
+  margin-top: auto;
+  padding: 8px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--ink-faint);
+  border-top: 1px dashed var(--line);
+}
+
+.panes {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.loadError {
+  margin: 12px 18px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--recorder);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---------------- 一页 ---------------- */
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.paneHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 18px 10px;
+}
+
+.paneTitle {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.hint {
+  max-width: 62ch;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-faint);
+}
+
+.hint b {
+  color: var(--ink-mid);
+  font-weight: 500;
+}
+
+.hint code,
+.foot code {
+  padding: 0 3px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  background: var(--recorder);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.paneActions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.addButton {
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--ink-mid);
+  background: var(--plate);
+}
+
+.addButton:hover:not(:disabled) {
+  background: var(--feed-hover);
+  color: var(--ink);
+}
+
+.addButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 18px 8px;
+}
+
+.loading,
+.empty {
+  padding: 12px 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-faint);
+}
+
+.empty code {
+  padding: 0 3px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  background: var(--recorder);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.snippet {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--recorder);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-mid);
+  white-space: pre-wrap;
+}
+
+.problems {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--recorder);
+}
+
+.problem {
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-mid);
+}
+
+.problemWho {
+  margin-right: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+.foot {
+  padding: 10px 18px 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-faint);
+}
+
+.foot b {
+  color: var(--ink-mid);
+  font-weight: 500;
+}
+
+/* ---------------- 一行 = 一条通道 ---------------- */
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  padding: 11px 10px;
+  /* 负 margin = 底色向外漫出 10px，文字仍与面板标题同一条竖线 */
+  margin: 0 -10px;
+  border-radius: 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.row:hover {
+  background: var(--feed-hover);
+}
+
+.rowMain {
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.tag {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+
+.desc {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-mid);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+/* 命令/路径可能很长：截断而不换行，免得一行高度跳来跳去 */
+.metaCommand {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46ch;
+}
+
+/* 关掉的一行：文字整排变淡（开关位置才是主信号，灰是辅助） */
+.row[data-on="false"] .label,
+.row[data-on="false"] .desc {
+  color: var(--ink-faint);
+}
+
+.rowError {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  text-decoration: underline dotted var(--line-strong);
+}
+
+/* ---------------- 开关 ---------------- */
+
+.sw {
+  padding-top: 2px;
+  display: flex;
+  align-items: center;
+}
+
+.sw:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.swTrack {
+  position: relative;
+  width: 36px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--plate);
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.swKnob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--ink-faint);
+  transition:
+    transform 0.16s ease,
+    background 0.16s ease;
+}
+
+.sw[aria-checked="true"] .swTrack {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.sw[aria-checked="true"] .swKnob {
+  transform: translateX(18px);
+  background: var(--plate);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swTrack,
+  .swKnob {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .body {
+    grid-template-columns: 132px minmax(0, 1fr);
+  }
+
+  .overlay {
+    padding: 12px;
+  }
+}

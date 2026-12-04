@@ -7,11 +7,16 @@
 //
 // 状态机（每台 server 一份，互不影响）：
 //
-//   pending ──批准──→ idle ──第一次组装──→ connecting ──成功──→ ready
-//                       ↑                     │                  │
-//                       │                     └─失败─→ backoff ←──┴─断线
-//                       └──────窗口到点（1,2,4,8,16,30,30…秒）──────┘
-//   （任意状态 ──退出/禁用──→ stopped）
+//   idle ──第一次组装──→ connecting ──成功──→ ready
+//    ↑                     │                  │
+//    │                     └─失败─→ backoff ←──┴─断线
+//    └──────窗口到点（1,2,4,8,16,30,30…秒）──────┘
+//   （任意状态 ──退出/停用──→ stopped）
+//
+// ⚠️ 2026-12-04 删掉了 `pending`（"配了但没批准"）这一档：批准这道门整个去掉了
+// （`doc/plan/c83-mcp-trust.md` ⑦）。现在的语义是**配置即授权** —— 写在
+// `mcp.json` 里且 `enabled` 不是 false，就该连；要它停就关开关（写 `enabled: false`，
+// 文件一变宿主整体重建，这里根本收不到通知，也就**不需要** `setEnabled` 这种 API）。
 //
 // 四条关键设计（都不是实现细节，改了就是另一个东西）：
 //
@@ -40,12 +45,11 @@ import type { McpServerConfig } from "../config";
 
 /** 一台 server 在状态机里的位置 */
 export type McpServerState =
-  | "pending" // 配了但没批准 —— 不连
-  | "idle" // 已批准，还没连（懒）
+  | "idle" // 配好了，还没连（懒）
   | "connecting" // 正在起进程 + 握手
   | "ready" // 连上了
   | "backoff" // 连不上 / 掉线，等窗口
-  | "stopped"; // 退出 / 禁用
+  | "stopped"; // 退出 / 用户停用
 
 /** 远端工具的原样描述 —— 公开名（`mcp__…`）是适配层算的，不在这 */
 export type RemoteTool = {
@@ -91,7 +95,7 @@ export type McpConnection = {
 
 /** 留痕用的事件（读数 / 日志 / 轨迹都从这里接） */
 export type McpEvent = {
-  kind: "approved" | "connected" | "failed" | "disconnected" | "tools-changed";
+  kind: "connected" | "failed" | "disconnected" | "tools-changed";
   server: string;
   detail?: string;
 };
@@ -118,8 +122,6 @@ export type ScheduleFn = (fn: () => void, delayMs: number) => () => void;
 
 export type CreateMcpManagerOptions = {
   servers: McpServerConfig[];
-  /** 已批准的别名（第 6 步从记档读；现在测试直接给） */
-  approved?: string[];
   /** 起一条连接 */
   connect: (server: McpServerConfig) => Promise<McpConnection>;
   schedule?: ScheduleFn;
@@ -134,22 +136,20 @@ export type CreateMcpManagerOptions = {
 export type McpManager = {
   /** 同步读快照；顺手踢一脚懒连接（**不等**，见文件头 ①） */
   snapshot(): McpServerRuntime[];
-  /** 调一次远端工具（找不到 server / 没批准 / 连不上都给 `ok: false`） */
+  /** 调一次远端工具（找不到 server / 已停用 / 连不上都给 `ok: false`） */
   callTool(
     serverName: string,
     rawName: string,
     args: Record<string, unknown>,
   ): Promise<McpCallResult>;
-  /** 批准一台（`pending → idle`）—— 记档落盘是第 6 步的事 */
-  approve(serverName: string): void;
   /**
-   * 手动重连一台：关掉当前连接、清掉退避、立刻重开。
-   * 返回 false = 没有这台（或宿主已停用）。
-   * 为什么需要它：连接可能"活着但没用"（server 卡死 / 换了 token），
-   * 等它自己断太慢 —— 用户要能按一下重来（第 6 步的 `/mcp reconnect`）。
+   * 关掉所有连接和定时器。
+   *
+   * ⚠️ 2026-12-04：这里原来还有一个 `reconnect(serverName)`（单台重连）。
+   * 用户：「reconnect 也没啥用的 咱们不是有 reload 吗」—— `/reload` 会整个
+   * `resetMcpHost()`（丢宿主 → 这个 dispose → 按磁盘内容重建），覆盖"连接卡死"
+   * 和"配置改了"两种场面。所以单台那个入口连同这个方法一起删了。
    */
-  reconnect(serverName: string): boolean;
-  /** 关掉所有连接和定时器 */
   dispose(): Promise<void>;
 };
 
@@ -190,12 +190,11 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     onEvent,
   } = options;
 
-  const approved = new Set(options.approved ?? []);
   const runtimes = new Map<string, Runtime>();
   for (const server of options.servers) {
     runtimes.set(server.name, {
       config: server,
-      state: approved.has(server.name) ? "idle" : "pending",
+      state: "idle",
       tools: [],
       ...(server.description ? { summary: server.description } : {}),
       attempt: 0,
@@ -373,12 +372,6 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
         error: `没有叫「${serverName}」的 MCP server（配置里没有这一台）。`,
       };
     }
-    if (runtime.state === "pending") {
-      return {
-        ok: false,
-        error: `「${serverName}」还没被批准启用，不能调用它的工具。`,
-      };
-    }
     if (runtime.state === "stopped") {
       return { ok: false, error: `「${serverName}」已停用。` };
     }
@@ -435,37 +428,6 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     }
   }
 
-  function approve(serverName: string): void {
-    const runtime = runtimes.get(serverName);
-    if (!runtime || runtime.state !== "pending") return;
-    approved.add(serverName);
-    runtime.state = "idle";
-    emit({ kind: "approved", server: serverName });
-  }
-
-  /**
-   * 手动重连。⚠️ 顺序：**先**把状态改回 `idle`、**再**异步关旧连接 ——
-   * `ensureConnected` 只认 `idle`/`backoff`，顺序反了就踢不动它。
-   * 旧连接用 `closeQuietly`：关的时候报错没人能处理，不能把重连卡住。
-   */
-  function reconnect(serverName: string): boolean {
-    if (disposed) return false;
-    const runtime = runtimes.get(serverName);
-    if (!runtime) return false;
-    // ⚠️ 重连**绝不能**顺带把"没批准"变成"能连" —— 那是绕过批准关口。
-    // 想启用的正路是 `/mcp approve`（写记档 + 有人点过）。
-    if (runtime.state === "pending") return false;
-
-    clearRetry(runtime);
-    const connection = runtime.connection;
-    runtime.connection = undefined;
-    runtime.lastError = undefined;
-    runtime.state = "idle";
-    void closeQuietly(connection);
-    void ensureConnected(runtime);
-    return true;
-  }
-
   async function dispose(): Promise<void> {
     disposed = true;
     for (const runtime of runtimes.values()) {
@@ -478,7 +440,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     runtimes.clear();
   }
 
-  return { snapshot, callTool, approve, reconnect, dispose };
+  return { snapshot, callTool, dispose };
 }
 
 /** 默认定时器（返回取消函数 —— 统一成 ScheduleFn 的形状） */
@@ -540,7 +502,6 @@ function firstLine(text: string | undefined): string | undefined {
 
 /** 状态的中文说法（错误信息里给用户看）。用 Record 而不是 switch：漏一档编译期就报 */
 const STATE_TEXT: Record<McpServerState, string> = {
-  pending: "还没批准",
   idle: "还没开始连",
   connecting: "正在连",
   backoff: "连不上，正在重试",

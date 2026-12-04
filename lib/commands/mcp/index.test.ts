@@ -1,16 +1,23 @@
 // ============================================================
-// lib/commands/mcp/index.test.ts —— `/mcp` 命令（列表 / 启用 / 重连）
+// lib/commands/mcp/index.test.ts —— `/mcp`：只列状态（没有子命令）
 // ============================================================
-// 宿主全部注入：真宿主会去读用户配置、起真进程，命令这一层不该碰那些。
-// 这里盯的是**命令的行为与文案**：状态怎么呈现、待批准怎么引导、
-// 重连会不会偷偷绕过批准。
+// 假宿主收窄到命令真正用到的两样：配置清单（`servers`）+ 读数。
+//
+// ⚠️ 2026-12-04 两道删减，都在这里留了回归防线：
+//   ① `/mcp approve` —— 随批准门一起删（配置即授权，`doc/plan/c83-mcp-trust.md` ⑦）
+//   ② `/mcp reconnect` —— 用户：「reconnect 也没啥用的 咱们不是有 reload 吗」
+// 两者现在都必须报"不认识的参数"，**不能静默当成别名**（静默比报错难查得多）。
 // ============================================================
 
 import { describe, expect, it } from "vitest";
 import type { McpConfigProblem, McpServerConfig } from "../../mcp/config";
-import { defaultMcpConfigPath } from "../../mcp/runtime";
-import { renderMcpStatus, type McpServerReadout } from "../../mcp/status";
 import type { McpToolProblem } from "../../mcp/tools";
+import {
+  MCP_USAGE,
+  renderMcpStatus,
+  type McpServerReadout,
+} from "../../mcp/status";
+import { defaultMcpConfigPath } from "../../mcp/runtime";
 import { createMcpCommand, type McpCommandHost } from ".";
 
 const FX: McpServerConfig = {
@@ -19,6 +26,7 @@ const FX: McpServerConfig = {
   args: ["fixture.mjs"],
   env: {},
   exposure: "direct",
+  enabled: true,
 };
 
 const SLOW: McpServerConfig = {
@@ -27,54 +35,48 @@ const SLOW: McpServerConfig = {
   args: ["-y", "some-mcp"],
   env: {},
   exposure: "deferred",
+  enabled: true,
+};
+
+/** 关掉的那台（`enabled: false`）—— 读数里 state 恒为 `stopped` */
+const OFF: McpServerConfig = {
+  name: "off",
+  command: "npx",
+  args: ["-y", "off-mcp"],
+  env: {},
+  exposure: "deferred",
+  enabled: false,
 };
 
 type FakeInit = {
   servers?: McpServerConfig[];
-  approved?: string[];
   problems?: Array<McpConfigProblem | McpToolProblem>;
-  reconnectReturns?: boolean;
-  /** 覆盖某台的状态（默认：批准了 = ready，没批准 = pending） */
+  /** 覆盖某台的状态（默认开着的 = ready，关掉的 = stopped） */
   states?: Record<string, McpServerReadout["state"]>;
 };
 
-/** 一台假宿主：状态由 approved 推导（可用 `states` 覆盖），调用都记账 */
+/** 一台假宿主：读数的 state 由 `enabled` 推导（可用 `states` 覆盖） */
 function fakeHost(init: FakeInit = {}) {
   const servers = init.servers ?? [FX, SLOW];
-  const approved = new Set(init.approved ?? []);
   const problems = init.problems ?? [];
-  const approveCalls: string[] = [];
-  const reconnectCalls: string[] = [];
 
   const readouts = (): McpServerReadout[] =>
-    servers.map((server) => {
-      const isApproved = approved.has(server.name);
-      return {
-        name: server.name,
-        state: init.states?.[server.name] ?? (isApproved ? "ready" : "pending"),
-        toolCount: isApproved ? 3 : 0,
-        approved: isApproved,
-      };
-    });
+    servers.map((server) => ({
+      name: server.name,
+      state:
+        init.states?.[server.name] ?? (server.enabled ? "ready" : "stopped"),
+      toolCount: server.enabled ? 3 : 0,
+      enabled: server.enabled,
+    }));
 
   const host: McpCommandHost = {
     servers,
-    approve(name) {
-      approveCalls.push(name);
-      approved.add(name);
-    },
-    manager: {
-      reconnect(name) {
-        reconnectCalls.push(name);
-        return init.reconnectReturns ?? true;
-      },
-    },
     toolsForRequest() {
       return { servers: readouts(), problems };
     },
   };
 
-  return { host, approveCalls, reconnectCalls, readouts };
+  return { host, readouts };
 }
 
 /** 一次命令调用（api 这层用不到） */
@@ -91,24 +93,34 @@ async function run(host: McpCommandHost, rawInput: string) {
 }
 
 describe("/mcp —— 列表", () => {
-  it("列出每台的状态、工具数，并把待批准的那台怎么启用直接写出来", async () => {
-    const { host } = fakeHost({ approved: ["fx"] });
+  it("列出每台的状态与工具数（没有「待批准」这一档了）", async () => {
+    const { host } = fakeHost();
     const result = await run(host, "");
     expect(result.kind).toBe("success");
     if (result.kind !== "success") return;
 
-    expect(result.text).toContain("MCP：2 台（已启用 1 / 待批准 1）");
+    expect(result.text).toContain("MCP：2 台（启用 2）");
     expect(result.text).toContain("fx：已连上 · 3 把工具");
-    expect(result.text).toContain("slow：还没批准 · 未启用");
-    expect(result.text).toContain("/mcp approve slow");
+    expect(result.text).not.toContain("批准");
     expect(result.text).toContain("用法");
   });
 
-  it("刚批准、连接还没开始 ⇒ 说「准备连接中」，不说「还没开始连」", async () => {
-    // 真实状态：`/mcp approve` 之后紧接着再敲 `/mcp`，读到的是 idle
+  it("关掉的那台：列出来并说「在配置里关掉了」，不当成没配", async () => {
+    // 真实状态（2026-12-04）：用户在配置弹框里关了 `weather`，然后敲 `/mcp`。
+    // 这时说"0 台"就是对着自己的配置文件说假话。
+    const { host } = fakeHost({ servers: [OFF] });
+    const result = await run(host, "");
+    expect(result.kind).toBe("success");
+    if (result.kind !== "success") return;
+
+    expect(result.text).toContain("MCP：1 台（启用 0 / 已关闭 1）");
+    expect(result.text).toContain("off：在配置里关掉了");
+  });
+
+  it("刚打开开关、连接还没开始 ⇒ 说「准备连接中」，不说「还没开始连」", async () => {
+    // 真实状态：用户刚在弹框里打开了这台，紧接着敲 `/mcp`，读到的是 idle
     // （本命令自己踢了懒连接一脚，连接在下一个微任务才真正起步）。
-    // 照抄状态词会显示"还没开始连"，用户会以为批准没生效。
-    const { host } = fakeHost({ approved: ["fx"], states: { fx: "idle" } });
+    const { host } = fakeHost({ states: { fx: "idle" } });
     const result = await run(host, "");
     expect(result.kind).toBe("success");
     if (result.kind !== "success") return;
@@ -128,7 +140,7 @@ describe("/mcp —— 列表", () => {
 
   it("⚠️ 文字与 mcp_status 工具**同源**（共用 renderMcpStatus，不许各写一份）", async () => {
     // 分叉的代价：用户看到的和模型看到的不是一回事，排障时两边互相打脸。
-    const { host, readouts } = fakeHost({ approved: ["fx"] });
+    const { host, readouts } = fakeHost();
     const result = await run(host, "");
     expect(result.kind).toBe("success");
     if (result.kind !== "success") return;
@@ -145,9 +157,12 @@ describe("/mcp —— 列表", () => {
   it("有配置问题时带出来（文件级 / 某一台两种都要能说清在哪）", async () => {
     const { host } = fakeHost({
       servers: [FX],
-      approved: ["fx"],
       problems: [
-        { scope: "server", server: "groundapi", message: "第一版只支持 stdio" },
+        {
+          scope: "server",
+          server: "groundapi",
+          message: "第一版只支持 stdio",
+        },
         { scope: "file", message: "JSON 第 3 行少个逗号" },
       ],
     });
@@ -160,72 +175,22 @@ describe("/mcp —— 列表", () => {
   });
 });
 
-describe("/mcp approve", () => {
-  it("启用一台：真的调了 approve，并把「它跑的是什么命令」打出来", async () => {
-    const { host, approveCalls } = fakeHost({ approved: [] });
-    const result = await run(host, "approve fx");
-    expect(approveCalls).toEqual(["fx"]);
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
-    expect(result.text).toContain("已批准");
-    // 不许盲批：完整命令要看得见
-    expect(result.text).toContain("node fixture.mjs");
-  });
-
-  it("已经启用过 ⇒ 不重复写记档", async () => {
-    const { host, approveCalls } = fakeHost({ approved: ["fx"] });
-    const result = await run(host, "approve fx");
-    expect(approveCalls).toEqual([]);
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
-    expect(result.text).toContain("已经是启用状态");
-  });
-
-  it("别名不存在 ⇒ 报错并列出已有的（别让人猜）", async () => {
-    const { host, approveCalls } = fakeHost();
-    const result = await run(host, "approve ghost");
-    expect(approveCalls).toEqual([]);
-    expect(result.kind).toBe("error");
-    if (result.kind !== "error") return;
-    expect(result.text).toContain("没有叫「ghost」");
-    expect(result.text).toContain("fx / slow");
-  });
-});
-
-describe("/mcp reconnect", () => {
-  it("已启用的那台 ⇒ 调 reconnect", async () => {
-    const { host, reconnectCalls } = fakeHost({ approved: ["fx"] });
-    const result = await run(host, "reconnect fx");
-    expect(reconnectCalls).toEqual(["fx"]);
-    expect(result.kind).toBe("success");
-  });
-
-  it("⭐ 没批准的那台 ⇒ **不**调 reconnect，并指向 approve（不许绕过批准）", async () => {
-    const { host, reconnectCalls } = fakeHost({ approved: [] });
-    const result = await run(host, "reconnect fx");
-    expect(reconnectCalls).toEqual([]);
-    expect(result.kind).toBe("error");
-    if (result.kind !== "error") return;
-    expect(result.text).toContain("还没批准");
-    expect(result.text).toContain("/mcp approve fx");
-  });
-
-  it("底层拒绝重连 ⇒ 报错，不谎报成功", async () => {
-    const { host } = fakeHost({ approved: ["fx"], reconnectReturns: false });
-    const result = await run(host, "reconnect fx");
-    expect(result.kind).toBe("error");
-  });
-});
-
-describe("/mcp —— 参数形状", () => {
-  it.each(["foo", "approve", "reconnect", "approve a b"])(
-    "不认识 / 缺参数的写法：%s",
+describe("/mcp —— 它已经没有子命令了", () => {
+  it.each(["foo", "approve", "approve fx", "reconnect", "reconnect fx", "a b"])(
+    "任何参数都是用法错：%s",
     async (raw) => {
       const { host } = fakeHost();
       const result = await run(host, raw);
       expect(result.kind).toBe("error");
       if (result.kind !== "error") return;
+      expect(result.text).toContain("不认识的参数");
       expect(result.text).toContain("用法");
     },
   );
+
+  it("⭐ 用法行把恢复动作指向 `/reload`（approve / reconnect 都不许回潮）", async () => {
+    expect(MCP_USAGE).toContain("/reload");
+    expect(MCP_USAGE).not.toContain("approve");
+    expect(MCP_USAGE).not.toContain("reconnect");
+  });
 });

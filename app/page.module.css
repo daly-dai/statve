@@ -23,7 +23,8 @@
    所以侧栏自己的 border-right 去掉了（见 session-list.module.css）。 */
 .leftColumn {
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr);
+  /* 第三行 = 左侧最底部那个固定的「⚙ 配置」入口（C77/C80）：它不跟着会话列表滚 */
+  grid-template-rows: 44px minmax(0, 1fr) auto;
   min-height: 0;
   min-width: 0;
   background: var(--recorder);

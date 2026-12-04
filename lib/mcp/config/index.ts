@@ -57,6 +57,18 @@ export type McpServerConfig = {
   /** 暴露方式（`deferred` = 不进 `tools` 清单，靠 `tool_search` 激活） */
   exposure: McpExposure;
   /**
+   * 这台 server 现在开没开（`enabled: false` = 用户把它关了）。
+   *
+   * 为什么状态存在**这个文件里**、而不是另开一份 `mcp-state.json`（2026-12-04 用户拍板）：
+   * pi-web 一手的做法就是 `mcp.json` 每条带一个 `enabled`（`lib/mcp-config-read.ts:425`
+   * 的 `enabled: config.enabled !== false`），别家客户端也认这个键 ⇒ **不新增真相源**。
+   * "关掉"= 停止它（不连、不进工具、不进提示词），**不删配置**。
+   *
+   * 缺省 `true`；读出来的**永远是布尔**（不会留 `undefined`）—— 上层每处都
+   * `if (!server.enabled)` 比"三个值"好读。
+   */
+  enabled: boolean;
+  /**
    * 一句「这台 server 是干什么的」——**给模型看的**，会进系统提示词的 MCP 那一节。
    *
    * 为什么需要（2026-12-04）：提示词里原来只有「weather：6 把工具」——
@@ -239,6 +251,11 @@ function readServerFields({
     return fail("cwd 要是字符串路径");
   }
 
+  const enabled = readEnabled(entry);
+  if (enabled === null) {
+    return fail("enabled 要是 true / false（这个键不写 = 开着）");
+  }
+
   const description = readDescription(entry);
   if (description === null) {
     return fail(
@@ -251,22 +268,45 @@ function readServerFields({
 
   // 版本协商只有两个合法值；不写 = 官方默认 legacy（`client.d.ts` 的
   // `VersionNegotiationOptions`：`mode` 缺省 'legacy'）
-  let versionNegotiation: McpServerConfig["versionNegotiation"];
-  if (entry.versionNegotiation !== undefined) {
-    if (
-      entry.versionNegotiation !== "legacy" &&
-      entry.versionNegotiation !== "auto"
-    ) {
-      return fail("versionNegotiation 可选：legacy / auto（不写 = legacy）");
-    }
-    versionNegotiation = entry.versionNegotiation;
+  const versionNegotiation = readVersionNegotiation(entry.versionNegotiation);
+  if (versionNegotiation === null) {
+    return fail("versionNegotiation 可选：legacy / auto（不写 = legacy）");
   }
 
-  const server: McpServerConfig = { name, command, args, env, exposure };
+  const server: McpServerConfig = {
+    name,
+    command,
+    args,
+    env,
+    exposure,
+    enabled,
+  };
   if (typeof entry.cwd === "string") server.cwd = entry.cwd;
   if (versionNegotiation) server.versionNegotiation = versionNegotiation;
   if (description) server.description = description;
   return server;
+}
+
+/**
+ * 读 `enabled`。三种结果：`true`（默认，含没写）/ `false`（用户关掉了）/ `null`（写成了非布尔）。
+ *
+ * 为什么 `null` 不静默当 `true`：写成 `"enabled": "false"`（带引号的字符串）是很常见的
+ * 手滑，静默当开着的后果是"我明明关了它怎么还在连"—— 一条查不到的谜，和 exposure 那条纪律同源。
+ */
+function readEnabled(entry: Record<string, unknown>): boolean | null {
+  if (entry.enabled === undefined) return true;
+  return typeof entry.enabled === "boolean" ? entry.enabled : null;
+}
+
+/**
+ * 读 `versionNegotiation`。三种结果：`undefined`（没写 = legacy）/ 合法值 / `null`（写错）。
+ * 拆出来是为了压住 `readServerFields` 的圈复杂度（eslint `complexity` 限 15）。
+ */
+function readVersionNegotiation(
+  raw: unknown,
+): McpServerConfig["versionNegotiation"] | null {
+  if (raw === undefined) return undefined;
+  return raw === "legacy" || raw === "auto" ? raw : null;
 }
 
 /**

@@ -1,8 +1,9 @@
 // ============================================================
-// lib/mcp/runtime/index.test.ts —— 宿主：配置 + 批准 + 每请求的工具集合
+// lib/mcp/runtime/index.test.ts —— 宿主：配置 + 每请求的工具集合
 // ============================================================
 // 连接注入假的（真连接那条路在 `manager/stdio` 的集成测试里验过了）。
-// 这里要盯的是**装配逻辑**：批准过没有、激活了没有、tool_search 什么时候出现。
+// 这里要盯的是**装配逻辑**：给不给工具、激活了没有、tool_search 什么时候出现。
+// ⚠️ 2026-12-04 起没有"批准过没有"这一层了（配置即授权）。
 // ============================================================
 
 import {
@@ -16,15 +17,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { McpServerConfig } from "../config";
 import type { McpConnection, RemoteTool } from "../manager";
-import { serverFingerprint } from "../approvals";
-import {
-  createMcpHost,
-  defaultApprovalsPath,
-  getMcpHost,
-  resetMcpHost,
-} from ".";
+import { createMcpHost, getMcpHost, resetMcpHost } from ".";
 
 let base = "";
 let seq = 0;
@@ -46,11 +40,6 @@ function writeConfig(servers: Record<string, unknown>): string {
     "utf8",
   );
   return filePath;
-}
-
-/** 配套的记档路径（同一层） */
-function approvalsFor(configPath: string): string {
-  return configPath.replace(/mcp-\d+\.json$/, `approvals-${seq++}.json`);
 }
 
 /** 一条假连接：给固定工具、能调、能关（`instructions` 模拟 server 自己声明的那段） */
@@ -96,32 +85,10 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000) {
   return false;
 }
 
-/** 用当前配置算出的指纹写一份"已批准"记档 */
-function approveOnDisk(
-  approvalsPath: string,
-  configPath: string,
-  host: { servers: McpServerConfig[] },
-) {
-  const server = host.servers[0];
-  writeFileSync(
-    approvalsPath,
-    JSON.stringify({
-      [server.name]: {
-        fingerprint: serverFingerprint(server),
-        approvedAt: "2026-12-01T00:00:00.000Z",
-      },
-    }),
-    "utf8",
-  );
-  // 配置路径本身没被用到，但留着让调用处读起来完整
-  void configPath;
-}
-
-describe("createMcpHost —— 配置与批准", () => {
+describe("createMcpHost —— 配置与工具装配", () => {
   it("配置文件不存在 ⇒ 没有 server，也没有 tool_search（不注册一把永远搜不到东西的工具）", async () => {
     const host = createMcpHost({
       configPath: join(base, "absent.json"),
-      approvalsPath: join(base, "absent-approvals.json"),
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -141,7 +108,6 @@ describe("createMcpHost —— 配置与批准", () => {
     const configPath = join(base, "absent-status.json");
     const host = createMcpHost({
       configPath,
-      approvalsPath: join(base, "absent-status-approvals.json"),
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -160,20 +126,53 @@ describe("createMcpHost —— 配置与批准", () => {
     }
   });
 
-  it("批准过 + 连上了 ⇒ 给 tool_search，但不给任何远端工具（还没搜过）", async () => {
-    const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
+  it("⭐ 关掉的一台（enabled: false）：不连、不给工具，但读数里还在", async () => {
+    // 真实状态（2026-12-04）：用户在配置弹框里关掉了唯一的那台 server。
+    // 三件事必须同时成立 —— 少一件都是 bug：
+    //   ① 不 spawn（关掉就是为了不跑它）
+    //   ② 模型拿不到它的工具（哪怕它以前连上过）
+    //   ③ 读数里必须还有它，否则 `/mcp` 会说"0 台 / 还没配置"
+    let connects = 0;
+    const configPath = writeConfig({
+      fs: { ...serverBody(), enabled: false },
     });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
+      connect: async () => {
+        connects++;
+        return fakeConnect(FS_TOOLS)();
+      },
+    });
+    try {
+      const request = host.toolsForRequest([]);
+
+      // ② 唯一一台被关了 ⇒ 连 `tool_search` 都不该出现（它没有东西可搜）
+      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
+
+      // ③ 读数里在，且标成关掉
+      expect(request.servers).toEqual([
+        expect.objectContaining({ name: "fs", enabled: false, toolCount: 0 }),
+      ]);
+
+      // 读数文字走的是同一份 `renderMcpStatus`
+      const [status] = request.tools;
+      const result = await status.execute({});
+      const text =
+        result.content[0]?.type === "text" ? result.content[0].text : "";
+      expect(text).toContain("MCP：1 台");
+      expect(text).toContain("在配置里关掉了");
+
+      // ① 没起过进程
+      expect(connects).toBe(0);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("配了 + 连上了 ⇒ 给 tool_search，但不给任何远端工具（还没搜过）", async () => {
+    const configPath = writeConfig({ fs: serverBody() });
+    const host = createMcpHost({
+      configPath,
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -193,7 +192,7 @@ describe("createMcpHost —— 配置与批准", () => {
         name: "fs",
         state: "ready",
         toolCount: 2,
-        approved: true,
+        enabled: true,
       });
     } finally {
       await host.dispose();
@@ -202,18 +201,8 @@ describe("createMcpHost —— 配置与批准", () => {
 
   it("激活过 ⇒ 那把工具进 tools（顺序按适配层排好的池子）", async () => {
     const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -237,111 +226,14 @@ describe("createMcpHost —— 配置与批准", () => {
     }
   });
 
-  it("没批准 ⇒ pending，且不会去连（未批准的 server 不该起进程）", async () => {
-    const configPath = writeConfig({ fs: serverBody() });
-    const host = createMcpHost({
-      configPath,
-      approvalsPath: approvalsFor(configPath),
-      connect: fakeConnect(FS_TOOLS),
-    });
-    try {
-      const request = host.toolsForRequest([]);
-      // 待批准 ⇒ 一把远端工具都不给、也不给 tool_search（搜也搜不到东西）；
-      // 只剩那把"查状态的手"，这样模型还能把"它没启用"说出来
-      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
-      expect(request.servers[0]).toMatchObject({
-        name: "fs",
-        state: "pending",
-        approved: false,
-      });
-    } finally {
-      await host.dispose();
-    }
-  });
-
-  it("⭐ 配置改了一个参数 ⇒ 旧记档失效，回到待批准（安全性核心）", async () => {
-    const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    // 先按**旧**配置写一份批准
-    const oldServer: McpServerConfig = {
-      name: "fs",
-      command: "npx",
-      args: ["-y", "fake"],
-      env: {},
-      exposure: "deferred",
-    };
-    writeFileSync(
-      approvalsPath,
-      JSON.stringify({
-        fs: { fingerprint: serverFingerprint(oldServer), approvedAt: "x" },
-      }),
-      "utf8",
-    );
-
-    // 配置被改成另一个命令（模拟"批准过之后把 command 换掉"）
-    const changedPath = writeConfig({
-      fs: { ...serverBody(), command: "node" },
-    });
-
-    const host = createMcpHost({
-      configPath: changedPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    try {
-      expect(host.toolsForRequest([]).servers[0]).toMatchObject({
-        state: "pending",
-        approved: false,
-      });
-    } finally {
-      await host.dispose();
-    }
-    void configPath;
-  });
-
-  it("approve() ⇒ 落盘 + 可以连（第 6 步的同意框就调它）", async () => {
-    const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const host = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    try {
-      host.approve("fs");
-      expect(host.toolsForRequest([]).servers[0].approved).toBe(true);
-      expect(
-        await waitFor(() => host.manager.snapshot()[0].state === "ready"),
-      ).toBe(true);
-      // 记档真的落盘了（重启后仍然算）
-      const raw = JSON.parse(readFileSync(approvalsPath, "utf8")) as Record<
-        string,
-        { fingerprint: string }
-      >;
-      expect(raw.fs.fingerprint).toBe(serverFingerprint(host.servers[0]));
-    } finally {
-      await host.dispose();
-    }
-  });
-
   it("⭐ exposure=direct ⇒ 工具直接进 tools，不需要 tool_search（别静默当 deferred）", async () => {
     // 场景来源：GroundAPI 那类 server 只有 9 把工具，`deferred` 反而多一轮检索。
     // 配置里写 direct 就该直给 —— 静默当 deferred 会让配置变成一句空话。
     const configPath = writeConfig({
       fs: { ...serverBody(), exposure: "direct" },
     });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -361,18 +253,8 @@ describe("createMcpHost —— 配置与批准", () => {
 
   it("默认 deferred ⇒ 只给 tool_search（两档行为必须不同）", async () => {
     const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -392,18 +274,8 @@ describe("createMcpHost —— 配置与批准", () => {
     // 调用全是 `Tool not found` —— 因为激活只写进 `messages`、要等**下一次请求**才重放。
     // 修法：命中时把真工具交出去，由装配层当场注册进这一代的注册表。
     const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -430,21 +302,8 @@ describe("createMcpHost —— 配置与批准", () => {
     // 现场：提示词里只有「fs：2 把工具」⇒ 模型不知道这台是干什么的。
     // pi 的优先序是 `config.description` → `connection.instructions`。
     const configPath = writeConfig({ fs: serverBody() });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(
-        FS_TOOLS,
-        "File system tools for reading files\n第二行不该进提示词",
-      ),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(
         FS_TOOLS,
         "File system tools for reading files\n第二行不该进提示词",
@@ -466,18 +325,8 @@ describe("createMcpHost —— 配置与批准", () => {
     const configPath = writeConfig({
       fs: { ...serverBody(), description: "配置里写的说明" },
     });
-    const approvalsPath = approvalsFor(configPath);
-    const pre = createMcpHost({
-      configPath,
-      approvalsPath,
-      connect: fakeConnect(FS_TOOLS, "服务器自己说的"),
-    });
-    approveOnDisk(approvalsPath, configPath, pre);
-    await pre.dispose();
-
     const host = createMcpHost({
       configPath,
-      approvalsPath,
       connect: fakeConnect(FS_TOOLS, "服务器自己说的"),
     });
     try {
@@ -498,7 +347,6 @@ describe("createMcpHost —— 配置与批准", () => {
     });
     const host = createMcpHost({
       configPath,
-      approvalsPath: approvalsFor(configPath),
       connect: fakeConnect(FS_TOOLS),
     });
     try {
@@ -513,72 +361,65 @@ describe("createMcpHost —— 配置与批准", () => {
       await host.dispose();
     }
   });
-
-  it("defaultApprovalsPath：与 mcp.json 同层", () => {
-    expect(defaultApprovalsPath()).toMatch(/mcp-approvals\.json$/);
-  });
 });
 
 // ============================================================
 // 单例：配置改了要生效，但**别在不该动的时候动**
 // ============================================================
-// 这一组全部是 2026-12-02 真机撞出来的：改完配置没反应（要重启）、
-// 批准一下把自己抖掉（刚连上的子进程被关掉重建）、mtime 当真相（同毫秒写两次就漏）。
+// 这一组全部是真机撞出来的：改完配置没反应（要重启）、mtime 当真相（同毫秒写两次就漏）。
+// ⚠️ 2026-12-04：原来还有两条关于"记档指纹"的（批准一下把自己抖掉 / 外部改记档要生效）——
+// 批准门删掉之后它们和那段代码一起没了。**`enabled` 开关现在也走这条路生效**：
+// 改 `mcp.json` 的内容 ⇒ 下一请求换宿主 ⇒ 关掉的那台不再连。
 
 describe("getMcpHost —— 单例与「配置改了要生效」", () => {
   afterEach(async () => {
     await resetMcpHost();
   });
 
-  /** 一份临时配置 + 配套记档路径（互不污染，也不碰用户真配置） */
-  function tempPaths(): { configPath: string; approvalsPath: string } {
-    const configPath = writeConfig({
+  /** 一份临时配置（互不污染，也不碰用户真配置） */
+  function tempConfig(): string {
+    return writeConfig({
       x: { command: "noop-command", exposure: "direct" },
     });
-    return { configPath, approvalsPath: approvalsFor(configPath) };
   }
 
   it("什么都没变 ⇒ 还是同一个宿主", () => {
-    const { configPath, approvalsPath } = tempPaths();
-    const first = getMcpHost({ configPath, approvalsPath });
-    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
+    const configPath = tempConfig();
+    const first = getMcpHost({ configPath });
+    expect(getMcpHost({ configPath })).toBe(first);
   });
 
-  it("批准之后还是同一个宿主（否则会把刚连上的连接连同子进程关掉重建）", () => {
-    const { configPath, approvalsPath } = tempPaths();
-    const first = getMcpHost({ configPath, approvalsPath });
+  it("⭐ 开关写进文件（`enabled: false`）⇒ 换新宿主（开关靠这条生效，不能丢）", () => {
+    const configPath = tempConfig();
+    const first = getMcpHost({ configPath });
 
-    first.approve("x");
+    // 真实状态：用户在配置弹框里关掉了这台 —— 写手往 `mcp.json` 里加了 `enabled: false`。
+    const before = readFileSync(configPath, "utf8");
+    writeFileSync(
+      configPath,
+      before.replace(
+        '"exposure": "direct"',
+        '"exposure": "direct",\n      "enabled": false',
+      ),
+      "utf8",
+    );
 
-    // 「批准」自己会写记档。指纹不跟着刷新的话，下一个请求就会以为
-    // "配置变了"，把刚连上的宿主 dispose 掉 —— 白起一次子进程。
-    expect(first.approvals).toHaveProperty("x");
-    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
-  });
-
-  it("**外部**改了记档 ⇒ 换新宿主（撤销批准要生效，这条不能丢）", () => {
-    const { configPath, approvalsPath } = tempPaths();
-    const first = getMcpHost({ configPath, approvalsPath });
-
-    // 真实状态：用户手改/删了 `mcp-approvals.json`（撤销一台的批准）。
-    writeFileSync(approvalsPath, "{}", "utf8");
-
-    expect(getMcpHost({ configPath, approvalsPath })).not.toBe(first);
+    expect(getMcpHost({ configPath })).not.toBe(first);
   });
 
   it("只动 mtime、内容没变 ⇒ **不**重建（mtime 不是真相）", () => {
-    const { configPath, approvalsPath } = tempPaths();
-    const first = getMcpHost({ configPath, approvalsPath });
+    const configPath = tempConfig();
+    const first = getMcpHost({ configPath });
 
     const stat = statSync(configPath);
     utimesSync(configPath, stat.atime, new Date(stat.mtimeMs + 60_000));
 
-    expect(getMcpHost({ configPath, approvalsPath })).toBe(first);
+    expect(getMcpHost({ configPath })).toBe(first);
   });
 
   it("内容变了但 mtime 改回去 ⇒ **仍**重建（同毫秒写两次就漏在这）", () => {
-    const { configPath, approvalsPath } = tempPaths();
-    const first = getMcpHost({ configPath, approvalsPath });
+    const configPath = tempConfig();
+    const first = getMcpHost({ configPath });
 
     const stat = statSync(configPath);
     const before = readFileSync(configPath, "utf8");
@@ -590,6 +431,6 @@ describe("getMcpHost —— 单例与「配置改了要生效」", () => {
     );
     utimesSync(configPath, stat.atime, stat.mtime);
 
-    expect(getMcpHost({ configPath, approvalsPath })).not.toBe(first);
+    expect(getMcpHost({ configPath })).not.toBe(first);
   });
 });

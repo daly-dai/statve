@@ -1,0 +1,61 @@
+// ============================================================
+// /api/config 的数据形状（与服务端 route 的返回一一对应）
+// ============================================================
+// ⚠️ 这里**只有形状**，没有状态：这一页是"配置文件的编辑器"，真相永远在
+// `mcp.json` / `SKILL.md` 里（见 doc/plan/c77-c80-config-dialog.md 的 ②）。
+// ============================================================
+
+/** 一台 MCP server：**能编辑的配置项** + **当下的读数**合成一条 */
+export type ConfigMcpServer = {
+  /** 别名（`mcpServers` 的键）—— 也是开关的定位符 */
+  name: string;
+  /** 文件里开没开（`enabled: false` = 关掉了） */
+  enabled: boolean;
+  exposure: "direct" | "deferred";
+  command: string;
+  args: string[];
+  description?: string;
+  /** 连接状态机的当前档（`idle` / `connecting` / `ready` / `backoff` / `stopped`） */
+  state: string;
+  toolCount: number;
+  lastError?: string;
+};
+
+/** 一条配置问题（文件级 / 某一台） */
+export type ConfigProblem = {
+  scope: "file" | "server" | "tool";
+  server?: string;
+  message: string;
+};
+
+/** 一个技能：开关写的是 `file` 这一份（**不按名字**） */
+export type ConfigSkill = {
+  name: string;
+  description: string;
+  /** `SKILL.md` 的绝对路径 */
+  file: string;
+  /** 它从哪个技能根加载的（`~/.statve/skills` 或 `~/.agents/skills`） */
+  root: string;
+  /** 模型能不能自己调它（false = frontmatter 里的 `disable-model-invocation`） */
+  modelInvocable: boolean;
+};
+
+export type ConfigSkillDiagnostic = {
+  name: string;
+  dir: string;
+  reason: string;
+};
+
+/** GET /api/config 的返回 */
+export type ConfigData = {
+  mcp: {
+    configPath: string;
+    servers: ConfigMcpServer[];
+    problems: ConfigProblem[];
+  };
+  skills: {
+    roots: string[];
+    skills: ConfigSkill[];
+    diagnostics: ConfigSkillDiagnostic[];
+  };
+};

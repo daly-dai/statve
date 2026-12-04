@@ -22,12 +22,6 @@ import { createToolSearchTool } from "../../tools/tool-search";
 import { config } from "../../config";
 import { collectActivatedNames, pickActivated } from "../activation";
 import {
-  isApproved,
-  loadApprovals,
-  saveApproval,
-  type Approvals,
-} from "../approvals";
-import {
   loadMcpConfig,
   type McpConfigProblem,
   type McpServerConfig,
@@ -67,16 +61,13 @@ export type McpRequestToolsInput = {
 
 export type McpHost = {
   manager: McpManager;
-  /** 配置 + 批准状态（进程级，只读一次） */
+  /** 配置（进程级读一次；`enabled: false` 的也在里面，读数要能说出"有这么一台"） */
   servers: McpServerConfig[];
-  approvals: Approvals;
   /** 每请求算一次：给哪些工具 */
   toolsForRequest(
     messages: readonly ActivationMessage[],
     input?: McpRequestToolsInput,
   ): McpRequestTools;
-  /** 批准一台（写记档 + 告诉 manager）—— 第 6 步的同意框调用它 */
-  approve(serverName: string): void;
   dispose(): Promise<void>;
 };
 
@@ -85,46 +76,48 @@ export function defaultMcpConfigPath(): string {
   return join(config.paths.home, "mcp.json");
 }
 
-/** 记档文件的位置：与 `mcp.json` 同一层（`<数据根>/mcp-approvals.json`） */
-export function defaultApprovalsPath(): string {
-  return join(config.paths.home, "mcp-approvals.json");
-}
-
 /**
  * 建一个宿主（测试直接调它；生产走 `getMcpHost` 的单例）。
  * 传进来的路径是为了让测试能用临时文件，不碰用户真配置。
  */
 export function createMcpHost(options?: {
   configPath?: string;
-  approvalsPath?: string;
   onEvent?: (event: McpEvent) => void;
   /** 起连接（测试注入假连接；生产默认官方 stdio） */
   connect?: (server: McpServerConfig) => Promise<McpConnection>;
-  /**
-   * 记档被**我们自己**写完之后的回调。
-   * 单例用它把槽里的指纹刷新成新值 —— 否则"批准"会看起来像"配置变了"，
-   * 下一个请求就会把刚连上的宿主关掉重建（实测过的自我抖动）。
-   */
-  onApprovalsWritten?: () => void;
 }): McpHost {
   const configPath = options?.configPath ?? defaultMcpConfigPath();
-  const approvalsPath = options?.approvalsPath ?? defaultApprovalsPath();
 
   const loaded = loadMcpConfig(configPath);
-  const approvals = loadApprovals(approvalsPath);
   const servers = loaded.servers;
 
-  // 只有"指纹对得上"的才算批准 —— 配置改一个参数就自动回到待批准
-  const approvedNames = servers
-    .filter((server) => isApproved(approvals, server))
-    .map((server) => server.name);
+  // ⭐ 2026-12-04：`enabled: false` 的**在这里就被拦掉** —— 不交给 manager、
+  // 不连、不进工具、不进提示词。它仍然留在 `servers` 里，因为读数（`/mcp` 与
+  // `mcp_status`）必须能说出"有这么一台，只是被关掉了"：只说 0 台是**假话**。
+  const activeServers = servers.filter((server) => server.enabled);
 
   const manager = createMcpManager({
-    servers,
-    approved: approvedNames,
+    servers: activeServers,
     connect: options?.connect ?? createStdioConnection,
     onEvent: options?.onEvent,
   });
+
+  /**
+   * 读数 = 连着的那些（manager 快照）+ 关掉的那些（配置里的 `enabled: false`）。
+   *
+   * 为什么关掉的也要列：`renderMcpStatus` 是 `/mcp` 与 `mcp_status` **共用**的
+   * 那一段文字。少列一台会让它答「0 台（还没有配置任何 server）」，而配置文件里
+   * 明明有一台 —— 用户会以为配置丢了。读数面板宁可说"关着"，不能说"没有"。
+   */
+  function readouts(): McpServerReadout[] {
+    const live = manager.snapshot().map(toReadout);
+    const disabled = servers
+      .filter((server) => !server.enabled)
+      .map(toDisabledReadout);
+    return [...live, ...disabled].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+  }
 
   function toolsForRequest(
     messages: readonly ActivationMessage[],
@@ -135,7 +128,7 @@ export function createMcpHost(options?: {
       ...loaded.problems,
     ];
 
-    const serversReadout = snapshot.map(toReadout);
+    const serversReadout = readouts();
 
     const toolset = createMcpTools({
       servers: snapshot,
@@ -149,7 +142,7 @@ export function createMcpHost(options?: {
     // ⚠️ 别把 `direct` 静默当 `deferred`：那会让"我配了 direct 怎么还要搜"变成
     //    查不到的谜 —— 和"不许静默降级成 direct"是同一条纪律的两面。
     const directServers = new Set(
-      servers
+      activeServers
         .filter((server) => server.exposure === "direct")
         .map((server) => server.name),
     );
@@ -200,7 +193,7 @@ export function createMcpHost(options?: {
         configPath,
         read: () =>
           renderMcpStatus({
-            servers: manager.snapshot().map(toReadout),
+            servers: readouts(),
             problems,
             configPath,
           }),
@@ -210,32 +203,10 @@ export function createMcpHost(options?: {
     return { tools, servers: serversReadout, problems };
   }
 
-  function approve(serverName: string): void {
-    const target = servers.find((server) => server.name === serverName);
-    if (!target) return;
-
-    // 落盘 = "批准过"这件事的**唯一记录**（重启后仍然算）。剪枝也在里面。
-    const kept = saveApproval({
-      filePath: approvalsPath,
-      approvals,
-      server: target,
-      configured: servers,
-    });
-    for (const key of Object.keys(approvals)) delete approvals[key];
-    Object.assign(approvals, kept);
-
-    // 文件是我们自己写的 ⇒ 告诉单例"新指纹就是这个"，别把它当成外部改动
-    options?.onApprovalsWritten?.();
-
-    manager.approve(serverName);
-  }
-
   return {
     manager,
     servers,
-    approvals,
     toolsForRequest,
-    approve,
     dispose: () => manager.dispose(),
   };
 }
@@ -246,11 +217,26 @@ function toReadout(runtime: McpServerRuntime): McpServerReadout {
     name: runtime.name,
     state: runtime.state,
     toolCount: runtime.tools.length,
-    // `pending` / `stopped` 都是"没被批准"：前者还没同意，后者是被配置改动打回去了
-    approved: runtime.state !== "pending" && runtime.state !== "stopped",
+    enabled: true,
     // 一句"这台是干什么的"（配置 description → server instructions，见 manager）
     ...(runtime.summary ? { description: runtime.summary } : {}),
     lastError: runtime.lastError,
+  };
+}
+
+/**
+ * 关掉的那台 → 读数。
+ *
+ * `state` 写成 `stopped` 是**如实**的（它停了）。渲染层**先判 `enabled`**
+ * （见 `lib/mcp/status` 的 `describeServer`）—— 关掉的那台不该被说成"还没开始连"。
+ */
+function toDisabledReadout(server: McpServerConfig): McpServerReadout {
+  return {
+    name: server.name,
+    state: "stopped",
+    toolCount: 0,
+    enabled: false,
+    ...(server.description ? { description: server.description } : {}),
   };
 }
 
@@ -268,16 +254,19 @@ function serverOfPublicName(publicName: string): string {
 // ⚠️ 2026-12-02 补：**配置改了要能生效**。第一版只在第一次调用时读配置 ——
 // 结果"改完 `mcp.json` 一点反应都没有，非得重启 dev server"，这是真机上
 // 亲手撞到的坑（改配置 → 接口还是空 → 以为代码坏了）。
-// 现在每次拿宿主都算两个文件的**内容指纹**：变了就丢掉旧的、按新配置重建。
+// 现在每次拿宿主都算 `mcp.json` 的**内容指纹**：变了就丢掉旧的、按新配置重建。
 // 连接会因此断一次 —— 但配置都变了，本来就该重连。
+//
+// ⚠️ 2026-12-04：指纹从两个文件减到一个（`mcp-approvals.json` 随批准门一起退役）。
+// **`enabled` 开关也是走这条路生效的**：开关写进 `mcp.json` ⇒ 指纹变 ⇒ 宿主重建，
+// 于是这里**不需要** `setEnabled()` 这种 API（manager 根本收不到通知）。
 
 const GLOBAL_KEY = "__statveMcpHost";
 
-/** 一个宿主的槽位：宿主 + 它**创建时**看到的两个文件的内容指纹 */
+/** 一个宿主的槽位：宿主 + 它**创建时**看到的配置内容指纹 */
 type HostSlot = {
   host: McpHost;
   configSignature: string;
-  approvalsSignature: string;
 };
 
 type HostGlobal = typeof globalThis & { [GLOBAL_KEY]?: HostSlot | McpHost };
@@ -288,7 +277,7 @@ type HostGlobal = typeof globalThis & { [GLOBAL_KEY]?: HostSlot | McpHost };
  *
  * 为什么**不用 mtime**：同一毫秒内写两次、或保留时间戳的写法改内容，
  * `mtime` 一样变不出来 ⇒ 配置"改了不生效"里最难查的那一半。
- * 这两份文件只有几 KB，读全文比看时间戳可靠，代价是每请求两次小文件读。
+ * 这份文件只有几 KB，读全文比看时间戳可靠，代价是每请求一次小文件读。
  */
 function fileSignature(path: string): string {
   try {
@@ -302,18 +291,13 @@ function fileSignature(path: string): string {
 }
 
 /**
- * 拿当前进程的宿主。**配置或记档一变就换一个新的**（旧的连接会被关掉）。
+ * 拿当前进程的宿主。**配置一变就换一个新的**（旧的连接会被关掉）。
  * 第一次调用时按配置建连接管理器。
  */
-export function getMcpHost(options?: {
-  configPath?: string;
-  approvalsPath?: string;
-}): McpHost {
+export function getMcpHost(options?: { configPath?: string }): McpHost {
   const holder = globalThis as HostGlobal;
   const configPath = options?.configPath ?? defaultMcpConfigPath();
-  const approvalsPath = options?.approvalsPath ?? defaultApprovalsPath();
   const configSignature = fileSignature(configPath);
-  const approvalsSignature = fileSignature(approvalsPath);
 
   const existing = holder[GLOBAL_KEY];
   const current: HostSlot | undefined =
@@ -321,11 +305,7 @@ export function getMcpHost(options?: {
       ? (existing as HostSlot)
       : undefined;
 
-  if (
-    current &&
-    current.configSignature === configSignature &&
-    current.approvalsSignature === approvalsSignature
-  ) {
+  if (current && current.configSignature === configSignature) {
     return current.host;
   }
 
@@ -336,22 +316,11 @@ export function getMcpHost(options?: {
 
   const host = createMcpHost({
     configPath,
-    approvalsPath,
     // 日志一行一条：读数面板还没做（第 6 步），先让它能在 dev 终端里被看见
     onEvent: (event) =>
       console.log(`[mcp] ${event.kind} ${event.server} ${event.detail ?? ""}`),
-    // ⚠️ 批准会**自己写记档** ⇒ 若不把指纹刷新成新值，下一个请求会以为"配置变了"、
-    // 把刚连上的宿主（含子进程）关掉重建 —— 实测到的"自我抖动"。
-    // 从槽里取而不是闭包捕获：`approve()` 只能通过 `getMcpHost()` 返回的那个宿主
-    // 触发，所以此刻槽里一定是它。
-    onApprovalsWritten: () => {
-      const live = holder[GLOBAL_KEY];
-      if (live && "host" in live) {
-        live.approvalsSignature = fileSignature(approvalsPath);
-      }
-    },
   });
-  holder[GLOBAL_KEY] = { host, configSignature, approvalsSignature };
+  holder[GLOBAL_KEY] = { host, configSignature };
   return host;
 }
 

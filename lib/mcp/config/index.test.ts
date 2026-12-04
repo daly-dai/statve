@@ -63,7 +63,7 @@ describe("loadMcpConfig —— 文件层面", () => {
 });
 
 describe("loadMcpConfig —— 一台 server 的字段", () => {
-  it("只给 command：args=[]、env={}、exposure 默认 deferred", () => {
+  it("只给 command：args=[]、env={}、exposure 默认 deferred、enabled 默认 true", () => {
     // 真实状态：最省事的写法（`npx` 一行命令），也是文档里 hello-world 的形态。
     const result = loadMcpConfig(writeConfig(configWith('{"command": "npx"}')));
     expect(result.problems).toEqual([]);
@@ -74,6 +74,7 @@ describe("loadMcpConfig —— 一台 server 的字段", () => {
         args: [],
         env: {},
         exposure: "deferred",
+        enabled: true,
       },
     ]);
   });
@@ -142,6 +143,26 @@ describe("loadMcpConfig —— 一台 server 的字段", () => {
     );
     expect(result.servers).toEqual([]);
     expect(result.problems[0]?.message).toContain("description");
+  });
+
+  it("`enabled: false` ⇒ 读成关掉（配置弹框关的就是这个键，2026-12-04）", () => {
+    // 真实状态：用户在配置弹框里点「关」，文件里就多了这一行。
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"command": "npx", "enabled": false}')),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.servers[0]?.enabled).toBe(false);
+  });
+
+  it("`enabled` 写成了带引号的字符串 ⇒ 报出来（不许静默当开着）", () => {
+    // 真实状态：手写 JSON 时把布尔写成 `"false"` 是很常见的错；
+    // 静默当开着的后果是"我明明关了它怎么还在连"。
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"command": "npx", "enabled": "false"}')),
+    );
+    expect(result.servers).toEqual([]);
+    expect(result.problems[0]).toMatchObject({ scope: "server" });
+    expect(result.problems[0]?.message).toContain("enabled");
   });
 });
 

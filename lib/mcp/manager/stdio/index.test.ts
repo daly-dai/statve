@@ -32,6 +32,7 @@ function fixtureConfig(
     args: [FIXTURE],
     env: {},
     exposure: "deferred",
+    enabled: true,
     ...overrides,
   };
 }
@@ -187,7 +188,6 @@ describe("createStdioConnection —— 起真进程", () => {
     // 必须是「manager 用真实连接工厂」这一对。
     const manager = createMcpManager({
       servers: [fixtureConfig({ name: "fixture" })],
-      approved: ["fixture"],
       connect: createStdioConnection,
     });
 
