@@ -871,3 +871,91 @@ describe("loadSkills 多根 —— 先命中的赢，不合并", () => {
     });
   });
 });
+
+// ============================================================
+// frontmatter 的 YAML 块标量（2026-12-04 真机发现的静默 bug）
+// ============================================================
+// 现场：`~/.agents/skills/article-writer/SKILL.md` 用的是
+//
+//   description: |
+//     Multi-style article creation skill. Supports 5 writing styles …
+//
+// 而我们的解析器只认 `key: value` 单行 ⇒ 把 `|` 当成了描述。它**非空**，
+// 于是通过了"description 必填"的校验 —— 提示词里那一条变成
+// `- `article-writer`: |`，模型等于不知道这个技能是干什么的。
+//
+// ⚠️ 这类 bug 的特征：**不报错、不告警、单测全绿**，只有真去看提示词才发现。
+describe("frontmatter 的 YAML 块标量", () => {
+  it("`description: |` ⇒ 描述是下面的正文（不是 `|`）", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "statve-skill-block-"));
+    try {
+      await writeSkill({
+        root: dir,
+        dirName: "article-writer",
+        skillMd: `---
+name: article-writer
+description: |
+  Multi-style article creation skill.
+  Supports 5 writing styles.
+official: true
+---
+
+# 正文
+`,
+      });
+
+      const { skills, diagnostics } = loadSkills(dir);
+      expect(diagnostics).toEqual([]);
+      expect(skills[0]?.description).toBe(
+        "Multi-style article creation skill.\nSupports 5 writing styles.",
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("`description: >` ⇒ 折叠成一行（行间补空格）", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "statve-skill-fold-"));
+    try {
+      await writeSkill({
+        root: dir,
+        dirName: "folded",
+        skillMd: `---
+name: folded
+description: >
+  Folded description
+  on two lines.
+---
+
+# 正文
+`,
+      });
+
+      const { skills } = loadSkills(dir);
+      expect(skills[0]?.description).toBe("Folded description on two lines.");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("块标量但内容为空 ⇒ 按「缺 description」跳过并给诊断（不许静默留下 `|`）", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "statve-skill-empty-block-"));
+    try {
+      await writeSkill({
+        root: dir,
+        dirName: "empty-block",
+        skillMd: `---
+name: empty-block
+description: |
+---
+`,
+      });
+
+      const { skills, diagnostics } = loadSkills(dir);
+      expect(skills).toEqual([]);
+      expect(diagnostics[0]?.reason).toContain("description");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
