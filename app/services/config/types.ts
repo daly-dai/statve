@@ -62,6 +62,13 @@ export type ConfigData = {
   };
   skills: {
     roots: string[];
+    /**
+     * 新技能默认写到哪（`~/.statve/skills`，C80 ⑩）。
+     *
+     * 前端拿它生成"手动创建技能"预填的那句话 —— 地址必须由服务端给
+     * （数据根可被 `STATVE_HOME` 覆盖，前端拼不出来）。
+     */
+    writeRoot: string;
     skills: ConfigSkill[];
     diagnostics: ConfigSkillDiagnostic[];
   };

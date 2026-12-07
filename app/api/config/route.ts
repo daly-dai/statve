@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { config } from "@/lib/config";
 import { loadMcpConfig } from "@/lib/mcp/config";
 import { defaultMcpConfigPath, getMcpHost } from "@/lib/mcp/runtime";
-import { loadSkills } from "@/lib/skill";
+import { loadSkills, sortSkillsForPanel } from "@/lib/skill";
 
 export const runtime = "nodejs";
 
@@ -76,7 +76,8 @@ export async function GET() {
     };
   });
 
-  const { skills, diagnostics } = loadSkills(globalSkillRoots());
+  const skillRoots = globalSkillRoots();
+  const { skills, diagnostics } = loadSkills(skillRoots);
 
   return NextResponse.json({
     mcp: {
@@ -96,8 +97,18 @@ export async function GET() {
       ],
     },
     skills: {
-      roots: globalSkillRoots(),
-      skills: skills.map((skill) => ({
+      roots: skillRoots,
+      /**
+       * 新技能默认写到哪（C80 ⑩，2026-12-07 用户定：`~/.statve/skills`）。
+       *
+       * 为什么由服务端给、而不是前端自己拼：数据根可能在别处（`STATVE_HOME` 可覆盖）。
+       * 前端拿它去生成预填的那句话 —— "直接告诉 AI 地址"比让它猜强
+       * （它的文件工具围栏根是会话工作空间，默认会往那里写，而那里面板看不见）。
+       */
+      writeRoot: skillRoots[0],
+      // 顺序 = 开着的在前、关掉的在后（`sortSkillsForPanel`，用户 2026-12-07 两次强调）；
+      // `loadSkills` 自己的输出顺序是"根优先 + 名字"，那是提示词清单要的，别在这里动它
+      skills: sortSkillsForPanel(skills).map((skill) => ({
         name: skill.name,
         description: skill.description,
         /**

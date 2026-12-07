@@ -29,6 +29,7 @@ import {
   findSkillInvocations,
   loadSkills as loadSkillsFromRoots,
   renderSkillContent,
+  sortSkillsForPanel,
   type Skill,
 } from "./index";
 
@@ -957,5 +958,60 @@ description: |
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ============================================================
+// sortSkillsForPanel —— 配置页的"开着的在前、关着的在后"
+// ============================================================
+// 这条约定 2026-12-07 用户**两次**强调.它原先只落在 `/` 菜单
+// （`commandCatalog`）上，配置页漏了 —— 于是 `gold-price`（关着的）因为住在
+// 私有根、排在全表第一个，用户当场指出。这组用例就是防它再漏。
+describe("sortSkillsForPanel —— 配置页：开着的在前、关着的在后", () => {
+  /** 手造一条：夹具只要 name 和 modelInvocable，别处的字段跟排序无关 */
+  const make = (name: string, modelInvocable: boolean): Skill => ({
+    name,
+    description: `${name} 的描述`,
+    baseDir: join("/skills", name),
+    root: "/skills",
+    content: "",
+    files: [],
+    modelInvocable,
+  });
+
+  it("同组内按名字：开着的整体在前，关掉的整体在后", () => {
+    const sorted = sortSkillsForPanel([
+      make("zeta-closed", false),
+      make("beta-open", true),
+      make("alpha-open", true),
+      make("aaa-closed", false),
+    ]);
+    // 注意：`aaa-closed` 字母序最前，但它**关着** ⇒ 只能在关掉那一组的开头
+    expect(sorted.map((skill) => skill.name)).toEqual([
+      "alpha-open",
+      "beta-open",
+      "aaa-closed",
+      "zeta-closed",
+    ]);
+  });
+
+  it("全开着 / 全关着时退化成按名字", () => {
+    expect(
+      sortSkillsForPanel([make("b", false), make("a", false)]).map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(["a", "b"]);
+    expect(
+      sortSkillsForPanel([make("b", true), make("a", true)]).map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("不改传入的数组（纯函数）", () => {
+    const input = [make("b", true), make("a", true)];
+    const copy = [...input];
+    sortSkillsForPanel(input);
+    expect(input).toEqual(copy);
   });
 });

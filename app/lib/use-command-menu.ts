@@ -111,6 +111,19 @@ export function useCommandMenu({
     setDrafts((state) => dropDraft(state, id));
     eraseDraft(id);
   }, []);
+
+  /**
+   * 给**指定会话**写草稿（内存 + 盘）。
+   *
+   * 和 `writeInput` 的唯一区别：id 由调用方给，而不是闭包里的 `sessionId`。
+   * 为什么非要能指定（2026-12-07 C80 ⑩）：「手动创建技能」= 先 `create()` 建一条新会话
+   * 再往它里面预填 `/skill-creator `。但 `create()` 之后 `setCurrentId` 是**异步**的，
+   * 这次回调里 `sessionId` 还是旧的 ⇒ 用 `writeInput` 会把字写进上一条会话。
+   */
+  const seedDraft = useCallback((id: string, text: string) => {
+    setDrafts((state) => setDraft(state, id, text));
+    writeDraft(id, text);
+  }, []);
   // ---- 命令快照（slashCatalog，Reasonix）：加载一次，按键只过滤 ----
   const [commands, setCommands] = useState<CommandDescriptor[]>([]);
   // 快照是否加载成功：失败/未完成时跳过前端命令校验、直接交后端判
@@ -287,7 +300,14 @@ export function useCommandMenu({
           return;
         }
       }
-      void onRunCommand(raw);
+      void onRunCommand(raw).then((ok) => {
+        // ⭐ `/reload` 是"重读静态配置"那只手（C79）：它在**服务端**重读，而前端这份
+        // 命令快照是**按会话拉一次**的 —— 不重取就"要刷新页面才看得到新技能"
+        // （2026-12-07 用户真机：手动新建了 `~/.statve/skills/gold-price`，`/reload`
+        // 之后面板还是没有，只有刷新页面才出现）。
+        // 只认 `reload`：其它内置命令都不改变技能清单，没必要白拉一次。
+        if (ok && parsed.name === "reload") refreshCommands();
+      });
       return;
     }
     onSend(raw.trim());
@@ -300,6 +320,7 @@ export function useCommandMenu({
     onError,
     onRunCommand,
     clearInput,
+    refreshCommands,
   ]);
 
   /** textarea onKeyDown：面板打开时 ↑↓ 移高亮 / Enter 选中 / Esc 关闭；
@@ -375,6 +396,11 @@ export function useCommandMenu({
     submit,
     /** C59：会话被删时把它的草稿一起扔掉（页面在删会话的三条路径上调） */
     forgetDraft,
+    /**
+     * 给指定会话预填一段草稿（C80 ⑩：手动创建技能 → 新会话里填好 `/skill-creator `）。
+     * 参数带 id，理由见函数自己的注释。
+     */
+    seedDraft,
     /** 重取命令快照（配置弹框关掉后调用：技能启停不换会话，快照得手动刷） */
     refreshCommands,
   };

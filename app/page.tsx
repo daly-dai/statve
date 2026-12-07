@@ -69,6 +69,7 @@ import { useRunStore } from "./lib/run-store";
 import { useMarkSessionRead } from "./lib/use-mark-session-read";
 import { useCommandMenu } from "./lib/use-command-menu";
 import { useSessions } from "./lib/use-sessions";
+import { useNewSkillSession } from "./lib/use-new-skill-session";
 import { useWorkspaces } from "./lib/use-workspaces";
 import { groupSessions } from "./lib/session-groups";
 import { hasConversation, labelOfSession } from "./lib/session-view";
@@ -262,6 +263,14 @@ export default function Home() {
     live: loading,
   });
 
+  const createSkillSession = useNewSkillSession({
+    workspaceId: groups[0]?.workspaceId ?? "",
+    discardUntouched,
+    showChat: () => setTab("chat"),
+    create,
+    seedDraft: command.seedDraft,
+  });
+
   // 状态点（C56 第二轮）：**当前会话的结局，只要发生在这个页面里就算"看过"** ——
   // 切回来不亮，再切走也不复活。为什么必须是 effect 见 hook 自己的注释。
   useMarkSessionRead(currentId);
@@ -297,10 +306,8 @@ export default function Home() {
               select(id);
             }}
             onCreateSession={(workspaceId) => {
-              // 换一条会话 = 也要离开当前这条；空的话一起丢掉
+              // 离开当前这条（空的话一起丢）+ 切回对话视图（新会话没有轨迹可看）
               discardUntouched();
-              // 新会话没有对话可看：tab 会隐藏，那就必须回到"对话"视图，
-              // 否则会停在上一个会话的"轨迹"里、而 tab 又不见了。
               setTab("chat");
               create(workspaceId);
             }}
@@ -341,7 +348,10 @@ export default function Home() {
           {/* 左侧栏最底部的固定入口（C77 / C80）：点开就是那个配置弹框。
               它不跟着会话列表滚 —— `.leftColumn` 的第三行（grid auto）就是给它留的。
               关掉后刷一次命令快照：技能启停不换会话，不刷会出现"启用了面板还没有"。 */}
-          <ConfigEntry onClosed={command.refreshCommands} />
+          <ConfigEntry
+            onClosed={command.refreshCommands}
+            onCreateSkill={createSkillSession}
+          />
         </div>
 
         <main
