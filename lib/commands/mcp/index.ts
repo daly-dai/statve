@@ -1,22 +1,23 @@
 // ============================================================
-// lib/commands/mcp —— `/mcp`：看有哪几台 server、启用一台、重连一台（第 6 步）
+// lib/commands/mcp —— `/mcp`：只看状态（没有子命令）
 // ============================================================
-// 为什么先做**纯文本命令**而不是等界面：没有 UI 时，用户"启用一台 server"
-// 完全没有入口（只能写代码调 approve）。命令是一个今天就能用的通路，
-// 而且界面做出来之后它仍然是"不打开页面也能排障"的那条路。
+// ⚠️ 2026-12-04 两次删减，都是用户拍的：
+//   ① `/mcp approve` —— 批准这道门整个去掉（配置即授权，见 `doc/plan/c83-mcp-trust.md` ⑦）
+//   ② `/mcp reconnect` —— 用户原话「**reconnect 也没啥用的 咱们不是有 reload 吗**」
 //
-// 分工（与 `/reload` 划清）：
-//   · 改了 `mcp.json`（加/删/改配置）→ `/reload`（重读文件）
-//   · 没批准想启用 → `/mcp approve <别名>`
-//   · 连接卡死想重开 → `/mcp reconnect <别名>`
+// 为什么删 reconnect 是对的：连接卡死和"配置改了"在用户眼里是同一件事 ——
+// **要它重新来一次**。`/reload` 会 `resetMcpHost()`（丢掉宿主、关连接、按磁盘
+// 内容重建），两条路它都覆盖，而且更彻底（重建还会重读配置）。留一个"单台重连"
+// 只是多一个要解释的入口。
 //
-// ⚠️ `/mcp approve` **就是那次"同意"的执行者**：规范要求的那次同意
-// （显示完整命令 / 标危险 / 可取消）在界面上还没做；在那之前，这里的输出
-// 至少把"启用的是哪一台、跑的是什么命令"一起打出来，别让人盲批。
+// ⚠️ **代价（诚实记）**：`/reload` 会重建**全部** server（每台都重起一次子进程）。
+// 只有一台时无所谓；将来配了十几台、只想救卡住的那一台时，会想把它加回来。
+// 那时候先问一句：是不是该让 `/reload` 支持只重连一台？
+//
+// 所以这个命令现在只做一件事：**列状态**（文字与模型的 `mcp_status` 同源）。
 // ============================================================
 
 import type { SlashCommand } from "../types";
-import { describeState } from "../../mcp/manager";
 import { defaultMcpConfigPath, getMcpHost } from "../../mcp/runtime";
 import {
   MCP_USAGE,
@@ -29,8 +30,6 @@ import type { McpToolProblem } from "../../mcp/tools";
 /** 命令真正用到的宿主能力（收窄到这几项，测试才好注入假宿主） */
 export type McpCommandHost = {
   servers: readonly McpServerConfig[];
-  approve(serverName: string): void;
-  manager: { reconnect(serverName: string): boolean };
   toolsForRequest(messages: readonly []): {
     servers: McpServerReadout[];
     problems: Array<McpConfigProblem | McpToolProblem>;
@@ -38,27 +37,21 @@ export type McpCommandHost = {
 };
 
 export function createMcpCommand(options?: {
+  /** 生产走 `getMcpHost()`；测试注入假宿主（那时这条真链路根本不会被调用） */
   host?: () => McpCommandHost;
 }): SlashCommand {
   const hostOf = options?.host ?? (() => getMcpHost());
 
   return {
     name: "mcp",
-    description: "看 MCP server 状态 / 启用一台 / 重连一台",
+    description: "看 MCP server 状态",
     source: "builtin",
-    supportsInlineArgs: true,
-    inputHint: "approve <别名> | reconnect <别名>",
+    // 不带参数：写参数就是用法错（下面 handler 直接判）
+    supportsInlineArgs: false,
     handler(invocation) {
       const words = invocation.rawInput.trim().split(/\s+/).filter(Boolean);
-      const host = hostOf();
-
-      if (words.length === 0) return list(host);
-
-      const [action, name] = words;
-      if (words.length !== 2) return usageError(`/mcp ${words.join(" ")}`);
-      if (action === "approve") return approve(host, name);
-      if (action === "reconnect") return reconnect(host, name);
-      return usageError(`/mcp ${words.join(" ")}`);
+      if (words.length > 0) return usageError(`/mcp ${words.join(" ")}`);
+      return list(hostOf());
     },
   };
 }
@@ -81,69 +74,6 @@ function list(host: McpCommandHost): CommandResult {
       problems: request.problems,
       configPath: defaultMcpConfigPath(),
     }),
-  };
-}
-
-/** `/mcp approve <别名>` —— 启用一台（= 那次"同意"的落地点） */
-function approve(host: McpCommandHost, name: string): CommandResult {
-  const server = host.servers.find((item) => item.name === name);
-  if (!server) return unknownServer(host, name);
-
-  const readout = host
-    .toolsForRequest([])
-    .servers.find((item) => item.name === name);
-  if (readout?.approved) {
-    return {
-      kind: "success",
-      text: `「${name}」已经是启用状态（${describeState(readout.state)}）。`,
-    };
-  }
-
-  // 让人看见自己批准了什么：完整命令 + 参数。规范要的"标危险"在界面上还没做，
-  // 至少这里不许盲批。
-  const command = [server.command, ...server.args].join(" ");
-  host.approve(name);
-  return {
-    kind: "success",
-    text: [
-      `已批准「${name}」，正在连接…（用 \`/mcp\` 看状态）`,
-      `它跑的是：${command}`,
-    ].join("\n"),
-  };
-}
-
-/** `/mcp reconnect <别名>` —— 关掉重开（连接卡死时用） */
-function reconnect(host: McpCommandHost, name: string): CommandResult {
-  const server = host.servers.find((item) => item.name === name);
-  if (!server) return unknownServer(host, name);
-
-  const readout = host
-    .toolsForRequest([])
-    .servers.find((item) => item.name === name);
-  if (readout && !readout.approved) {
-    return {
-      kind: "error",
-      text: `「${name}」还没批准，重连不会替它放行 —— 先敲 \`/mcp approve ${name}\`。`,
-    };
-  }
-
-  if (!host.manager.reconnect(name)) {
-    return { kind: "error", text: `「${name}」重连失败（宿主可能正在重载）。` };
-  }
-  return {
-    kind: "success",
-    text: `已重连「${name}」，正在连接…（用 \`/mcp\` 看状态）`,
-  };
-}
-
-function unknownServer(host: McpCommandHost, name: string): CommandResult {
-  const configured = host.servers.map((server) => server.name);
-  return {
-    kind: "error",
-    text:
-      configured.length === 0
-        ? `配置里没有叫「${name}」的 server —— 现在一台都没配（${defaultMcpConfigPath()}）。`
-        : `配置里没有叫「${name}」的 server。现有：${configured.join(" / ")}`,
   };
 }
 

@@ -83,53 +83,64 @@ describe("renderMcpServersSection", () => {
 });
 
 // ------------------------------------------------------------------
-// 第 6 步「未授权提醒」：配了但没批准的那些，模型也得知道
+// 2026-12-04：批准门删掉之后，「已配置但未启用」那一节整个消失
 // ------------------------------------------------------------------
-// 为什么要有：批准是**用户**的动作，在用户批准之前模型对这台 server
+// 原来这一节的存在理由：批准是**用户**的动作，在用户批准之前模型对这台 server
 // 一无所知 —— 用户问"我配的那个怎么用不了"，模型只能干瞪眼。
-describe("renderMcpServersSection —— 未授权提醒", () => {
-  it("只有未启用的 ⇒ 出现「未启用」那一节，并指向 /mcp approve", () => {
+// 现在没有"待批准"这个中间态了：一台 server 要么开着（进「可用」那节）、
+// 要么被用户关掉（连提都不提 —— 模型改不了开关，知道也只会浪费上下文）。
+describe("renderMcpServersSection —— 关闭的那台不出现", () => {
+  it("0 把工具（还没连上）⇒ 空串，不给模型一个搜不到东西的名单", () => {
     const section = renderMcpServersSection([
-      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
+      { name: "groundapi", state: "connecting", toolCount: 0 },
     ]);
-    expect(section).toContain("## 已配置但未启用的 MCP server");
-    expect(section).toContain("groundapi");
-    expect(section).toContain("/mcp approve groundapi");
-    // 关键：不许把它混进"可用的"那一节（模型会以为能调）
-    expect(section).not.toContain("## 可用的 MCP server");
-    expect(section).not.toContain("把工具");
-  });
-
-  it("配了一台在连、没批准 —— 仍然要提醒（否则用户以为白配了）", () => {
-    const section = renderMcpServersSection([
-      { name: "fs", state: "connecting", toolCount: 0, approved: true },
-      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
-    ]);
-    expect(section).toContain("已配置但未启用");
-    expect(section).not.toContain("## 可用的 MCP server");
-  });
-
-  it("能用 + 未启用并存 ⇒ 两节都在，且各说各的", () => {
-    const section = renderMcpServersSection([
-      { name: "fs", state: "ready", toolCount: 14, approved: true },
-      { name: "groundapi", state: "pending", toolCount: 0, approved: false },
-    ]);
-    expect(section).toContain("## 可用的 MCP server");
-    expect(section).toContain("- fs：14 把工具");
-    expect(section).toContain("## 已配置但未启用的 MCP server");
-    expect(section).toContain("/mcp approve groundapi");
+    expect(section).toBe("");
   });
 
   it("什么都没配 ⇒ 仍是空串（逐字节不变，不废缓存）", () => {
     expect(renderMcpServersSection([])).toBe("");
   });
 
-  it("未启用的很多 ⇒ 整段也不超过 4096", () => {
+  it("关掉的一台：**不出现**（哪怕它手里还有上一代工具）", () => {
+    // 真实状态（2026-12-04）：用户在配置弹框里关掉了 `weather`，而它关之前
+    // 已经连上过、工具清单还留着（`backoff` 期间也是保留的）——
+    // 所以"0 把工具"不能当判据，必须显式看 `enabled`。
+    const section = renderMcpServersSection([
+      {
+        name: "weather",
+        state: "stopped",
+        toolCount: 6,
+        enabled: false,
+      },
+      {
+        name: "fs",
+        state: "ready",
+        toolCount: 3,
+        enabled: true,
+      },
+    ]);
+
+    expect(section).not.toContain("weather");
+    expect(section).toContain("- fs：3 把工具");
+  });
+
+  it("只有关掉的那些 ⇒ 空串（和「什么都没配」逐字节相同）", () => {
+    const section = renderMcpServersSection([
+      {
+        name: "weather",
+        state: "stopped",
+        toolCount: 0,
+        enabled: false,
+      },
+    ]);
+    expect(section).toBe("");
+  });
+
+  it("server 很多 ⇒ 整段也不超过 4096", () => {
     const many = Array.from({ length: 200 }, (_, index) => ({
       name: `server-${index}`,
-      state: "pending",
-      toolCount: 0,
-      approved: false,
+      state: "ready",
+      toolCount: 3,
     }));
     expect(renderMcpServersSection(many).length).toBeLessThanOrEqual(4_096);
   });

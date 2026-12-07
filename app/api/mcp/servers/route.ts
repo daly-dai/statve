@@ -18,7 +18,7 @@ export async function GET() {
   const host = getMcpHost();
   const request = host.toolsForRequest([]);
   return NextResponse.json({
-    /** 每台：{ name, state, toolCount, approved, lastError } */
+    /** 每台：{ name, state, toolCount, enabled, description?, lastError? } */
     servers: request.servers,
     /** 配置层面的问题（坏 server / 不支持的形态）—— 这里能看到"为什么它没出现" */
     problems: request.problems,

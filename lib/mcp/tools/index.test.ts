@@ -145,11 +145,11 @@ describe("createMcpTools —— 名字与参数", () => {
     ]);
   });
 
-  it("没有工具的 server（pending / 刚启动）不产出任何工具", () => {
+  it("没有工具的 server（idle / 刚启动）不产出任何工具", () => {
     const { callTool } = recorder();
     const { tools, problems } = createMcpTools({
       servers: [
-        { name: "cold", state: "pending", tools: [] },
+        { name: "cold", state: "idle", tools: [] },
         runtime("fs", [remote("read_file")]),
       ],
       callTool,

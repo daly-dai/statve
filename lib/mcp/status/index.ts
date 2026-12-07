@@ -28,8 +28,14 @@ export type McpServerReadout = {
   name: string;
   state: McpServerState;
   toolCount: number;
-  /** 没批准就是 false（界面该显示"待启用"） */
-  approved: boolean;
+  /**
+   * 文件里开没开（`enabled: false` = 用户关掉了）。
+   *
+   * ⚠️ 2026-12-04 起它**不是** `approved` 那套的替代物 —— 批准这个概念已经从
+   * 产品里去掉了（`doc/plan/c83-mcp-trust.md` ⑦）。这里只有"开 / 关"两种。
+   * 渲染时**先判 enabled**：关掉的那台不该被说成"还没开始连"。
+   */
+  enabled: boolean;
   /**
    * 一句"这台是干什么的"：配置的 `description` 优先，server 自己 `initialize`
    * 里的 `instructions` 兜底（见 `lib/mcp/manager` 的 `summary`）。
@@ -45,9 +51,17 @@ export type McpStatusInput = {
   configPath: string;
 };
 
-/** 命令的用法行（`/mcp` 的正文和它的错误提示都要用，只写一份） */
+/**
+ * 命令的用法行（`/mcp` 的正文和它的错误提示都要用，只写一份）。
+ *
+ * ⚠️ 2026-12-04 两次删减：`approve` 随批准门一起删（配置即授权）；
+ * `disable` / `enable` **没做**（用户：「不留 没啥太大作用」）；最后 `reconnect`
+ * 也删了（用户：「reconnect 也没啥用的 咱们不是有 reload 吗」）。
+ * ⇒ `/mcp` 现在**没有子命令**，要它重新来一次就是 `/reload`。
+ * **别在这里加回任何子命令**，那会推翻这几条决定。
+ */
 export const MCP_USAGE =
-  "用法：`/mcp`（列表）· `/mcp approve <别名>`（启用）· `/mcp reconnect <别名>`（重连）";
+  "用法：`/mcp`（只看状态）。要它重新连 / 重读配置，敲 `/reload`。";
 
 /** `/mcp` 与 `mcp_status` 共用的正文（两个调用方**都必须**走它） */
 export function renderMcpStatus(input: McpStatusInput): string {
@@ -62,10 +76,13 @@ export function renderMcpStatus(input: McpStatusInput): string {
     ].join("\n");
   }
 
-  const approved = servers.filter((server) => server.approved);
+  // 关掉的那些**照样列出来**：少列一台会让这里答"0 台（还没有配置任何 server）"，
+  // 而配置文件里明明有一台 —— 对着自己的文件说假话是这项目最恨的失败形态。
+  const on = servers.filter((server) => server.enabled);
+  const disabled = servers.filter((server) => !server.enabled);
   const lines = [
-    `MCP：${servers.length} 台（已启用 ${approved.length} / 待批准 ${
-      servers.length - approved.length
+    `MCP：${servers.length} 台（启用 ${on.length}${
+      disabled.length > 0 ? ` / 已关闭 ${disabled.length}` : ""
     }）`,
     "",
     ...servers.map(describeServer),
@@ -82,14 +99,16 @@ export function renderMcpStatus(input: McpStatusInput): string {
   return lines.join("\n");
 }
 
-/** 一台一行：名字 · 状态 · 工具数；待批准的把下一步直接写出来 */
+/** 一台一行：名字 · 状态 · 工具数 */
 function describeServer(server: McpServerReadout): string {
-  if (!server.approved) {
-    return `  ⏸ ${server.name}：还没批准 · 未启用 ← 敲 \`/mcp approve ${server.name}\``;
+  // 关掉的**先**判：它的 state 是 `stopped`，照抄会说成"已停用"，但用户要的是
+  // "是我关的、在哪打开"这句话
+  if (!server.enabled) {
+    return `  ⏸ ${server.name}：在配置里关掉了（enabled: false）· 不连接 ← 要用就在配置弹框里打开它`;
   }
   // ⚠️ `idle` 在这里的含义是"刚被踢了一脚、连接还没开始翻页"（`/mcp` 自己就
   // 踢了它一脚，见 manager.snapshot）。直接照抄状态词会说成"还没开始连"，
-  // 用户刚敲完 approve 看到这句会以为没生效 —— 说"准备连接中"才是实情。
+  // 用户刚打开开关看到这句会以为没生效 —— 说"准备连接中"才是实情。
   const state =
     server.state === "idle"
       ? "准备连接中（再敲一次看进展）"
@@ -109,8 +128,11 @@ function whereOf(problem: McpConfigProblem | McpToolProblem): string {
  * `mcp_status` —— 模型自己查状态的那只手。
  *
  * 为什么 `description` 写这么细：模型**只会照着这里的话行动**（系统提示词里
- * 关于 MCP 一个字都没有）。所以四件事必须在这里说全：查什么、配置在哪、
- * 只读、以及"没启用时改不了、要让用户敲 `/mcp approve`"。
+ * 关于 MCP 一个字都没有）。所以三件事必须在这里说全：查什么、配置在哪、只读。
+ *
+ * ⚠️ 2026-12-04：原来还有第四句「某台没启用时要让用户先敲 `/mcp approve`」，
+ * 随批准门一起删了。现在被关掉的那台只能**由用户在界面上打开** —— 模型既不能
+ * 批准也不能开关，所以它该做的是**说出来**，不是给一句走不通的命令。
  */
 export function createMcpStatusTool(options: {
   /** 现取文本（执行时再取：请求开始时是 `connecting`，执行时可能已 `ready`） */
@@ -126,9 +148,9 @@ export function createMcpStatusTool(options: {
     name: "mcp_status",
     description: [
       "查看 MCP（Model Context Protocol，模型上下文协议）server 的连接状态：",
-      "每台是否已启用、连没连上、有几把工具，以及配置有没有问题。",
+      "每台是开着还是关着、连没连上、有几把工具，以及配置有没有问题。",
       `配置文件在 \`${options.configPath}\`（工作空间之外）；本工具只读，不连接也不修改任何东西。`,
-      "某台没启用时要让用户先敲 `/mcp approve <别名>` —— 你不能替他批准。",
+      "有 server 被关掉时，把这件事如实告诉用户 —— 开关只能在配置界面里打开，你改不了它。",
     ].join("\n"),
     parameters: { type: "object", properties: {}, additionalProperties: false },
     annotations,

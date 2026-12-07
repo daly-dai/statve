@@ -114,3 +114,8 @@ export {
   findSkillInvocations,
 } from "./skill";
 export type { Skill, SkillDiagnostic, LoadSkillsResult } from "./skill";
+
+// 技能的开关（2026-12-07 C80 第 3 次改判）：**就是 `SKILL.md` 里那一行**
+// `disable-model-invocation` —— 零新状态文件，别家 harness 也认。
+// 写手住在 `lib/skill/frontmatter`，只由 `app/api/config/skills` 调用。
+export { setDisableModelInvocation } from "./skill/frontmatter";

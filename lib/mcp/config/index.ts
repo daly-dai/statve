@@ -44,18 +44,23 @@ const IMPLEMENTED_EXPOSURES = ["direct", "deferred"] as const;
 export type McpExposure = (typeof IMPLEMENTED_EXPOSURES)[number];
 
 /** 一台 server 的形态 —— **校验过**的样子；原始 JSON 不再往外传 */
-export type McpServerConfig = {
+type McpServerCommon = {
   /** 别名：**我们自己起的**，用来拼公开名 `mcp__<别名>__<原始名>`（不用 server 自报的名字） */
   name: string;
-  /** 起子进程的命令（第一版只支持 stdio） */
-  command: string;
-  args: string[];
-  /** 子进程的环境变量（凭据放这里；**不与 `process.env` 混**，见 6.4 的 env 白名单） */
-  env: Record<string, string>;
-  /** 子进程的工作目录；不写就跟着 dev server 的 cwd 走 */
-  cwd?: string;
   /** 暴露方式（`deferred` = 不进 `tools` 清单，靠 `tool_search` 激活） */
   exposure: McpExposure;
+  /**
+   * 这台 server 现在开没开（`enabled: false` = 用户把它关了）。
+   *
+   * 为什么状态存在**这个文件里**、而不是另开一份 `mcp-state.json`（2026-12-04 用户拍板）：
+   * pi-web 一手的做法就是 `mcp.json` 每条带一个 `enabled`（`lib/mcp-config-read.ts:425`
+   * 的 `enabled: config.enabled !== false`），别家客户端也认这个键 ⇒ **不新增真相源**。
+   * "关掉"= 停止它（不连、不进工具、不进提示词），**不删配置**。
+   *
+   * 缺省 `true`；读出来的**永远是布尔**（不会留 `undefined`）—— 上层每处都
+   * `if (!server.enabled)` 比"三个值"好读。
+   */
+  enabled: boolean;
   /**
    * 一句「这台 server 是干什么的」——**给模型看的**，会进系统提示词的 MCP 那一节。
    *
@@ -71,6 +76,33 @@ export type McpServerConfig = {
    */
   versionNegotiation?: "legacy" | "auto";
 };
+
+/** 本地进程（第一版就有的那条路） */
+export type McpStdioConfig = McpServerCommon & {
+  /**
+   * 传输方式 —— **写文件时不用写**，由配置里有没有 `command` / `url` 推出来
+   * （写进文件里的 `transport` 字段会被忽略；`type: "sse"` 会被明确拒绝）。
+   */
+  transport: "stdio";
+  /** 起子进程的命令 */
+  command: string;
+  args: string[];
+  /** 子进程的环境变量（凭据放这里；**不与 `process.env` 混**，见 6.4 的 env 白名单） */
+  env: Record<string, string>;
+  /** 子进程的工作目录；不写就跟着 dev server 的 cwd 走 */
+  cwd?: string;
+};
+
+/** 远程服务（C78）：streamable HTTP，配置里只写 `url`（+ 可选 `headers`） */
+export type McpHttpConfig = McpServerCommon & {
+  transport: "http";
+  /** 服务端地址，必须是 http(s) */
+  url: string;
+  /** 每次请求都带上的头（API key 放这里，比如 `X-API-Key`）。**没有 `env`** —— 不起进程 */
+  headers: Record<string, string>;
+};
+
+export type McpServerConfig = McpStdioConfig | McpHttpConfig;
 
 /** 一条配置问题。**不抛异常**：配置坏了也要能开界面，把它显示出来 */
 export type McpConfigProblem = {
@@ -169,9 +201,11 @@ function serversObjectOf(root: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * 校验一台的**身份**（别名 / 是不是对象 / 是不是 HTTP / 有没有 command）。
- * 过了这一关才去读具体字段 —— 拆两段不为好看：一段一个关注点，
- * 也把分支数压到 ESLint 的复杂度上限以下（一段里堆十来个 if 会没人敢改）。
+ * 校验一台的**身份**，再按"有没有 url"分流到 HTTP / stdio 两个读者。
+ *
+ * 判据只有一条：**写 `url` = 远程服务，写 `command` = 本地进程**（Claude Desktop /
+ * Cursor / Cline / pi 都是这个约定，别人文档里的配置粘过来就能用）。
+ * 两个都写 = 说不清是哪一种 ⇒ 报错，不猜。
  */
 function parseServer(
   name: string,
@@ -189,54 +223,53 @@ function parseServer(
     );
   }
   if (!isPlainObject(entry)) {
-    return fail("这一项要是对象，至少得有 command");
+    return fail("这一项要是对象：本地进程写 command，远程服务写 url");
   }
-  if (isRemoteEntry(entry)) {
-    // HTTP / SSE：第一版不做。**必须报出来**，不能静默忽略 ——
-    // 静默的话人会以为"接上了"，然后疑惑"怎么一把工具都没有"。
+  if (entry.type === "sse") {
+    // 旧的 HTTP+SSE 传输（2024-11 那版规范）。官方客户端仍有，但我们只认
+    // streamable HTTP —— 明确说出来，别让人以为"接上了但没工具"。
     return fail(
-      "第一版只支持 stdio（command + args）；HTTP / SSE 的 server 还没做",
+      "写的是旧 SSE 传输（type: sse）—— 不做了。把 type 去掉、只留 url 就是 streamable HTTP",
     );
   }
-  if (typeof entry.command !== "string" || entry.command.trim() === "") {
-    return fail("缺 command —— 要起哪个程序（比如 npx）");
+
+  const url = typeof entry.url === "string" ? entry.url.trim() : "";
+  const command = typeof entry.command === "string" ? entry.command.trim() : "";
+  if (url !== "" && command !== "") {
+    return fail(
+      "url 和 command 只能二选一 —— 一个条目是远程服务还是本地进程要能一口说清",
+    );
   }
 
-  return readServerFields({
-    name,
-    entry,
-    command: entry.command.trim(),
-    fail,
-  });
+  const common = readCommon(entry, fail);
+  if (!common) return undefined;
+
+  if (url !== "") return readHttpFields({ name, entry, url, common, fail });
+  if (command === "") {
+    return fail("缺 command（本地进程）或 url（远程服务）");
+  }
+  return readStdioFields({ name, entry, command, common, fail });
 }
 
-/** `readServerFields` 的入参：四个以上一律对象传（`AGENTS.md` 第 2 条的硬规则） */
-type ServerFieldsInput = {
-  name: string;
-  entry: Record<string, unknown>;
-  /** 已校验过的 command（trim 过） */
-  command: string;
-  /** 记一条问题并返回 undefined（错误只在这一处出口） */
-  fail: (message: string) => undefined;
+/** 两类 server 共有的那几个字段（exposure / enabled / description / 版本协商） */
+type CommonFields = {
+  exposure: McpExposure;
+  enabled: boolean;
+  description?: string;
+  versionNegotiation?: "legacy" | "auto";
 };
 
-/** 读 args / env / cwd / exposure —— 任一字段不对，整台作废（不半信半疑地连） */
-function readServerFields({
-  name,
-  entry,
-  command,
-  fail,
-}: ServerFieldsInput): McpServerConfig | undefined {
-  const args = entry.args === undefined ? [] : readStringArray(entry.args);
-  if (args === undefined) return fail("args 要是字符串数组");
-
-  const env = entry.env === undefined ? {} : readStringMap(entry.env);
-  if (env === undefined) {
-    return fail("env 要是「字符串 → 字符串」的对象（凭据都放这里）");
-  }
-
-  if (entry.cwd !== undefined && typeof entry.cwd !== "string") {
-    return fail("cwd 要是字符串路径");
+/**
+ * 读两类共有的字段。**抽出来是为了"一处只读一遍"**：分流成两个读者之后，
+ * 如果各抄一份，就会出现"stdio 认 enabled、http 忘了认"这种静默的差别。
+ */
+function readCommon(
+  entry: Record<string, unknown>,
+  fail: (message: string) => undefined,
+): CommonFields | undefined {
+  const enabled = readEnabled(entry);
+  if (enabled === null) {
+    return fail("enabled 要是 true / false（这个键不写 = 开着）");
   }
 
   const description = readDescription(entry);
@@ -251,22 +284,117 @@ function readServerFields({
 
   // 版本协商只有两个合法值；不写 = 官方默认 legacy（`client.d.ts` 的
   // `VersionNegotiationOptions`：`mode` 缺省 'legacy'）
-  let versionNegotiation: McpServerConfig["versionNegotiation"];
-  if (entry.versionNegotiation !== undefined) {
-    if (
-      entry.versionNegotiation !== "legacy" &&
-      entry.versionNegotiation !== "auto"
-    ) {
-      return fail("versionNegotiation 可选：legacy / auto（不写 = legacy）");
-    }
-    versionNegotiation = entry.versionNegotiation;
+  const versionNegotiation = readVersionNegotiation(entry.versionNegotiation);
+  if (versionNegotiation === null) {
+    return fail("versionNegotiation 可选：legacy / auto（不写 = legacy）");
   }
 
-  const server: McpServerConfig = { name, command, args, env, exposure };
+  const common: CommonFields = { exposure, enabled };
+  if (versionNegotiation) common.versionNegotiation = versionNegotiation;
+  if (description) common.description = description;
+  return common;
+}
+
+/** `readStdioFields` 的入参：四个以上一律对象传（`AGENTS.md` 第 2 条的硬规则） */
+type StdioFieldsInput = {
+  name: string;
+  entry: Record<string, unknown>;
+  /** 已校验过的 command（trim 过） */
+  command: string;
+  common: CommonFields;
+  /** 记一条问题并返回 undefined（错误只在这一处出口） */
+  fail: (message: string) => undefined;
+};
+
+/** 读 args / env / cwd —— 任一字段不对，整台作废（不半信半疑地连） */
+function readStdioFields({
+  name,
+  entry,
+  command,
+  common,
+  fail,
+}: StdioFieldsInput): McpServerConfig | undefined {
+  const args = entry.args === undefined ? [] : readStringArray(entry.args);
+  if (args === undefined) return fail("args 要是字符串数组");
+
+  const env = entry.env === undefined ? {} : readStringMap(entry.env);
+  if (env === undefined) {
+    return fail("env 要是「字符串 → 字符串」的对象（凭据都放这里）");
+  }
+
+  if (entry.cwd !== undefined && typeof entry.cwd !== "string") {
+    return fail("cwd 要是字符串路径");
+  }
+
+  const server: McpStdioConfig = {
+    name,
+    transport: "stdio",
+    command,
+    args,
+    env,
+    ...common,
+  };
   if (typeof entry.cwd === "string") server.cwd = entry.cwd;
-  if (versionNegotiation) server.versionNegotiation = versionNegotiation;
-  if (description) server.description = description;
   return server;
+}
+
+/** `readHttpFields` 的入参（同上，对象传） */
+type HttpFieldsInput = {
+  name: string;
+  entry: Record<string, unknown>;
+  /** 已校验过的 url（trim 过） */
+  url: string;
+  common: CommonFields;
+  fail: (message: string) => undefined;
+};
+
+/**
+ * 读 url / headers。
+ *
+ * 为什么 `headers` 是唯一放凭据的地方（没有 `env`）：这条路不起进程，
+ * 认证只能靠请求头。**不校验具体头名** —— `X-API-Key` / `Authorization` 都对，
+ * 各家叫法不一样，认死一个反而挡人。
+ */
+function readHttpFields({
+  name,
+  entry,
+  url,
+  common,
+  fail,
+}: HttpFieldsInput): McpServerConfig | undefined {
+  if (!/^https?:\/\//i.test(url)) {
+    return fail("url 要是 http:// 或 https:// 开头的完整地址");
+  }
+  if (entry.headers !== undefined) {
+    const headers = readStringMap(entry.headers);
+    if (headers === undefined) {
+      return fail("headers 要是「字符串 → 字符串」的对象（API key 放这里）");
+    }
+    return { name, transport: "http", url, headers, ...common };
+  }
+  return { name, transport: "http", url, headers: {}, ...common };
+}
+
+/**
+ * 读 `enabled`。三种结果：`true`（默认，含没写）/ `false`（用户关掉了）/ `null`（写成了非布尔）。
+ *
+ * 为什么 `null` 不静默当 `true`：写成 `"enabled": "false"`（带引号的字符串）是很常见的
+ * 手滑，静默当开着的后果是"我明明关了它怎么还在连"—— 一条查不到的谜，和 exposure 那条纪律同源。
+ */
+function readEnabled(entry: Record<string, unknown>): boolean | null {
+  if (entry.enabled === undefined) return true;
+  return typeof entry.enabled === "boolean" ? entry.enabled : null;
+}
+
+/**
+ * 读 `versionNegotiation`。三种结果：`undefined`（没写 = legacy）/ 合法值 / `null`（写错）。
+ * 拆出来是为了压住 `readServerFields` 的圈复杂度（eslint `complexity` 限 15）。
+ */
+function readVersionNegotiation(
+  raw: unknown,
+): McpServerConfig["versionNegotiation"] | null {
+  if (raw === undefined) return undefined;
+  return raw === "legacy" || raw === "auto" ? raw : null;
 }
 
 /**
@@ -282,15 +410,6 @@ function readDescription(
   if (typeof entry.description !== "string") return null;
   const trimmed = entry.description.trim();
   return trimmed === "" ? undefined : trimmed;
-}
-
-/** 这一项是不是 remote（HTTP / SSE）形态 —— 第一版不支持，但必须认出来 */
-function isRemoteEntry(entry: Record<string, unknown>): boolean {
-  return (
-    typeof entry.url === "string" ||
-    entry.type === "http" ||
-    entry.type === "sse"
-  );
 }
 
 /**

@@ -180,4 +180,53 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
     ]);
     expect(diagnostics).toEqual([]);
   });
+
+  it("⭐ 作者写「只许手动」的技能**仍然进面板**（手动是它唯一入口）", async () => {
+    // 真实状态：`handoff` / `retro` / `teach` 这些技能的 SKILL.md 里作者写了
+    // `disable-model-invocation: true`。它只该"模型不许自己调"，
+    // **不能**被我们从面板藏掉 —— 否则用户「我想用这几个 skill 咋办 面板上也没有」。
+    const root = await mkdtemp(join(tmpdir(), "statve-catalog-manual-"));
+    await mkdir(join(root, "handoff-like"), { recursive: true });
+    await writeFile(
+      join(root, "handoff-like", "SKILL.md"),
+      "---\nname: handoff-like\ndescription: 只许手动\ndisable-model-invocation: true\n---\n\nbody\n",
+      "utf8",
+    );
+
+    const names = commandCatalog([root]).commands.map((c) => c.name);
+    expect(names).toContain("handoff-like");
+
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("⭐ 关掉的技能照列，只排到最后（菜单不是状态面板）", async () => {
+    // 2026-12-07 第 3 次改判：关 = `SKILL.md` 写了 `disable-model-invocation: true`，
+    // 语义是「AI 别自己读」，**不是**"从用户眼前藏起来"。
+    // 依据 pi-web 的 `lib/composer-slash-commands.ts:144-149`：不隐藏、只排序。
+    // 名字故意反着来（关掉的那个字母序更前）：不排序的话它会排前面，测不出顺序。
+    const root = await mkdtemp(join(tmpdir(), "statve-catalog-off-"));
+    await mkdir(join(root, "aaa-closed"), { recursive: true });
+    await writeFile(
+      join(root, "aaa-closed", "SKILL.md"),
+      "---\nname: aaa-closed\ndescription: 关掉的\ndisable-model-invocation: true\n---\n\nbody\n",
+      "utf8",
+    );
+    await mkdir(join(root, "zzz-open"), { recursive: true });
+    await writeFile(
+      join(root, "zzz-open", "SKILL.md"),
+      "---\nname: zzz-open\ndescription: 开着的\n---\n\nbody\n",
+      "utf8",
+    );
+
+    const { commands, diagnostics } = commandCatalog([root]);
+    const names = commands.map((c) => c.name);
+    // ① 还在（只是"AI 别自己读"，不是消失）
+    expect(names).toContain("aaa-closed");
+    // ② 排在开着的后面
+    expect(names.indexOf("zzz-open")).toBeLessThan(names.indexOf("aaa-closed"));
+    // ③ 关掉是有意的，不是"坏技能" ⇒ 不产生诊断噪音
+    expect(diagnostics.map((d) => d.name)).not.toContain("aaa-closed");
+
+    await rm(root, { recursive: true, force: true });
+  });
 });

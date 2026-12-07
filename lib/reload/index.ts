@@ -55,7 +55,7 @@ export function defaultReloadTargets(): ReloadTarget[] {
   return [
     {
       name: "MCP",
-      describe: "MCP 配置、批准记档与常驻连接",
+      describe: "MCP 配置与常驻连接",
       async reset() {
         // 先丢旧的（关连接 + 收子进程），再按现在的磁盘内容建新的
         await resetMcpHost();
@@ -63,13 +63,13 @@ export function defaultReloadTargets(): ReloadTarget[] {
         const request = host.toolsForRequest([]);
 
         const total = request.servers.length;
-        const pending = request.servers.filter(
-          (server) => !server.approved,
+        const disabled = request.servers.filter(
+          (server) => !server.enabled,
         ).length;
         const problems = request.problems.length;
 
         const parts = [`${total} 台`];
-        if (pending > 0) parts.push(`其中待批准 ${pending} 台`);
+        if (disabled > 0) parts.push(`其中已关闭 ${disabled} 台`);
         parts.push(`配置问题 ${problems} 条`);
         // 连接是懒建的：刚重载完还看不到工具，别谎报 0 把工具（那是"还没连"）
         parts.push("连接会在下一次用到时建立");

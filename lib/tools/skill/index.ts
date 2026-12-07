@@ -17,12 +17,8 @@
 
 import type { RegisteredTool } from "../types";
 import { stringArg } from "../path-utils";
-import {
-  findSkill,
-  loadSkills,
-  MAX_LISTED_FILES,
-  renderSkillContent,
-} from "../../skill";
+import { findSkill, MAX_LISTED_FILES, renderSkillContent } from "../../skill";
+import { loadSkills } from "../../skill";
 import { text } from "../../message";
 
 /**

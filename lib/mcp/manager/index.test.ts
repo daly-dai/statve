@@ -19,7 +19,15 @@ import {
 
 /** 一台最小配置（字段校验在 config 那边测过了，这里只管状态机） */
 function server(name: string): McpServerConfig {
-  return { name, command: "fake", args: [], env: {}, exposure: "deferred" };
+  return {
+    name,
+    transport: "stdio",
+    command: "fake",
+    args: [],
+    env: {},
+    exposure: "deferred",
+    enabled: true,
+  };
 }
 
 function tool(name: string): RemoteTool {
@@ -155,50 +163,17 @@ describe("backoffDelay —— 1s 起、翻倍、30s 封顶（无限）", () => {
 });
 
 describe("状态机 —— 初始与批准", () => {
-  it("没批准 ⇒ pending，且**不会**去连（未批准的 server 不该起进程）", async () => {
-    const connector = createConnector();
-    const manager = createMcpManager({
-      servers: [server("a")],
-      connect: connector.connect,
-    });
-
-    const snapshot = manager.snapshot();
-    expect(snapshot[0]).toMatchObject({
-      name: "a",
-      state: "pending",
-      tools: [],
-    });
-
-    await flush();
-    expect(connector.connectCalls).toHaveLength(0);
-  });
-
-  it("未批准的 server 调用 ⇒ 人话说「还没被批准启用」", async () => {
-    const connector = createConnector();
-    const manager = createMcpManager({
-      servers: [server("a")],
-      connect: connector.connect,
-    });
-
-    const result = await manager.callTool("a", "do_it", {});
-    expect(result).toMatchObject({ ok: false });
-    if (result.ok) return;
-    expect(result.error).toMatch(/还没被批准/);
-  });
-
-  it("approve：pending → idle 并留痕；之后 snapshot 就会去连", async () => {
+  it("⭐ 配置即授权：建出来就是 idle，snapshot 直接去连（没有「待批准」这个中间态了）", async () => {
+    // 真实状态（2026-12-04 起）：批准门删掉了 —— 写进 `mcp.json` 就该连。
+    // 这条守两件事：① 初始状态不是 pending ② 没有人"批准"也能连上。
     const connector = createConnector();
     connector.next([tool("t1")]);
-    const events: McpEvent[] = [];
     const manager = createMcpManager({
       servers: [server("a")],
       connect: connector.connect,
-      onEvent: (event) => events.push(event),
     });
 
-    manager.approve("a");
-    expect(manager.snapshot()[0].state).toBe("idle");
-    expect(events).toContainEqual({ kind: "approved", server: "a" });
+    expect(manager.snapshot()[0].state).not.toBe("pending");
 
     await flush();
     expect(manager.snapshot()[0]).toMatchObject({ state: "ready" });
@@ -212,7 +187,6 @@ describe("懒连接 —— 不阻塞第一次组装", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -231,7 +205,6 @@ describe("懒连接 —— 不阻塞第一次组装", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -249,7 +222,6 @@ describe("懒连接 —— 不阻塞第一次组装", () => {
     connector.setGate(gate.promise);
     const manager = createMcpManager({
       servers: ["a", "b", "c", "d"].map(server),
-      approved: ["a", "b", "c", "d"],
       connect: connector.connect,
       maxParallelConnects: 3,
     });
@@ -272,7 +244,6 @@ describe("失败与退避", () => {
     const events: McpEvent[] = [];
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       onEvent: (event) => events.push(event),
@@ -304,7 +275,6 @@ describe("失败与退避", () => {
     let clock = 1_000;
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       now: () => clock,
@@ -327,7 +297,6 @@ describe("失败与退避", () => {
     const scheduler = fakeScheduler();
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
     });
@@ -355,7 +324,6 @@ describe("断线（6.9-5：断线不删工具）", () => {
     const scheduler = fakeScheduler();
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       onEvent: (event) => events.push(event),
@@ -386,7 +354,6 @@ describe("断线（6.9-5：断线不删工具）", () => {
     const scheduler = fakeScheduler();
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
     });
@@ -419,7 +386,6 @@ describe("工具代际 —— 规范化比较 + 变化留痕", () => {
     const events: McpEvent[] = [];
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       onEvent: (event) => events.push(event),
@@ -445,7 +411,6 @@ describe("工具代际 —— 规范化比较 + 变化留痕", () => {
     const events: McpEvent[] = [];
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       onEvent: (event) => events.push(event),
@@ -471,7 +436,6 @@ describe("工具代际 —— 规范化比较 + 变化留痕", () => {
     const events: McpEvent[] = [];
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
       onEvent: (event) => events.push(event),
@@ -499,7 +463,6 @@ describe("调用", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -516,7 +479,6 @@ describe("调用", () => {
     const scheduler = fakeScheduler();
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
     });
@@ -533,7 +495,6 @@ describe("调用", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -550,7 +511,6 @@ describe("调用", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       callTimeoutMs: 5,
     });
@@ -586,7 +546,6 @@ describe("dispose", () => {
     const scheduler = fakeScheduler();
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
       schedule: scheduler.schedule,
     });
@@ -607,7 +566,6 @@ describe("dispose", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -630,7 +588,6 @@ describe("dispose", () => {
     connector.next([tool("t1")]);
     const manager = createMcpManager({
       servers: [server("a")],
-      approved: ["a"],
       connect: connector.connect,
     });
 
@@ -648,56 +605,7 @@ describe("dispose", () => {
   });
 });
 
-describe("reconnect —— 手动重连一台", () => {
-  it("关掉旧连接、重开一条（工具换成新一代）", async () => {
-    // 真实状态：server 换了 token / 卡住了，用户按"重连"而不是等它自己断。
-    const connector = createConnector();
-    connector.next([tool("t1")]);
-    const manager = createMcpManager({
-      servers: [server("a")],
-      approved: ["a"],
-      connect: connector.connect,
-    });
-
-    manager.snapshot();
-    await flush();
-    expect(manager.snapshot()[0]).toMatchObject({
-      state: "ready",
-      tools: [{ name: "t1" }],
-    });
-
-    connector.next([tool("t2")]);
-    expect(manager.reconnect("a")).toBe(true);
-    await flush();
-
-    expect(connector.connections[0].closedCount).toBe(1);
-    expect(connector.connectCalls).toHaveLength(2);
-    expect(manager.snapshot()[0]).toMatchObject({
-      state: "ready",
-      tools: [{ name: "t2" }],
-    });
-  });
-
-  it("没批准的那台 ⇒ 返回 false，状态仍是 pending（重连不许绕过批准）", () => {
-    const connector = createConnector();
-    const manager = createMcpManager({
-      servers: [server("a")],
-      connect: connector.connect,
-    });
-
-    expect(manager.reconnect("a")).toBe(false);
-    expect(manager.snapshot()[0].state).toBe("pending");
-    // 一次都没连过 —— 批准关口没被"重连"这条捷径绕开
-    expect(connector.connectCalls).toHaveLength(0);
-  });
-
-  it("不存在的别名 ⇒ false（不抛）", () => {
-    const connector = createConnector();
-    const manager = createMcpManager({
-      servers: [server("a")],
-      approved: ["a"],
-      connect: connector.connect,
-    });
-    expect(manager.reconnect("nope")).toBe(false);
-  });
-});
+// ⚠️ 2026-12-04：这里原来有一组 `reconnect` 的用例（手动重连一台）。
+// 用户：「reconnect 也没啥用的 咱们不是有 reload 吗」⇒ 单台重连的入口删掉了，
+// 恢复走 `/reload`（`resetMcpHost` → dispose → 按磁盘内容重建）。
+// 「关连接」由上面 dispose 那两条守着；「重建后再连」由 `lib/mcp/runtime` 的单例组守着。

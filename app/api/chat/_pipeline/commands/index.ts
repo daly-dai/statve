@@ -68,6 +68,18 @@ export type CommandCatalog = {
  * 只比主名的话，一个撞上**别名**的技能会进面板、选中后被路由到内置命令（**静默的错**）。
  * ⚠️ 今天三个内置命令都没写别名，所以"别名那一半"暂时**没有用例守着**；留着它是因为
  * `SlashCommand.aliases` 是既有能力（codex ALIAS_COMMANDS），而漏了的后果是静默的。
+ *
+ * ⭐ **关掉的技能照列，只排到最后**（2026-12-07 C80 第 3 次改判）。
+ *
+ * 判据只剩 `Skill.modelInvocable`（= `SKILL.md` 有没有 `disable-model-invocation: true`），
+ * 那份挂在数据根里的 `skill-state.json` 已删。行为对齐 pi-web 的
+ * `lib/composer-slash-commands.ts:144-149`：**不过滤、不标状态、只把关掉的排到最后**。
+ *
+ * 为什么不隐藏：`/` 菜单是"我要用哪个"，不是状态面板。关掉只意味着"AI 别自己读"，
+ * 用户手打 `/名字` 照常能用 —— 所以它必须还在菜单里，否则用户以为技能丢了。
+ * 为什么不加「关」标记（用户 2026-12-07 原话：「命令面板不需要展示关 这个文案」）：
+ * 39 条列表里混进状态徽章会变成噪声；状态在配置页由开关本身表达。
+ * 名字淡一档（前端 `data-off`）是唯一的弱信号 —— 用户拍「留」。
  */
 export function commandCatalog(skillsRoots: string[]): CommandCatalog {
   const commands = commandDescriptors();
@@ -77,7 +89,10 @@ export function commandCatalog(skillsRoots: string[]): CommandCatalog {
     commands.flatMap((command) => [command.name, ...(command.aliases ?? [])]),
   );
 
-  const skillCommands: CommandDescriptor[] = [];
+  // 两段各自按名排：开着的在前、关掉的在后（服务端排好序 ⇒ 前端不用改一行，
+  // `app/lib/command-panel` 的 groupCommands 明确保持传入顺序）
+  const available: CommandDescriptor[] = [];
+  const closed: CommandDescriptor[] = [];
   for (const skill of skills) {
     if (taken.has(skill.name)) {
       diagnostics.push({
@@ -89,11 +104,13 @@ export function commandCatalog(skillsRoots: string[]): CommandCatalog {
       });
       continue;
     }
-    skillCommands.push(toSkillDescriptor(skill));
+    const descriptor = toSkillDescriptor(skill);
+    if (skill.modelInvocable) available.push(descriptor);
+    else closed.push(descriptor);
   }
 
   return {
-    commands: [...commands, ...sortByName(skillCommands)],
+    commands: [...commands, ...sortByName(available), ...sortByName(closed)],
     diagnostics,
   };
 }
@@ -110,6 +127,8 @@ function toSkillDescriptor(skill: Skill): CommandDescriptor {
     description: skill.description,
     source: "skill",
     supportsInlineArgs: true,
+    // 关掉的（文件里写了 disable-model-invocation）只用来排序 + 淡色，**不显示文字**
+    dormant: !skill.modelInvocable,
   };
 }
 

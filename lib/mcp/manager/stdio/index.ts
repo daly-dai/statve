@@ -19,7 +19,7 @@ import {
   StdioClientTransport,
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
-import type { McpServerConfig } from "../../config";
+import type { McpStdioConfig } from "../../config";
 import type { ToolAnnotations } from "../../../tools/types";
 import type { McpConnection, McpCallResult, RemoteTool } from "..";
 
@@ -41,7 +41,7 @@ const execFileAsync = promisify(execFile);
  *   这段文字会进 manager 的 `lastError`，最后显示在读数里，所以必须是人话。
  */
 export async function createStdioConnection(
-  server: McpServerConfig,
+  server: McpStdioConfig,
 ): Promise<McpConnection> {
   const transport = new StdioClientTransport({
     command: server.command,

@@ -38,7 +38,18 @@ export type Skill = {
   content: string;
   /** 目录下的文件（相对路径、递归、字母序、不含 SKILL.md） */
   files: string[];
-  /** false = frontmatter 写了 disable-model-invocation（作者禁止模型自己喊） */
+  /**
+   * false = `SKILL.md` 里写了 `disable-model-invocation: true`
+   * ⇒ **AI 不许自己读它**（提示词里不列、`skill` 工具拒绝）。
+   *
+   * ⭐ 2026-12-07 第 3 次改判后这是**唯一**判据（旧的 `userDisabled` 已删）：
+   * 作者写的只是建议，用户在配置弹框里拨的就是这一行 —— 两者在文件里长得一样，
+   * 也**不需要**分得清（用户原话：「作者的建议是作者的 具体咋用还是看用户的
+   * 只要 ai 别乱读取就好了」）。
+   *
+   * ⚠️ 它**只管模型**：`/` 菜单照列（排到最后）、手打 `/名字` 照常能用 ——
+   * 那是用户自己叫它，不是 AI 自作主张。
+   */
   modelInvocable: boolean;
 };
 
@@ -57,7 +68,13 @@ export type LoadSkillsResult = {
   diagnostics: SkillDiagnostic[];
 };
 
-const SKILL_FILE = "SKILL.md";
+/**
+ * 技能文件的名字。
+ *
+ * ⚠️ **导出**给 `app/api/config/skills` 用：用户拨开关时要改的就是这个文件，
+ * 两处写同一个常量，免得将来改名时漏一处（`lib/skill/frontmatter` 只收内容、不收路径）。
+ */
+export const SKILL_FILE = "SKILL.md";
 /** 给模型看的文件清单上限（照 opencode：列不完就别把上下文塞满） */
 export const MAX_LISTED_FILES = 10;
 
@@ -204,13 +221,16 @@ function loadOneSkill(
   };
 }
 
-type Frontmatter = {
+export type Frontmatter = {
   fields: Map<string, string>;
   body: string;
 };
 
 /**
  * 解析 SKILL.md 的 frontmatter（`---` 包起来的那一段）。
+ *
+ * ⚠️ **导出给 `lib/skill/frontmatter` 用**（2026-12-07 C80 第 3 次改判）：那边写完之后
+ * 要用**这一把尺**复核"写完加载器读得出来"，不能自己再写一套正则。判定必须同源。
  *
  * 只管够用：**只认顶格的 `key: value`**。缩进行属于上一个键的嵌套块（真实
  * 技能里 `metadata:` 就带缩进子键）、空行、YAML 注释 —— 这三类都算"合法的
@@ -220,7 +240,7 @@ type Frontmatter = {
  * 也不收，它会接受的行我们照收** —— 别家全用真解析器，这样谁都不比谁严。
  * 也不做 YAML 全量解析 —— 我们只读 3 个键，为这 3 个键引一个依赖不划算。
  */
-function parseFrontmatter(raw: string): Frontmatter | null {
+export function parseFrontmatter(raw: string): Frontmatter | null {
   // Windows 上手写的技能多半是 CRLF；正文要给模型看，统一成 \n
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   if (lines[0]?.trim() !== "---") return null;
@@ -421,6 +441,8 @@ export function buildSkillCatalog(
 ): string {
   const sections: string[] = [];
 
+  // 作者写了「只许手动」的，都不进提示词（2026-12-07 后这是唯一判据：
+  // 用户拨开关写的就是这同一个键）
   const visible = skills.filter((skill) => skill.modelInvocable);
   if (visible.length > 0) {
     sections.push(
@@ -569,6 +591,8 @@ export function findSkillInvocations(text: string, skills: Skill[]): Skill[] {
 
     const skill = findSkill(skills, name);
     if (skill === undefined) continue; // 查不中 = 静默：可能是路径 / 分数 / 打错的字
+    // ⚠️ 这里**不**看 `modelInvocable`：作者写的（以及用户拨成"关"的）技能**手打照常能用** ——
+    // 那个键管的是"AI 别自己读"，不是"不许你叫它"（2026-12-07 C80 第 3 次改判）
     seen.add(name);
     found.push(skill);
   }
