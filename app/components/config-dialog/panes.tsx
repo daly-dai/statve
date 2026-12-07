@@ -61,15 +61,9 @@ export function SkillsPane(input: {
           >
             ＋ 手动创建技能
           </button>
-          {/* zip 导入：形态已定（同名默认拒绝 + 给一个「覆盖」按钮），还没做 —— 见详案 ⑩ 10.4 */}
-          <button
-            type="button"
-            className={styles.addButton}
-            disabled
-            title="还没做：等安装通道"
-          >
-            ＋ 导入本地 zip
-          </button>
+          {/* zip 导入：2026-12-07 用户决定暂不做 ⇒ **按钮直接不显示**
+              （原话：「zip 引入这个暂时不做 有需要再做」「zip 导入的按钮直接隐藏掉吧」）。
+              别改回 disabled —— 一个永远点不动的按钮只会让人问"为什么点不了"。 */}
         </div>
       </div>
 
