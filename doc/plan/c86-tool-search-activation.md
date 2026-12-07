@@ -200,3 +200,56 @@ tool_search.execute()
 **C（codemode）** 已由用户拍板要做，详案见 `doc/plan/c69-mcp-tool-overload.md`（④ 骨架 + ⑤ 验收已写，沙箱选型待拍）。
 
 不受本项影响的已知遗留（列出来避免混进来）：C83（删批准门）、C84（AI 写配置）、C85（命令结果区块）、C87（请求观察页面）。
+
+## ⑦ 实测结果（2026-12-07 收口）
+
+### 7.1 一条要诚实记的事：代码 12-04 就进来了，池子没同步
+
+`8a4b0ad`（2026-12-04，提交信息写的是「让 MCP 真的能用 —— `mcp_status` 工具（C82）+ `tool_search` **命中即注册**（C86）」）
+已经把 4.1 的四处改动**全部落到 main 上**，连 ⑥ 那两条硬约束也满足：
+
+- `lib/tools/index.ts` 有 `view` + 那段"别改成快照"的注释；
+- `lib/tools/index.test.ts` 有那条「⭐ `liveDefinitions()` 是**同一个数组实例**，register 之后原地变长」。
+
+**但当时只交了代码，没交验收**：⑤ 的真机一条没跑，池子那格还写着 `未开始`。
+⇒ 教训（记在这里，免得再犯）：**代码 commit ≠ 交付**，中间还差"真机 + 实测结果"这一段，
+而这一段没有任何检查器能替我校验 —— `check-plan.mjs` 查的是形状 / 值域 / 引用，
+**查不了"这一行说的是不是真的"**。（这也是为什么 11.5 把收尾单列成 ⑧。）
+
+### 7.2 ⭐ 补上的那道缝：**run 级**测试（2.3 说的空白）
+
+`lib/agent/index.test.ts` 新增 3 条（原来 13 条 → 16 条）：
+
+| 用例 | 断言的是「**模型那一轮收到了什么**」 |
+|---|---|
+| ⭐ 命中的工具 → 下一轮看得见，也当场调得通 | 第 1 轮 `tools` = 只有 `tool_search`；第 2 轮**含**被激活的工具；且它真的执行了（`isError` 两条都是 `false`） |
+| 反证①：只报「能调」却不注册（C86 之前的形状） | 下一轮调用是 `Tool not found` —— **真机 2026-12-03 的原样复现** |
+| 反证②：交给引擎的是 `definitions()` 快照 | 下一轮模型**看不见**新工具（但执行仍然通 —— "看不见" ≠ "调不通"，这正是只测执行拦不住它的原因） |
+
+**一个当场踩到的坑（写进用例注释了）**：`input.tools` 是**同一个活数组**。
+如果跑完之后再去读 `model.calls[0].tools`，看到的是"**后来长出来的**"工具 ——
+断言会**假绿**。所以三条用例都是**每轮当场**把名字抄一份。
+
+**变异检验**（做法同 C43）：把 `liveDefinitions()` 临时改成 `return this.view.map(…)`（返回拷贝），
+正面用例当场红在 `expected [ 'tool_search' ] to include 'mcp__fs__read_file'` ⇒ 这条测试真的钉得住契约，不是摆设。改回后重新全绿。
+
+### 7.3 真机（⑤ 的 1–4，一条新会话走完）
+
+环境：dev server `:3000`（用户先前起的）· 真模型 `deepseek-v4-flash` · `~/.statve/mcp.json` 里的 `weather`
+（`exposure` 缺省 = `deferred`，正好是本项出问题的那一档）· 审批模式临时切 `bypass`（跑完还原 `suggest`）。
+
+| 步 | 观察 | 结果 |
+|---|---|---|
+| 1 | 新建会话（`messages` 里没有 `[activated: …]`），问「周六去东京天气怎么样，穿什么？用 weather 的工具查，不要 web_fetch」 | ✅ |
+| 2 | `tool_search` 返回 6 把 + `[activated: …]` | ✅ |
+| 2b | 紧接着**同一轮**调 `mcp__weather__get_forecast` → 再调 `get_current_conditions` → 又一次 `get_forecast`（逐小时） | ✅ 三次全**成功返回**真预报数据 |
+| 3 | 全程 `Tool not found` 出现 **0 次**；`web_fetch` **没有执行**（它的 4 次出现全在"用户消息原文"和"工具定义清单"里） | ✅ |
+| 4 | 同一会话再问「那周日呢？」⇒ 直接调 `mcp__weather__get_forecast`（**不用再搜**，激活从 `messages` 重放），0 次 `Tool not found` | ✅ |
+| 5 | 会话已删、审批模式已还原；**没动过任何 MCP 配置**，所以没有"测试专用进程"可残留。⚠️ 进程枚举这一条**没核成**：沙箱拒绝 `tasklist` / `Get-CimInstance`（Access denied）⇒ 不写成"已确认无残留" | ⚠️ 部分 |
+
+最终回答是基于 MCP 数据的（周六 12/12 的逐日预报 + 穿什么），不是网页抓的。
+
+### 7.4 回归
+
+`tsc --noEmit` 0 · 全量单测 **86 文件 / 1223 条通过**（2 skipped）· `git diff` 只有 `lib/agent/index.test.ts`
+（未碰红线 `lib/agent/index.ts`）· `direct` 档的开关没动，行为不变（`lib/mcp/runtime/index.test.ts` 覆盖）。

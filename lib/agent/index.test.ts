@@ -35,7 +35,8 @@ import type {
   ToolResultMessage,
   ToolResult,
 } from "../types";
-import type { ToolExecutor } from "../tools/types";
+import type { RegisteredTool, ToolExecutor } from "../tools/types";
+import { createToolSearchTool } from "../tools/tool-search";
 
 /** 造一条带 toolCall 的 assistant 消息 */
 function assistantWithToolCall(
@@ -450,5 +451,152 @@ describe("runAgentLoop —— 思考通道（C58 P3）", () => {
       );
 
     expect(streamed).toEqual(["reasoning_update", "message_update"]);
+  });
+});
+
+// ---------- C86：运行期注册的工具，同一 run 的下一轮就看得见 ----------
+//
+// 这道缝以前**没有任何测试**守着（`doc/plan/c86-tool-search-activation.md` 2.3）：
+// 单测只测 `toolsForRequest(messages)` 与 `tool_search` 的文本，两者都在**跨请求**那一侧；
+// 真机坏的是"同一次 run 里搜到之后、下一轮"—— 2026-12-03 的会话里，搜到 6 把之后
+// 逐把调用全是 `Tool not found`，模型只能退回抓网页。
+//
+// 判据只有一条：**模型在第 N+1 轮"收到了什么工具定义"**，而不是"函数算得对不对"。
+
+describe("runAgentLoop —— 运行期注册（C86）", () => {
+  const REMOTE = "mcp__fs__read_file";
+
+  /** 一把"命中之后才存在"的远端工具（形状同 `lib/mcp/tools` 的 buildTool） */
+  function createRemoteTool(
+    executed: Record<string, unknown>[],
+  ): RegisteredTool {
+    return {
+      name: REMOTE,
+      description: "读一个远端文件",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string" } },
+        required: ["path"],
+      },
+      execute: async (args) => {
+        executed.push(args);
+        return { content: [text("远端文件内容")] };
+      },
+    };
+  }
+
+  it("⭐ 命中的工具 → 下一轮模型看得见，也当场调得通", async () => {
+    const executed: Record<string, unknown>[] = [];
+    const remote = createRemoteTool(executed);
+
+    const registry = new ToolRegistry();
+    // 与生产接线同形：`lib/mcp/runtime` 的 activate → `_pipeline` 的 onActivate → register
+    registry.register(
+      createToolSearchTool({
+        tools: [
+          { name: remote.name, description: remote.description, server: "fs" },
+        ],
+        activate: (names) => {
+          if (names.includes(remote.name)) registry.register(remote);
+        },
+      }),
+    );
+
+    // ⚠️ 必须**每轮当场**记下模型看到的名字：`input.tools` 是同一个活数组，
+    //    跑完之后再读第 1 轮那份，会看到"后来长出来的"工具 —— 那样就断言不到当时的真相。
+    const seen: string[][] = [];
+    const model = new FakeModel((input) => {
+      seen.push(input.tools.map((tool) => tool.name));
+      if (seen.length === 1) {
+        return assistantWithToolCall("call-1", "tool_search", {
+          query: "read file",
+        });
+      }
+      if (seen.length === 2) {
+        return assistantWithToolCall("call-2", remote.name, { path: "/tmp/a" });
+      }
+      return createAssistantMessage([text("完成")]);
+    });
+
+    const { newMessages } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(), // ← 生产上 `_pipeline` 用的就是它
+    });
+
+    // 第 1 轮：模型手上只有 tool_search
+    expect(seen[0]).toEqual(["tool_search"]);
+    // 第 2 轮：命中的工具已经出现在给模型的列表里（A1 的全部收益就在这一行）
+    expect(seen[1]).toContain(remote.name);
+
+    // 而且真的调通了 —— 不是"看得见、执行不了"
+    expect(executed).toEqual([{ path: "/tmp/a" }]);
+    const toolResults = newMessages.filter((m) => m.role === "toolResult");
+    expect(toolResults.map((m) => m.isError)).toEqual([false, false]);
+  });
+
+  it("反证①：只报「能调」却不注册（C86 之前的形状）⇒ 下一轮 `Tool not found`", async () => {
+    const model = new FakeModel([
+      assistantWithToolCall("call-1", "tool_search", { query: "read file" }),
+      assistantWithToolCall("call-2", REMOTE, { path: "/tmp/a" }),
+      createAssistantMessage([text("完成")]),
+    ]);
+    const registry = new ToolRegistry();
+    // 不给 `activate`：结果文本照样写着"能调"，但工具根本没进注册表
+    registry.register(
+      createToolSearchTool({
+        tools: [{ name: REMOTE, description: "读一个远端文件", server: "fs" }],
+      }),
+    );
+
+    const { newMessages } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+    });
+
+    const failed = newMessages.filter(
+      (message) => message.role === "toolResult" && message.isError,
+    );
+    expect(failed).toHaveLength(1);
+    expect(messageText(failed[0])).toContain("Tool not found");
+  });
+
+  it("反证②：交给引擎的是 `definitions()` 快照 ⇒ 下一轮模型看不见（机制的另一半）", async () => {
+    const executed: Record<string, unknown>[] = [];
+    const remote = createRemoteTool(executed);
+
+    const registry = new ToolRegistry();
+    registry.register(
+      createToolSearchTool({
+        tools: [
+          { name: remote.name, description: remote.description, server: "fs" },
+        ],
+        activate: (names) => {
+          if (names.includes(remote.name)) registry.register(remote);
+        },
+      }),
+    );
+
+    const seen: string[][] = [];
+    const model = new FakeModel((input) => {
+      seen.push(input.tools.map((tool) => tool.name));
+      if (seen.length === 1) {
+        return assistantWithToolCall("call-1", "tool_search", {
+          query: "read file",
+        });
+      }
+      return createAssistantMessage([text("完成")]);
+    });
+
+    await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.definitions(), // ← 快照（日志 / 只读接口用的那份）
+    });
+
+    // 快照原地不长 ⇒ 模型这一轮仍然只看到 tool_search
+    expect(seen[1]).toEqual(["tool_search"]);
+
+    // ⚠️ 注意：**执行其实仍是通的** —— 注册表里它是活的（`activate` 已经 register 过）。
+    //    "看不见" ≠ "调不通"。这正是为什么只测执行拦不住这个 bug：
+    //    真机坏掉的是"模型不知道自己有这工具"，于是它去抓网页。
   });
 });
