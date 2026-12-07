@@ -20,6 +20,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import styles from "./config-dialog.module.css";
+// 技能一页与开关在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
+import { SkillsPane, Switch } from "./panes";
 import {
   getConfig,
   setMcpServerEnabled,
@@ -48,12 +50,36 @@ const TABS: Array<{ id: Tab; label: string }> = [
  * `onClosed`：弹框关掉后通知页面刷一次**命令面板的快照**。
  * 那个快照只跟着 `sessionId` 拉，而拨技能开关不会换会话 ——
  * 不刷就会出现"我启用了，面板还是没有"（2026-12-04 真机撞到）。
+ *
+ * `onCreateSkill`：技能页「＋ 手动创建技能」（C80 ⑩，2026-12-07）。
+ * 传进来 = 按钮可点；不传（比如一个工作空间都没有）= 按钮禁用 ——
+ * 会话必须挂在某个工作空间上，没有就建不出来。
  */
-export function ConfigEntry({ onClosed }: { onClosed?: () => void } = {}) {
+export function ConfigEntry({
+  onClosed,
+  onCreateSkill,
+}: {
+  onClosed?: () => void;
+  /**
+   * C80 ⑩：参数是**新技能该写到的根**（`skills.writeRoot` = `~/.statve/skills`）。
+   * 由弹框里的技能页把它要过来（那是服务端算的），再原样交给页面拼预填语。
+   */
+  onCreateSkill?: (skillsRoot: string) => void;
+} = {}) {
   const [open, setOpen] = useState(false);
   const close = () => {
     setOpen(false);
     onClosed?.();
+  };
+  /**
+   * C80 ⑩：先**关掉弹框**再去建会话。
+   *
+   * 顺序有意义 —— 用户点完要立刻看到输入框里多出来的引导语；
+   * 弹框盖在上面的话，他会以为"点了没反应"（2026-12-07 真机就是这么发现的）。
+   */
+  const startSkillCreation = (skillsRoot: string) => {
+    close();
+    onCreateSkill?.(skillsRoot);
   };
   return (
     <>
@@ -68,12 +94,23 @@ export function ConfigEntry({ onClosed }: { onClosed?: () => void } = {}) {
         </span>
         配置
       </button>
-      {open ? <ConfigDialog onClose={close} /> : null}
+      {open ? (
+        <ConfigDialog
+          onClose={close}
+          onCreateSkill={onCreateSkill ? startSkillCreation : undefined}
+        />
+      ) : null}
     </>
   );
 }
 
-export function ConfigDialog({ onClose }: { onClose: () => void }) {
+export function ConfigDialog({
+  onClose,
+  onCreateSkill,
+}: {
+  onClose: () => void;
+  onCreateSkill?: (skillsRoot: string) => void;
+}) {
   const [tab, setTab] = useState<Tab>("mcp");
   const [data, setData] = useState<ConfigData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -215,6 +252,7 @@ export function ConfigDialog({ onClose }: { onClose: () => void }) {
                 busy={busy}
                 rowErrors={rowErrors}
                 onToggle={toggleSkill}
+                onCreateSkill={onCreateSkill}
               />
             )}
           </div>
@@ -334,132 +372,6 @@ function mcpStateLabel(server: ConfigMcpServer): string {
   if (server.state === "backoff") return "连不上";
   if (server.state === "stopped") return "已停止";
   return "未连接";
-}
-
-// ---------------- 技能一页 ----------------
-
-function SkillsPane(input: {
-  data: ConfigData | null;
-  busy: string | null;
-  rowErrors: Record<string, string>;
-  onToggle: (skill: ConfigSkill) => void;
-}) {
-  const { data, busy, rowErrors, onToggle } = input;
-  return (
-    <section className={styles.pane} aria-label="技能">
-      <div className={styles.paneHead}>
-        <div>
-          <h2 className={styles.paneTitle}>技能</h2>
-          <div className={styles.hint}>
-            这个开关只管一件事：<b>AI 会不会自己读它</b>。关掉 = 在它的{" "}
-            <code>SKILL.md</code> 写一行{" "}
-            <code>disable-model-invocation: true</code> —— 提示词里不列它、
-            <code>skill</code> 工具也拒绝；<code>/</code>{" "}
-            面板里还在（排到最后）， 你手打 <code>/名称</code>{" "}
-            照常能用（那是你自己叫它，不是 AI 自作主张）。
-            <b>作者写的只是建议</b>：他写成了「关」的技能在这里同样显示为关，
-            拨开它就等于放开 AI。改动<b>下一次请求</b>生效。
-          </div>
-        </div>
-        <div className={styles.paneActions}>
-          {/* 下一批：手动创建技能 = 新建会话 + 自动发引导语；导入 zip = 等安装通道接口 */}
-          <button type="button" className={styles.addButton} disabled>
-            ＋ 手动创建技能
-          </button>
-          <button type="button" className={styles.addButton} disabled>
-            ＋ 导入本地 zip
-          </button>
-        </div>
-      </div>
-
-      <div className={styles.scroll}>
-        {!data ? <div className={styles.loading}>读取中…</div> : null}
-
-        {data?.skills.diagnostics.length ? (
-          <div className={styles.problems}>
-            {data.skills.diagnostics.map((diagnostic) => (
-              <div key={diagnostic.dir} className={styles.problem}>
-                <span className={styles.problemWho}>{diagnostic.name}</span>
-                {diagnostic.reason}
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        {data && data.skills.skills.length === 0 ? (
-          <div className={styles.empty}>
-            这台机器上还没有全局技能。装到{" "}
-            <code>~/.agents/skills/&lt;名字&gt;/SKILL.md</code>
-            ，回来就能在这里开关它。
-          </div>
-        ) : null}
-
-        {data?.skills.skills.map((skill) => {
-          const key = `skill:${skill.name}`;
-          const error = rowErrors[key];
-          return (
-            <div
-              key={skill.name}
-              className={styles.row}
-              data-on={skill.enabled ? "true" : "false"}
-            >
-              <div className={styles.rowMain}>
-                <div className={styles.name}>
-                  <span className={styles.label}>{skill.name}</span>
-                  <span className={styles.tag}>用户级</span>
-                </div>
-                <div className={styles.desc}>{skill.description}</div>
-                <div className={styles.meta}>
-                  <span className={styles.metaCommand}>{skill.root}</span>
-                </div>
-                {error ? <div className={styles.rowError}>{error}</div> : null}
-              </div>
-              <Switch
-                checked={skill.enabled}
-                disabled={busy !== null}
-                label={`允许 AI 自动使用 ${skill.name}`}
-                onToggle={() => onToggle(skill)}
-              />
-            </div>
-          );
-        })}
-      </div>
-
-      <div className={styles.foot}>
-        开关直接改那份 <code>SKILL.md</code> 的一行，别的字段一个不动，
-        <b>不另存状态</b>。项目级技能不在本页 —— 本页只看全局。
-      </div>
-    </section>
-  );
-}
-
-// ---------------- 开关 ----------------
-
-/**
- * 开关。状态**只靠位置**表达（`role="switch"` + `aria-checked`），不配「开/关」中文
- * —— 2026-12-04 用户：「配置每一行的开关 不需要配备中文」。
- */
-function Switch(input: {
-  checked: boolean;
-  disabled: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={input.checked}
-      aria-label={input.label}
-      className={styles.sw}
-      disabled={input.disabled}
-      onClick={input.onToggle}
-    >
-      <span className={styles.swTrack}>
-        <span className={styles.swKnob} />
-      </span>
-    </button>
-  );
 }
 
 // ---------------- 工具 ----------------

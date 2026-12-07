@@ -554,6 +554,25 @@ export function findSkill(skills: Skill[], name: string): Skill | undefined {
 }
 
 /**
+ * 配置页的展示顺序：**开着的在前、关掉的在后**，各自按名字。
+ *
+ * 为什么单开一个函数、而不是让 `loadSkills` 直接这么排（2026-12-07）：
+ * `loadSkills` 输出的顺序（根优先 + 组内名字序）是**提示词清单**要的稳定性 ——
+ * 同样的技能永远同样的提示词。而"开着的往前放"是**面板**的产品决定
+ * （用户两次强调：「启用的在前面，禁用的在后面」），两处需求不同，别混在一起。
+ *
+ * ⚠️ 这条约定之前只落在 `/` 菜单（`commandCatalog`）上，配置页漏了 ——
+ * 于是 `gold-price`（关着的）因为住在私有根、排在全表第一个，用户当场指出。
+ */
+export function sortSkillsForPanel(skills: readonly Skill[]): Skill[] {
+  return [...skills].sort(
+    (left, right) =>
+      Number(right.modelInvocable) - Number(left.modelInvocable) ||
+      compareNames(left.name, right.name),
+  );
+}
+
+/**
  * 从一条用户消息里找出「裸名手势」点到的技能（C8 T4）。
  *
  * 形状抄 DSH（宿主扫消息里的 `/名字` → 命中就注入一条 user 消息），**但"名字怎么算
