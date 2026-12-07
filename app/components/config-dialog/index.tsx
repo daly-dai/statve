@@ -351,10 +351,14 @@ function SkillsPane(input: {
         <div>
           <h2 className={styles.paneTitle}>技能</h2>
           <div className={styles.hint}>
-            全局技能（<code>~/.agents/skills</code>
-            ）。关掉一个 = <b>彻底不用</b>：提示词、<code>/</code> 面板、
-            <code>skill</code> 工具、手打 <code>/名称</code> 四处一起关，而且
-            <b>不改那份 SKILL.md</b>。 改动<b>下一次请求</b>生效。
+            这个开关只管一件事：<b>AI 会不会自己读它</b>。关掉 = 在它的{" "}
+            <code>SKILL.md</code> 写一行{" "}
+            <code>disable-model-invocation: true</code> —— 提示词里不列它、
+            <code>skill</code> 工具也拒绝；<code>/</code>{" "}
+            面板里还在（排到最后）， 你手打 <code>/名称</code>{" "}
+            照常能用（那是你自己叫它，不是 AI 自作主张）。
+            <b>作者写的只是建议</b>：他写成了「关」的技能在这里同样显示为关，
+            拨开它就等于放开 AI。改动<b>下一次请求</b>生效。
           </div>
         </div>
         <div className={styles.paneActions}>
@@ -403,11 +407,6 @@ function SkillsPane(input: {
                 <div className={styles.name}>
                   <span className={styles.label}>{skill.name}</span>
                   <span className={styles.tag}>用户级</span>
-                  {/* 作者写了「只许手动」：这类技能不进提示词，但面板里照列 ——
-                      标出来，免得用户以为"我明明开着，模型怎么不用" */}
-                  {skill.authorManualOnly ? (
-                    <span className={styles.tag}>作者限定：只许手动</span>
-                  ) : null}
                 </div>
                 <div className={styles.desc}>{skill.description}</div>
                 <div className={styles.meta}>
@@ -418,7 +417,7 @@ function SkillsPane(input: {
               <Switch
                 checked={skill.enabled}
                 disabled={busy !== null}
-                label={`启用 ${skill.name}`}
+                label={`允许 AI 自动使用 ${skill.name}`}
                 onToggle={() => onToggle(skill)}
               />
             </div>
@@ -427,11 +426,8 @@ function SkillsPane(input: {
       </div>
 
       <div className={styles.foot}>
-        关掉的技能<b>不删文件</b>、也<b>不改那份 SKILL.md</b> ——
-        开关记在我们自己的账上 （<code>~/.statve/skill-state.json</code>）。带
-        <b>「作者限定：只许手动」</b>标签的是作者在 SKILL.md
-        里写了不许模型自己调： 它不进提示词，但面板里照列，你随时能{" "}
-        <code>/名字</code> 用它。项目级技能不在本页 —— 本页只看全局。
+        开关直接改那份 <code>SKILL.md</code> 的一行，别的字段一个不动，
+        <b>不另存状态</b>。项目级技能不在本页 —— 本页只看全局。
       </div>
     </section>
   );

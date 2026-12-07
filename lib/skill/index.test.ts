@@ -425,7 +425,6 @@ describe("buildSkillCatalog —— 只给模型看它调得动的（markdown 列
       content: "# Slidev\n",
       files: [],
       modelInvocable: true,
-      userDisabled: false,
     };
     const hiddenTeach: Skill = {
       name: "teach",
@@ -435,7 +434,6 @@ describe("buildSkillCatalog —— 只给模型看它调得动的（markdown 列
       content: "# Teach\n",
       files: [],
       modelInvocable: false,
-      userDisabled: false,
     };
 
     const catalog = buildSkillCatalog([visibleSlidev, hiddenTeach]);
@@ -457,7 +455,6 @@ describe("buildSkillCatalog —— 只给模型看它调得动的（markdown 列
       content: "c",
       files: [],
       modelInvocable: false,
-      userDisabled: false,
     };
     expect(buildSkillCatalog([hidden])).toBe("");
   });
@@ -584,7 +581,6 @@ describe("renderSkillContent —— 两条路（工具 / 手势）共用的同�
         (_, i) => `f${String(i).padStart(2, "0")}.txt`,
       ),
       modelInvocable: true,
-      userDisabled: false,
     };
     const block = renderSkillContent(many);
     expect(block).toContain("f00.txt");
@@ -602,7 +598,6 @@ describe("renderSkillContent —— 两条路（工具 / 手势）共用的同�
       content: "body",
       files: [],
       modelInvocable: true,
-      userDisabled: false,
     };
     const block = renderSkillContent(weird);
     expect(block).toContain('<skill_content name="a&quot;b&amp;c">');

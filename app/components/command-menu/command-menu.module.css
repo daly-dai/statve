@@ -64,6 +64,13 @@
   white-space: nowrap;
 }
 
+/* 关掉的技能（`SKILL.md` 里写了 disable-model-invocation）：名字淡一档。
+   ⚠️ 只是颜色 —— **不显示「关」字、不加角标**（用户 2026-12-07 定：
+   「命令面板不需要展示关 这个文案」）。排序在服务端做，这里只管这一处颜色。 */
+.item[data-dormant="true"] .name {
+  color: var(--ink-faint);
+}
+
 .desc {
   min-width: 0;
   overflow: hidden;

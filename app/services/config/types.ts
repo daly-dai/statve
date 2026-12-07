@@ -30,14 +30,19 @@ export type ConfigProblem = {
   message: string;
 };
 
-/** 一个技能：开关记在 `<数据根>/skill-state.json`（按名字），**不写 `SKILL.md`** */
+/**
+ * 一个技能：开关 = **`SKILL.md` 里那一行** `disable-model-invocation`
+ * （2026-12-07 第 3 次改判：不再有 `skill-state.json` 那本账，见详案 ⑨）。
+ */
 export type ConfigSkill = {
   name: string;
   description: string;
-  /** 用户的开关：false = 我们关掉的（提示词 / 面板 / `skill` 工具 / 手打 全关） */
+  /**
+   * `false` = 文件里写了 `disable-model-invocation: true` ⇒ **AI 不会自己读它**。
+   *
+   * ⚠️ 不是"这个技能不存在"：`/` 菜单里仍在（排到最后），手打 `/名称` 照常能用。
+   */
   enabled: boolean;
-  /** 作者在 `SKILL.md` 里写了「只许手动」：这类技能不进提示词，但**面板照列** */
-  authorManualOnly: boolean;
   /** 它从哪个技能根加载的（`~/.statve/skills` 或 `~/.agents/skills`） */
   root: string;
 };

@@ -199,36 +199,33 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
     await rm(root, { recursive: true, force: true });
   });
 
-  it("⭐ 用户自己关掉的（skill-state.json）才不进面板", async () => {
-    // 2026-12-04 用户原话：「我们要过滤的是**我们自己禁用的** skill」。
-    // 判据是那本账（`<数据根>/skill-state.json`），**不是** `modelInvocable`。
+  it("⭐ 关掉的技能照列，只排到最后（菜单不是状态面板）", async () => {
+    // 2026-12-07 第 3 次改判：关 = `SKILL.md` 写了 `disable-model-invocation: true`，
+    // 语义是「AI 别自己读」，**不是**"从用户眼前藏起来"。
+    // 依据 pi-web 的 `lib/composer-slash-commands.ts:144-149`：不隐藏、只排序。
+    // 名字故意反着来（关掉的那个字母序更前）：不排序的话它会排前面，测不出顺序。
     const root = await mkdtemp(join(tmpdir(), "statve-catalog-off-"));
+    await mkdir(join(root, "aaa-closed"), { recursive: true });
     await writeFile(
-      join(root, "state.json"),
-      JSON.stringify({ version: 1, disabled: ["off-skill"] }),
+      join(root, "aaa-closed", "SKILL.md"),
+      "---\nname: aaa-closed\ndescription: 关掉的\ndisable-model-invocation: true\n---\n\nbody\n",
       "utf8",
     );
-    await mkdir(join(root, "kept"), { recursive: true });
+    await mkdir(join(root, "zzz-open"), { recursive: true });
     await writeFile(
-      join(root, "kept", "SKILL.md"),
-      "---\nname: kept\ndescription: 正常技能\n---\n\nbody\n",
-      "utf8",
-    );
-    await mkdir(join(root, "off-skill"), { recursive: true });
-    await writeFile(
-      join(root, "off-skill", "SKILL.md"),
-      "---\nname: off-skill\ndescription: 用户关掉的\n---\n\nbody\n",
+      join(root, "zzz-open", "SKILL.md"),
+      "---\nname: zzz-open\ndescription: 开着的\n---\n\nbody\n",
       "utf8",
     );
 
-    const { commands, diagnostics } = commandCatalog([root], {
-      statePath: join(root, "state.json"),
-    });
+    const { commands, diagnostics } = commandCatalog([root]);
     const names = commands.map((c) => c.name);
-    expect(names).toContain("kept");
-    expect(names).not.toContain("off-skill");
-    // 关掉是有意的，不是"坏技能" ⇒ 不产生诊断噪音
-    expect(diagnostics.map((d) => d.name)).not.toContain("off-skill");
+    // ① 还在（只是"AI 别自己读"，不是消失）
+    expect(names).toContain("aaa-closed");
+    // ② 排在开着的后面
+    expect(names.indexOf("zzz-open")).toBeLessThan(names.indexOf("aaa-closed"));
+    // ③ 关掉是有意的，不是"坏技能" ⇒ 不产生诊断噪音
+    expect(diagnostics.map((d) => d.name)).not.toContain("aaa-closed");
 
     await rm(root, { recursive: true, force: true });
   });

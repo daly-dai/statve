@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { config } from "@/lib/config";
 import { loadMcpConfig } from "@/lib/mcp/config";
 import { defaultMcpConfigPath, getMcpHost } from "@/lib/mcp/runtime";
-import { loadSkillsWithState } from "@/lib/skill/state";
+import { loadSkills } from "@/lib/skill";
 
 export const runtime = "nodejs";
 
@@ -76,7 +76,7 @@ export async function GET() {
     };
   });
 
-  const { skills, diagnostics } = loadSkillsWithState(globalSkillRoots());
+  const { skills, diagnostics } = loadSkills(globalSkillRoots());
 
   return NextResponse.json({
     mcp: {
@@ -100,13 +100,12 @@ export async function GET() {
       skills: skills.map((skill) => ({
         name: skill.name,
         description: skill.description,
-        /** 开关 = **用户的**（记在 `<数据根>/skill-state.json`），不是作者那个键 */
-        enabled: !skill.userDisabled,
         /**
-         * 作者写的「只许手动」：这类技能**不进提示词、面板照列**。
-         * 界面用它加一个小标签，免得用户以为"开关坏了"。
+         * 开关 = `SKILL.md` 里那一行 `disable-model-invocation`（2026-12-07 第 3 次改判：
+         * 作者的建议与用户的决定合成一个键。见 `c77-c80-config-dialog.md` ⑨）。
+         * `enabled=false` ⇒ 模型不会自己读它；`/` 菜单里仍在、手打 `/名称` 仍能用。
          */
-        authorManualOnly: !skill.modelInvocable,
+        enabled: skill.modelInvocable,
         root: skill.root,
       })),
       diagnostics,

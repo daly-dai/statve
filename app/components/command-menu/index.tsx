@@ -78,6 +78,8 @@ export function CommandMenu({
                 type="button"
                 role="option"
                 aria-selected={index === activeIndex}
+                // 关掉的技能：名字淡一档、排到最后（服务端已排序）。**不加任何文字**
+                data-dormant={command.dormant ? "true" : undefined}
                 className={`${styles.item}${index === activeIndex ? ` ${styles.active}` : ""}`}
                 onMouseEnter={() => onActiveChange(index)}
                 onMouseDown={(e) => e.preventDefault()} // 保持 textarea 焦点，点击只选中不抢焦

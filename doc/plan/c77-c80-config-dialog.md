@@ -301,3 +301,293 @@ disable-model-invocation: true
 （如 `user-disabled: true`）—— 能省掉整个状态模块、还能沿用按路径的写手。
 否掉的理由只有一条，但它是硬的：**安装通道会覆盖/更新 `SKILL.md`，开关会跟着丢**。
 所以开关必须住在**技能包外面**。
+
+## ⑨ 第三次改判：用户开关**写回 `SKILL.md`**（2026-12-07，用户拍板）
+
+用户原话：「我不想要这个 skill-state.json 帮我看看 pi 和 deepseek 他们是咋弄的」→
+看完三家后拍：「按照方案C 进行吧」。
+
+**这次推翻的是 ⑧ 结尾那条「别再提」**，所以得把话讲透：⑧ 的理由**没有变假**，
+变的是「为一个将来的风险，现在就让用户多背一个他自己看不懂的文件」这笔账。
+
+### 9.1 那个反对意见当时错在哪（不是假，是**没核过就当了结论**）
+
+⑧ 写「安装通道会覆盖 `SKILL.md`，开关会跟着丢」。可是：
+
+1. **那时候我们根本没有安装通道** —— 「导入本地 zip」按钮到今天还是 `disabled`
+   （`config-dialog/index.tsx:365`），「手动创建技能」同理。这条风险**一次都没发生过**；
+2. **我们没去看 pi-web 怎么办**。它既有安装通道（`app/api/skills/install`）又有更新检查
+   （`lib/skill-updates.ts`），**照样把开关写在 `SKILL.md` 里**（见 9.2）。也就是说：
+   这条风险是真实存在的，一个成熟产品**接受**了它。
+
+⇒ 结论修正：**风险仍然存在，但它属于"将来做导入/更新时才要面对"的那一类**，
+不该由它决定今天的存储形态。今天真正的成本是：数据根里多一个
+`skill-state.json`，用户看不懂、要我们解释、别家 harness 也不认。
+
+### 9.2 三家一手对照（2026-12-07 读代码）
+
+| | 有没有「用户关掉某个技能」 | 开关住在哪 | 一手位置 |
+|---|---|---|---|
+| **pi** | 没有这种开关。用户级手段是 **ignore 文件** | `~/.agents/skills/.ignore` 等三个名字，扫描时 `ig.ignores()` 直接 `continue` | `pi/packages/coding-agent/src/core/skills.ts:16`、`:47`、`:211`、`:251` |
+| **DSH** | 没有。两个 frontmatter 键**都是作者的**（`disable-model-invocation` + `user-invocable`），组合成四象限；用户级手段只有"不装那个技能包" | 不适用（技能来自 Cordis 插件组合：`packages/preset/agent-preset/src/index.ts:22` 的 `plugins`） | `packages/skill/skill-filesystem/src/index.ts:1016-1020`；四象限用例 `apps/web/tests/skill-invocation-policy.e2e.ts:34-55` |
+| **pi-web** | **有**，而且就我们想要的形态 | **直接改 `SKILL.md` 的 `disable-model-invocation` 行**（行级手术，别的字段一个不动） | `app/api/skills/route.ts:56` → `lib/skill-frontmatter.ts:54`（`setDisableModelInvocation`） |
+
+pi-web 的三层行为（这就是我们要抄的）：
+
+| 层 | 关掉之后 | 位置 |
+|---|---|---|
+| 给模型的提示词 | **拿掉** | pi 的 `core/skills.ts:365`（`filter(s => !s.disableModelInvocation)`） |
+| 配置面板 | **仍列出**，灰掉 + 状态点灭，排到末尾 | `components/SkillsConfig.tsx:83-85`（`itemsToSwitch`）、`:946-957` |
+| 输入框 `/` 菜单 | **仍列出**，排到末尾（可手动敲 `/skill:name`） | `lib/composer-slash-commands.ts:144-149` |
+
+它还有三条防护值得抄：**只许改 `.md`**（`route.ts:50`，否则 `settings.json` 头顶被写 `---` 就废了）·
+**只许改允许根内的**（`route.ts:52`）· **已经是要的状态就不写盘**（`route.ts:58`，保住 mtime）。
+
+它的软肋：更新走"重跑安装命令"（`lib/skill-updates.ts:52` 的 `buildSkillUpdateArgs`），
+`skill-updates.ts` 里 grep `frontmatter|preserve|merge|overwrite` **0 命中** ⇒
+**升级一次开关就没了**。它接受了这个代价（我们不假装能解决，见 9.12）。
+
+### 9.3 数据模型：删两个字段，不再有第二本账
+
+`lib/skill/index.ts`
+
+| 删 | 为什么 |
+|---|---|
+| `Skill.userDisabled` | 不存在"用户账"了：用户的开关就是 `modelInvocable` |
+| `LoadSkillsOptions`（`disabledByUser`） | `loadSkills(roots)` 回到单参数 |
+| `lib/skill/state/`（整个目录，含 15 条单测） | 账本没了 |
+| `lib/skill/index.ts` 的 `loadSkillsWithState` 生产调用 | 4 处回到 `loadSkills` |
+
+**唯一的判据**：`modelInvocable === false` ⇔ `SKILL.md` 里有 `disable-model-invocation: true`。
+作者写的和用户拨的**在文件里长得一样** —— 这是抄 pi-web 必须接受的合并（见 9.6 的面板文案）。
+
+⚠️ `Skill.modelInvocable` 的注释要**重写**（`:41-47` 现在写着「⚠️ 这是**作者的**意愿，不是用户的开关」）——
+改判后它就是唯一判据：**作者给的建议、用户随时能拨**。旧注释留着会把下一个人带回 ⑧ 的旧口径。
+
+⚠️ `parseFrontmatter`（现在私有，`:255`）要**导出**：API 写完要做"写后自检"（9.4 的 R8），
+自检必须用**加载器同一把尺**，不能自己再写一套正则。
+
+### 9.4 写手：`lib/skill/frontmatter/index.ts`（新，纯函数）
+
+```ts
+export function setDisableModelInvocation(content: string, disable: boolean): string
+```
+
+规则（R1–R10），全部可在 node 里测，不碰文件系统：
+
+| # | 规则 | 为什么 |
+|---|---|---|
+| R1 | 块边界 = 第 0 行 `trim() === "---"`，之后第一个 `trim() === "---"` | 与 `parseFrontmatter`（`:258-260`）**逐字相同** —— 两处判定必须同源，否则写完加载器读不到 |
+| R2 | 键行 = 顶格 `/^disable-model-invocation[ \t]*:/` | 与解析器的键正则（`:268`）对齐：解析器只认顶格、只认无引号键名 ⇒ 编辑器也只认这些 |
+| R3 | `disable=true` 且已有键行 ⇒ **整行替换**成 `disable-model-invocation: true` | 幂等：替换两次结果一样（R8）。⚠️ 值原本若是带引号的 `"true"`，会被写成不带引号（语义相同、格式更规范）—— 这是唯一一处"会动到原格式"的地方，写下来免得上线后以为改错了 |
+| R4 | `disable=true` 且没有键行 ⇒ 在闭合 `---` **之前**插入一行 | 位置固定 ⇒ diff 可读 |
+| R5 | `disable=false` 且已有键行 ⇒ **删掉整行** | 与 pi-web 一致：删键 = 回到默认（模型可用） |
+| R6 | `disable=false` 且没有键行 ⇒ **原样返回**（同一个字符串实例内容） | 调用方据此**不写盘**，mtime 不动 |
+| R7 | BOM（`\uFEFF`）保留；CRLF / LF 保留；**混合换行 ⇒ 抛错不改**（"换行不统一，不敢改"） | 改坏整份文件是最坏的结果；混排极罕见，拒绝比猜安全 |
+| R8 | 无合法 frontmatter 块 ⇒ **抛错**，不创建 frontmatter | 我们的加载器要求 frontmatter（`:182-194`），这种文件根本不在面板里；凭空造一个不归我们管 |
+| R9 | frontmatter 里出现**带引号的同名键**（`"disable-model-invocation":` / `'disable-model-invocation':`）⇒ **抛错不改** | ⚠️ 见下面「R9 为什么必须拒绝」—— 这是唯一会**弄坏别家**的情况 |
+| R10 | 失败一律**抛 `Error`**，不返回 `{ok:false}` | 调用方只有 API 一处；抛错天然保证"文件一个字没动"，返回结果容易被忽略后继续写 |
+
+**R9 为什么拒绝 —— 先说清它今天走不到（真机实测后修正过一次）**
+
+YAML 里键名可以加引号，`"disable-model-invocation": true` 是**合法**写法。我原来写的理由是
+"我们读不到它 ⇒ 会再插一行 ⇒ 真 YAML 解析器报重复键 ⇒ 别家加载失败"。**2026-12-07 真机实测发现这条路走不到**：
+`parseFrontmatter` 对"顶格、但不像 `key: value`"的行**直接判坏**（`:276-280`，防假闭合那条规则）
+⇒ 带引号键名的技能在**加载阶段**就被跳过、进诊断、面板里没有它 ⇒ PATCH 走闸① 直接 **404**，
+根本到不了写手。
+
+所以 R9 今天是**纯函数层的保险**，不是 API 链路上的闸。保留它的两个理由：
+1. `setDisableModelInvocation` 是**模块级 API**，将来可能被别的调用点用（比如"批量修一遍所有 SKILL.md"）；
+2. 将来若有人放宽解析器去支持引号键名（并非不可能），这条能挡住"插出重复键" ——
+   而那个后果是**别家加载失败**，属于最难查的一类。
+
+实测：39 个真实技能里 0 个这种写法；造一个探针验证 = **面板里没有它 + 诊断点名 + PATCH 404 + 文件不动**。
+
+**原子写**：`tmp + rename`（同目录，跨盘 rename 会失败）。文件名 `.${pid}.SKILL.md.tmp`。
+⚠️ 已知无害副作用：极端情况下（恰好在写的那 1ms 内扫描）这个临时名可能被列进
+`Skill.files` 清单，下一条消息就消失。
+
+**写后自检**（在 API 里做，不在纯函数里）：
+`parseFrontmatter(新内容)` 的键值必须等于期望（`disable` ⇒ `"true"`；否则**没有这个键**）。
+不符 ⇒ 500，且**不写盘**（先算后写）。这条是"编辑器与加载器分叉"的最后一道闸。
+
+### 9.5 API：`PATCH /api/config/skills` 形状不变，语义换了
+
+入参仍是 `{ name, enabled }`（前端不用改请求形状），`enabled=false ⇒ 写 true`。
+
+流程：
+1. `loadSkills(globalSkillRoots())` 按 `name` 找 —— 找不到 404（**名字必须真的在用户级技能根里**，
+   防"随便给个名字就往文件里写"；注释里写明这是权限边界）；
+2. 读 `<baseDir>/SKILL.md`；
+3. `parseFrontmatter` 先校验（坏文件 ⇒ 400「这个 SKILL.md 的 frontmatter 不合法」，**不碰文件**）；
+   同时按 R9 检查**带引号的同名键** ⇒ 400「这个 SKILL.md 的键名带引号，先改成不带引号再拨」；
+4. `next = setDisableModelInvocation(content, !enabled)`；
+5. `next === content` ⇒ 返回 `{ ok:true, changed:false }`（**不写盘**）；
+6. 否则原子写；再读回来自检；
+7. 返回 `{ ok, name, enabled, changed }`。
+
+**不需要路径白名单**（pi-web 的 `route.ts:52`）：我们**只收名字、从自己的扫描结果里拿路径**，
+外部塞不进路径 —— 比它少一道校验，也少一个漏点。
+
+### 9.6 UI：删一个标签、改两段说明、菜单排序
+
+`app/components/config-dialog/index.tsx`
+
+| 改 | 内容 |
+|---|---|
+| 删 | 行内 `作者限定：只许手动` 标签（`authorManualOnly`）—— 文件里分不清谁写的，标签会说谎 |
+| 改 hint | 「这个开关只管一件事：**AI 会不会自己读它**。关掉 = 在它的 `SKILL.md` 写一行 `disable-model-invocation: true` —— 提示词里不列它、`skill` 工具也拒绝；`/` 面板里还在（排到最后），你手打 `/名称` 照常能用（那是你自己叫它，不是 AI 自作主张）。**作者写的只是建议**：他写成了「关」的技能（只许手动）在这里同样显示为关，拨开它就等于放开 AI。改动下一次请求生效。」 |
+| 改 foot | 「开关直接改那份 `SKILL.md` 的一行，别的字段一个不动，不另存状态。项目级技能不在本页 —— 本页只看全局。」 |
+| 改开关标签 | `aria-label` 从「启用 `名字`」→「**允许 AI 自动使用** `名字`」—— 开关管的是"AI 会不会自己读"，不是"这个技能存不存在"。屏幕阅读器读到的必须和视觉语义一致 |
+
+`app/api/config/route.ts`：`enabled: skill.modelInvocable`；**删** `authorManualOnly`。
+`app/services/config/types.ts`：`ConfigSkill.authorManualOnly` 删。
+
+**`/` 菜单排序**（`commandCatalog`）：技能组内 **开着的在前（按名）、关掉的在后（按名）** ——
+抄 pi-web 的 `composer-slash-commands.ts:144-149`。⚠️ 只在"没有过滤"时生效；有查询词时
+按匹配度排（原有行为不动）。
+
+⚠️ 前端**不重排**：`app/lib/command-panel/index.ts:32-36` 的 `groupCommands` 明确保持传入顺序
+（注释：「这里一重排就会错位」—— 键盘高亮的下标指的是这个顺序）。所以**服务端排好序就生效，
+前端一行不改**。这是这条能做的前提，写下来免得有人去前端加 sort。
+
+⚠️ **菜单里不给关掉的加任何标记**（2026-12-07 用户原话：「命令面板不需要展示关 这个文案」）——
+不写「关」、不加角标、不加说明徽章。**唯一的信号就是"排到技能组最后"**。
+理由：`/` 菜单是"我要用哪个"，不是状态面板；混进状态标签会让 39 条列表变成一堆徽章。
+状态只在配置页表达（那里有开关本身）。
+
+**剩下的唯一视觉差异是"名字淡一档"**（`--ink-faint`，与配置页关掉的行同一种灰）。
+✅ **2026-12-07 用户拍：「留」** —— 排序之外留一个弱信号，与配置页的灰保持一致。
+（如果哪天真觉得碍眼：删掉 `.item[data-dormant]` 那条规则即可，排序不受影响。）
+
+⚠️ **实现上要多带一个字段**（2026-12-07 真机当场发现漏了）：`CommandDescriptor` 原本只有
+`name / description / source / supportsInlineArgs`，**前端根本不知道哪个技能关了** ⇒ 淡色无从下手。
+⇒ 给 `CommandDescriptor` 加 `dormant?: boolean`（只由 `toSkillDescriptor` 设），前端只读它做
+`data-dormant` + 一条 CSS。**仍然不许把它渲染成任何文字**。
+
+⚠️ 这条是 UI 行为改动，按 `AGENTS.md` 11.8 要先出静态 demo（改前/改后并排）再动 `app/`。
+
+### 9.7 四处判据（新表，旧表作废）
+
+| 位置 | 判据 | 变化 |
+|---|---|---|
+| `buildSkillCatalog`（提示词） | `modelInvocable` | 删掉 `&& !userDisabled` |
+| `commandCatalog`（`/` 面板） | **不过滤**，只排序 | 原来滤 `userDisabled` |
+| `lib/tools/skill`（工具） | 拒绝 `!modelInvocable` | 删掉 `userDisabled` 那条分支 |
+| `findSkillInvocations`（手打 `/名字`） | **不过滤** | 原来跳过 `userDisabled` |
+
+⇒ 关掉的技能：**模型不能用、面板/菜单还在、你仍能手动调**。这正是
+`disable-model-invocation` 的既有语义（不是我们发明的），也是 pi-web 的行为。
+
+### 9.8 删除清单（一个不留）
+
+- `lib/skill/state/index.ts` + `index.test.ts`
+- `lib/index.ts` 的导出块（`:118-126`）
+- `lib/tools/skill/index.ts` 的 `userDisabled` 分支（`:78-83`）与错误文案里的 `skill-state.json`
+- `app/api/chat/_pipeline/index.ts:27/97`、`app/api/chat/_pipeline/commands/index.ts:16/72-101`
+- `app/api/config/skills/route.ts` 重写（不新增文件）
+- `app/api/config/route.ts:25/79/103-109`
+- `app/services/config/types.ts:33-41`
+- `app/services/config/index.ts:27`（`setSkillEnabled` 的注释仍写着「不动 `SKILL.md`」）
+- `lib/skill/index.test.ts` 5 处夹具的 `userDisabled: false`
+- `app/api/chat/_pipeline/commands/index.test.ts:202-234`（"用户关掉的才不进面板"整组作废，
+  改成"关掉的仍在面板里、且排后面"）
+
+### 9.9 迁移
+
+`~/.statve/skill-state.json` 现在的内容是 `{ "version": 1, "disabled": [] }` ⇒ **删文件即可**，
+不写迁移代码。⚠️ 删之前先 `cat` 一遍确认 `disabled` 是空的（非空就得逐条写进对应 `SKILL.md`）。
+
+### 9.10 本批不做
+
+- **`user-invocable`**（DSH 的第二个键）：用户没要求；加进来面板会出现第四态（"对用户也隐藏"），
+  而那种技能用户的唯一入口是打字 —— 没有意义。
+- **批量开关**（pi-web 的 "Enable all / Disable all"）：一次一个，够用。
+- **技能更新/导入**：等安装通道；届时"开关会丢"这件事要重新面对（9.12）。
+- **块标量里含 `---` 行的文件**：`parseFrontmatter` 的闭合判定是 `line.trim() === "---"`（`:260`），
+  缩进的 `---` 也会被当成闭合。这是**既有**行为（加载器和编辑器同一把尺），读写口径一致但都可能错。
+  不属于本批 —— 修它要先决定整个解析器要不要换成真 YAML。
+- **重名诊断的文案**：关掉的技能若与内置命令重名（`compact` / `clear` / `export` / `mcp` / `reload`），
+  `commandCatalog` 那句「仍可用 `skill` 工具加载，或直接打 `/名字`」对它是半错的（`skill` 工具会拒）。
+  今天 39 个技能里没有重名，不为一个假想场景加分支。
+
+### 9.11 验收
+
+**单测**
+
+| 文件 | 用例 |
+|---|---|
+| `lib/skill/frontmatter/index.test.ts`（新） | R1–R10 各一条：无键插入 / 有键改 true / false 删行 / false 且无键原样 / 幂等（连拨两次字符串不变）/ CRLF 保留 / BOM 保留 / 混合换行抛错 / 无 frontmatter 抛错 / **带引号键名抛错（R9）** / **不变量：`parseFrontmatter(编辑器产物)` 的键与正文与预期一致** |
+| `lib/skill/index.test.ts` | 夹具去掉 `userDisabled`；`buildSkillCatalog` 只按 `modelInvocable` 滤 |
+| `app/api/chat/_pipeline/commands/index.test.ts` | 关掉的技能**在**面板里，且排在开着的后面；作者写 true 的照列 |
+
+**真机（dev server + 浏览器）**
+
+| # | 操作 | 期望 |
+|---|---|---|
+| 1 | 面板把 `ai-article` 关掉 | `~/.agents/skills/ai-article/SKILL.md` **只多一行** `disable-model-invocation: true`；其它字段、正文、换行符逐字节不变（`fc /b` 或 node 比对） |
+| 2 | 同一会话发下一条消息：① 让模型调 `skill("ai-article")` ② 问它「你手上的技能里有 ai-article 吗」 | ① **拒绝**（硬证据）② 回答**没有**（软证据）。⚠️ 今天没有"请求观察"入口（C87 未做），**看不到提示词全文** —— 所以硬证据是"工具拒绝 + 单测"，模型复述只能算辅证，别把它当唯一判据 |
+| 3 | 输入 `/ai` 看菜单 | `ai-article` **还在**，且排在技能组末尾 |
+| 4 | 手打 `/ai-article 写一篇短文` 发送 | 仍注入 `<skill_content>`（手势路径不管作者的键） |
+| 5 | 让模型调 `skill("ai-article")` | 拒绝，文案提 `disable-model-invocation`，**不出现** `skill-state.json` |
+| 6 | 再拨回开 | 那一行**消失**；文件与操作前**哈希一致** |
+| 7 | 连拨两次开 | 第二次 `changed:false`，文件 mtime **不变** |
+| 8 | 挑一个 CRLF 的 SKILL.md 拨一次 | 换行风格不变（`Format-Hex` 核 `0D 0A` 仍在） |
+| 9 | 把 `handoff` 拨开（作者原本写了 true） | 那一行被删 ⇒ 模型能用；面板不再有任何"作者限定"标签 |
+| 10 | 手工把某个 `SKILL.md` 的 frontmatter 改坏（闭合行后面加一句正文） | **面板里没有它** + 诊断点名 + PATCH **404** + **文件一个字不动** |
+| 11 | 看 `/` 菜单里关掉的那个技能 | **没有任何「关」标记**（无文字、无角标），只有"排在技能组最后" + 名字淡一档 |
+| 12 | 造一个带引号键名的技能（`"disable-model-invocation": true`）再拨它的开关 | **面板里没有它** + 诊断点名 + PATCH **404** + 文件不动（加载器先判坏，走不到写手；R9 是纯函数层保险，见 9.4） |
+
+**回归**：`tsc --noEmit` 0 · `eslint .` 0 · `prettier --check` clean · `node scripts/check-plan.mjs` ✅ ·
+`pnpm test` 全绿（技能相关的 15 条账本单测消失，新增约 10 条）。
+
+### 9.11.1 实测结果（2026-12-07，逐条对账）
+
+| # | 结果 |
+|---|---|
+| 1 | ✅ `ai-article` 在第 **4** 行插入 `disable-model-invocation: true`（闭合 `---` 之前）；逐行 diff = **+1 行**，别处一字未动 |
+| 2 | ✅ **端到端**：同一会话问模型「你清单里有没有 handoff/retro/teach、一共几个、有没有 ai-article」→ 回答「**没有这三个**」「**30 个**」「ai-article 在」。39 − 9 = 30，**数字完全对上** |
+| 3 | ✅ `/` 菜单 **44 条** = 5 内置命令 + 39 技能；9 个关掉的**全部**排在技能组最后（`data-dormant=true`） |
+| 4 | ⚠️ **没单独跑**：手势路径的代码这次只删了过滤（`findSkillInvocations` 不再看 `userDisabled`），行为由单测守着；为避免往用户会话里再塞一条测试消息，真机这一条略过 |
+| 5 | ⚠️ **没单独跑**：`skill` 工具拒绝由 `lib/tools/skill` 的单测覆盖（`!modelInvocable` 分支没动） |
+| 6 | ✅ 拨回后哈希 **== 基线**（`6017FD5A…FD070`），文件里键数 0 |
+| 7 | ✅ 第二次拨"关"返回 `changed:false`，mtime 与哈希都**没变** |
+| 8 | ✅ CRLF 探针：插入后 7 个 CRLF、**0 个裸 LF** |
+| 9 | ✅ `handoff` 拨开 = 第 **5** 行被删；拨回后哈希 **== 基线** |
+| 10 | ✅ 坏 frontmatter 探针：面板里没有它 + 诊断点名 + PATCH **404** + 文件不动 |
+| 11 | ✅ 菜单里 **0 个「关」字样**；开着 = `rgb(17,19,21)`（`--ink`），关着 = `rgb(139,143,150)`（`--ink-faint`） |
+| 12 | ✅ 带引号键名探针：与 10 同（404、文件不动）—— **加载器先拦，写手根本走不到** |
+
+**那次实测还顺手证明了一件更大的事**：在面板里关掉 `ai-article` 的**同一刻**，我这边（DSH 宿主）的技能目录也把
+`ai-article` 去掉了，拨回来又立刻回来 —— 这是"**这个键别家也认**"的实证（见 9.12 最后一条）。
+
+### 9.12 代价与将来债（诚实记）
+
+**先把语义边界钉死**（2026-12-07 用户原话：「作者的建议是作者的 具体咋用还是看用户的 只要 ai 别乱读取就好了」）——
+这个开关管的是「**AI 会不会自己读**」，**不是**「这个技能存不存在」。于是两条原本被记成"代价"的东西
+其实不是代价，是定义：
+
+- **「关掉后 `/` 菜单里还在、手打 `/名字` 仍可用」不是缺陷，是定义。**
+  关 = 不许 AI 自作主张；手打 = 你自己叫它，`disable-model-invocation` 这个键本来就只管前者。
+- **「分不清作者写的和你拨的」不是代价。** 作者的建议就该由用户覆盖；文件里就是一个布尔值，
+  谁写的并不重要 —— 面板上那个开关就是**用户的决定权**。这正是用户抱怨过的那件事
+  （「我想用这几个 skill 咋办」）的 GUI 解法。
+
+剩下三条是真代价：
+
+1. **技术上真的分不清** ⇒ 界面**不会**有「这是作者锁的，别动」这种提示。后果：一个你从没碰过的
+   技能也可能显示为"关"（作者写的）。hint 里会说这一句，不必再加第二个概念。
+2. **将来做技能导入/更新时，开关会丢** —— 写进 `SKILL.md` 的代价，pi-web 同样没解决
+   （`lib/skill-updates.ts` 里 grep `frontmatter|preserve|merge|overwrite` 0 命中）。
+   ⇒ 那时要么"更新前把 `disable-model-invocation` 摘出来、更新后写回"，要么接受丢。
+   **新功能开工时必须先回答这条**（否则会变成"用户升级一下技能，开关静默失效"）。
+3. **混合换行 / 无 frontmatter 的文件不改**（抛错）。这比"猜一个"安全，但用户会觉得
+   "这个技能拨不动" —— 错误信息要说到点子上（"换行不统一" / "frontmatter 不合法"）。
+4. ⭐ **跨 harness 的影响是双向的（2026-12-07 实测，这一条比原来想的更强）**：⑧ 当时说"别家看不到我们的账"
+   —— 现在反过来：**别家看得到，所以开关是共享的**。实测在面板里关掉 `ai-article` 的同一刻，
+   DSH 宿主给我的技能目录也把它去掉了，拨回来又立刻回来。
+   ⇒ 两个后果都要认：
+   - **好的**：一处关掉，statve / DSH / pi / Claude Code 全都不会自动用它（这才是"别让 AI 乱读"的完整解）；
+   - **要提醒的**：在别家（比如 Claude Code）里改的 `disable-model-invocation`，这里重启/重扫后也会变 ——
+     **面板显示的是文件的现状，不是"你在 statve 里做过什么"**。这条**记在这里**，用户文档等这批交付后一起补
+     （面板 foot 已经说明"直接改 `SKILL.md`、不另存状态"，够用户推断开关是文件级的）。

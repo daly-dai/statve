@@ -62,4 +62,14 @@ export interface SlashCommand {
 }
 
 /** 前端安全的元数据视图（不含 handler，list 的返回类型） */
-export type CommandDescriptor = Omit<SlashCommand, "handler" | "available">;
+export type CommandDescriptor = Omit<SlashCommand, "handler" | "available"> & {
+  /**
+   * 只对 `source:"skill"` 有意义：true = 这个技能的 `SKILL.md` 里写了
+   * `disable-model-invocation: true` ⇒ **AI 不会自己读它**（2026-12-07 C80 第 3 次改判）。
+   *
+   * 界面只拿它做两件事：**排到技能组最后** + **名字淡一档**。
+   * ⚠️ **不许显示成文字或角标**（用户原话：「命令面板不需要展示关 这个文案」）——
+   * 状态由配置页的开关表达，`/` 菜单只回答"我要用哪个"。
+   */
+  dormant?: boolean;
+};

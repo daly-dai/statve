@@ -24,10 +24,16 @@ export function setMcpServerEnabled(params: {
   return api("/api/config/mcp", { method: "PATCH", body: params });
 }
 
-/** PATCH /api/config/skills —— 关掉 / 打开一个技能（写我们自己的账，不动 SKILL.md） */
+/**
+ * PATCH /api/config/skills —— 开 / 关一个技能。
+ *
+ * 写的是**那个技能自己的 `SKILL.md`** 里一行 `disable-model-invocation`
+ * （2026-12-07 第 3 次改判，不再有 `skill-state.json`）。
+ * `enabled=false` ⇒ AI 不会自己读它；`/` 菜单里仍在、手打 `/名称` 仍能用。
+ */
 export function setSkillEnabled(params: {
   name: string;
   enabled: boolean;
-}): Promise<{ ok: true }> {
+}): Promise<{ ok: true; name: string; enabled: boolean; changed: boolean }> {
   return api("/api/config/skills", { method: "PATCH", body: params });
 }
