@@ -368,3 +368,42 @@ describe("versionNegotiation —— 6.9-0b 的子开关", () => {
     expect(result.problems[0].message).toMatch(/versionNegotiation/);
   });
 });
+
+// ------------------------------------------------------------------
+// P0-3：拼错的键要提示，不能静默忽略（2026-12-08 整体过一遍审出来的）
+// ------------------------------------------------------------------
+// 真实状态：人手改 JSON 时 `enabled` 写成 `enable`（少个 d）是很常见的手滑。
+// 旧行为是**静默忽略** ⇒ 按默认 `true` 处理 ⇒ 用户以为关了，其实它一直在连、
+// 一直在把工具给模型。而同一份文件里 `exposure` 写错是**明确报错**的（"不静默降级"），
+// 两种态度 —— 这里补上提示。
+describe("P0-3：不认识的字段要提示（只提示、不拒收）", () => {
+  it("`enable`（少个 d）⇒ 一条 problem 指出来，但这台**仍然加载**", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith('{"command": "npx", "args": [], "enable": false}'),
+      ),
+    );
+
+    // 仍然加载：用户可能手写了我们还不认识的扩展字段，拒收会把配置锁死
+    expect(result.servers).toHaveLength(1);
+    // 而且它按默认开启 —— 这正是"静默失效"的证据：用户以为关了
+    expect(result.servers[0].enabled).toBe(true);
+
+    const problem = result.problems.find((item) =>
+      item.message.includes("enable"),
+    );
+    expect(problem).toBeDefined();
+    expect(problem?.message).toMatch(/enabled/); // 要把正确写法说出来
+    expect(problem?.scope).toBe("server");
+  });
+
+  it("`enabled` 写对 ⇒ 没有这条提示（别把正常配置也报警）", () => {
+    const result = loadMcpConfig(
+      writeConfig(
+        configWith('{"command": "npx", "args": [], "enabled": false}'),
+      ),
+    );
+    expect(result.servers[0].enabled).toBe(false);
+    expect(result.problems).toEqual([]);
+  });
+});

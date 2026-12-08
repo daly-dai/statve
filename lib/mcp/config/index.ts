@@ -225,6 +225,18 @@ function parseServer(
   if (!isPlainObject(entry)) {
     return fail("这一项要是对象：本地进程写 command，远程服务写 url");
   }
+  // ⚠️ 不认识的字段**只提示、不拒收**（P0-3，2026-12-08）：
+  // 静默忽略是这个项目最恨的形态 —— `"enable": false`（少个 d）不报错、按默认开着，
+  // 用户以为关了，其实它一直在连、一直在把工具给模型。而同一份文件里 `exposure`
+  // 写错是明确报错的，两种态度。不拒收的理由：用户可能手写了我们还不认识的扩展字段，
+  // 拒收会把他的配置锁死。
+  for (const key of unknownKeysOf(entry)) {
+    problems.push({
+      scope: "server",
+      server: name,
+      message: unknownKeyMessage(key),
+    });
+  }
   if (entry.type === "sse") {
     // 旧的 HTTP+SSE 传输（2024-11 那版规范）。官方客户端仍有，但我们只认
     // streamable HTTP —— 明确说出来，别让人以为"接上了但没工具"。
@@ -258,6 +270,55 @@ type CommonFields = {
   description?: string;
   versionNegotiation?: "legacy" | "auto";
 };
+
+/** 认识的字段（写错时列出来，让用户自己对） */
+const KNOWN_KEYS = [
+  "command",
+  "args",
+  "env",
+  "cwd",
+  "url",
+  "headers",
+  "type",
+  "description",
+  "exposure",
+  "enabled",
+  "versionNegotiation",
+] as const;
+
+/**
+ * 手滑最常撞上的那几个。`enable` → `enabled` 是真实高频（少打一个 d），
+ * 而它的后果最坏：**静默按"开着"处理** —— 用户以为关了，其实一直在连。
+ */
+const LIKELY_TYPOS: Record<string, string> = {
+  enable: "enabled",
+  enableds: "enabled",
+  enviroment: "env",
+  environment: "env",
+  exposer: "exposure",
+  exposition: "exposure",
+  comand: "command",
+  cmd: "command",
+  header: "headers",
+  desc: "description",
+  version: "versionNegotiation",
+};
+
+/** 这一项里我们不认识的字段（纯函数；`parseServer` 只拿它拼提示） */
+function unknownKeysOf(entry: Record<string, unknown>): string[] {
+  return Object.keys(entry).filter(
+    (key) => !(KNOWN_KEYS as readonly string[]).includes(key),
+  );
+}
+
+/** 一条"有个字段我不认识"的提示：能给正确写法就给，给不出就列全集 */
+function unknownKeyMessage(key: string): string {
+  const likely = LIKELY_TYPOS[key.toLowerCase()];
+  if (likely) {
+    return `有个不认识的字段 \`${key}\`，是不是想写 \`${likely}\`？（不是的话这条可以忽略）`;
+  }
+  return `有个不认识的字段 \`${key}\`，会被忽略。认识的字段：${KNOWN_KEYS.join(" / ")}`;
+}
 
 /**
  * 读两类共有的字段。**抽出来是为了"一处只读一遍"**：分流成两个读者之后，
@@ -295,16 +356,16 @@ function readCommon(
   return common;
 }
 
-/** `readStdioFields` 的入参：四个以上一律对象传（`AGENTS.md` 第 2 条的硬规则） */
-type StdioFieldsInput = {
-  name: string;
-  entry: Record<string, unknown>;
-  /** 已校验过的 command（trim 过） */
-  command: string;
-  common: CommonFields;
-  /** 记一条问题并返回 undefined（错误只在这一处出口） */
-  fail: (message: string) => undefined;
-};
+/** `readStdioFields` 的入参：四个以上一律对象传（`AGENTS.md` 第 2 条的硬规则） */ type StdioFieldsInput =
+  {
+    name: string;
+    entry: Record<string, unknown>;
+    /** 已校验过的 command（trim 过） */
+    command: string;
+    common: CommonFields;
+    /** 记一条问题并返回 undefined（错误只在这一处出口） */
+    fail: (message: string) => undefined;
+  };
 
 /** 读 args / env / cwd —— 任一字段不对，整台作废（不半信半疑地连） */
 function readStdioFields({

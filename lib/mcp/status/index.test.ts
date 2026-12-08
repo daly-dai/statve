@@ -41,6 +41,21 @@ describe("renderMcpStatus —— 一份文字，两个读者（用户 / 模型�
     expect(rendered).toContain("/reload");
   });
 
+  it("⭐ 宿主已重载（旧快照）⇒ 不许说「还没有配置任何 server」（P0-2）", () => {
+    // 真实状态：`/reload` 或改 `mcp.json` 会重建宿主，`dispose()` 把 runtimes 清空。
+    // 手里还攥着旧宿主的那一轮去读状态就得到 `servers: []` —— 而配置文件里明明有 4 台。
+    // 空数组在这里有两种完全不同的含义，必须区分开，否则就是"对着自己的文件说假话"。
+    const rendered = renderMcpStatus({
+      servers: [],
+      problems: [],
+      configPath: CONFIG_PATH,
+      stale: true,
+    });
+
+    expect(rendered).not.toContain("还没有配置任何 server");
+    expect(rendered).toContain("宿主已重载");
+  });
+
   it("已连上：状态 + 工具数", () => {
     const rendered = renderMcpStatus({
       servers: [server()],

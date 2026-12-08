@@ -715,3 +715,76 @@ describe("waitForConnected —— 首次装配等连接落定", () => {
     }
   });
 });
+
+// ============================================================
+// P0 三条（2026-12-08「整体过一遍」审出来的）
+// ============================================================
+// ⚠️ 先记一个结论：**P0-1 是误报**。审计怀疑「超时后输掉的那条 promise 没人接、
+// 会变成未处理拒绝、能把进程带崩」，而这条用例在**一行代码都没改**的情况下就是绿的 ——
+// 因为 `Promise.race` 会给**每个**输入都挂上 handler，迟到的 reject 被它接住（静默丢弃）。
+// 留着它是**回归护栏**：哪天有人把 `Promise.race` 换成手写的"先到先得"（或不再收那条
+// promise），它会当场变红。**教训：审计报告也只算线索，动手前先用测试验一遍。**
+describe("P0-1（误报，留作护栏）：超时后输掉的那条 promise 不会变成未处理拒绝", () => {
+  it("调用超时后，迟到的 reject 被 Promise.race 接住（捕获数 = 0）", async () => {
+    // 想复现的那个场面：server 卡住 60 秒以上 ⇒ `callTimeoutMs` 到点把 ok:false 还给模型，
+    // 而远端那次调用后来还是失败了。实测：`Promise.race` 已经替我们接住了。
+    let rejectCall: ((error: Error) => void) | undefined;
+    const connection: McpConnection = {
+      async listTools() {
+        return [tool("slow")];
+      },
+      callTool() {
+        return new Promise<McpCallResult>((_resolve, reject) => {
+          rejectCall = reject;
+        });
+      },
+      close() {},
+    };
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: async () => connection,
+      callTimeoutMs: 10, // 10ms 就到点
+    });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const result = await manager.callTool("a", "slow", {});
+      expect(result.ok).toBe(false); // 超时先回来 —— 这一步是对的
+      rejectCall?.(new Error("Request timed out")); // 迟到的失败
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 50); // 给 unhandledRejection 一个触发的机会
+      });
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await manager.dispose();
+    }
+  });
+});
+
+describe("P0-2：dispose 之后不许假装「一台都没配」", () => {
+  it("dispose 之后 isDisposed() 为 true（读数据此说「宿主已重载」而不是「0 台」）", async () => {
+    // 真实状态：`/reload` 或改 `mcp.json` 会重建宿主；那一刻手里还攥着旧宿主的那一轮
+    // （正在跑）去读状态，`snapshot()` 返回 `[]` ⇒ 读数说「还没有配置任何 server」，
+    // 而文件里明明有 4 台 —— 对着自己的文件说假话。
+    const connector = createConnector();
+    connector.next([tool("t1")]);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+    });
+    try {
+      expect(manager.isDisposed()).toBe(false);
+      manager.snapshot();
+      await manager.waitForConnected(1_000);
+      await manager.dispose();
+      expect(manager.isDisposed()).toBe(true);
+    } finally {
+      await manager.dispose();
+    }
+  });
+});
