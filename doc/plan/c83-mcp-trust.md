@@ -212,3 +212,58 @@
 3. 改 `env` 一个值 ⇒ 直接重连（没有"待批准"这一档）
 4. 声明 `destructiveHint: true` 的 MCP 工具调用 ⇒ 弹框；没声明的 ⇒ 不弹框
 5. 数据根恢复原样、无残留子进程
+
+## ⑨ 后半（调用审批收窄）实施记录（2026-12-07 · 已交付）
+
+分支 `feat/c83-approval-narrowing`。这一半只改**一个判据**，但它连带改了**别处 11 处描述旧策略的注释**
+（注释写错比没注释更坏：下一个人会照着错的那份改代码）。
+
+### 9.1 代码：一个函数，从"三问"收成"一问"
+
+`app/api/chat/_pipeline/approval/index.ts`：
+
+```ts
+// 前（2026-12-03 ～ 12-07）：缺注解 ⇒ 问 / 不是只读 ⇒ 问 / 说破坏 ⇒ 问
+if (!annotations) return true;
+if (annotations.readOnlyHint !== true) return true;
+if (annotations.destructiveHint === true) return true;
+return false;
+
+// 后（4.3）：只剩一条
+return annotations?.destructiveHint === true;
+```
+
+同步纠正了描述旧策略的注释：`approval/index.ts`（文件头 / `ApprovalContext.annotations` / 函数文档）、
+`lib/tools/types.ts`、`lib/tools/index.ts`、`lib/tools/index.test.ts`、`lib/mcp/tools/index.ts`、
+`lib/mcp/tools/index.test.ts`、`lib/mcp/manager/index.ts`、`lib/mcp/manager/stdio/index.ts`、
+`app/api/chat/route.ts`、`app/api/chat/_pipeline/index.ts`。
+
+### 9.2 测试：先红后绿，红得**比预期多**
+
+先改 6 条契约用例 ⇒ `6 failed | 30 passed`。实现改完再跑却发现 **另有 9 条红** ——
+它们过去靠"缺注解就问"**蒙对了结论**（`bash` / `write_file` 的用例压根没传注解）。
+⇒ 修法不是改断言，是**让夹具贴合真实注册表**：新增 `DESTRUCTIVE` / `READ_ONLY` 两个常量，
+涉及内置工具的 9 条用例显式给注解。**这条教训值得记**：判据一改，"以前绿"不证明测试有效。
+
+### 9.3 真机（两条对照，同一台机器、`suggest` 为初始模式）
+
+| # | 场景 | 期望 | 实测 |
+|---|---|---|---|
+| A | `suggest` 模式问「东京今天天气」→ 走 `tool_search` → 调 weather | **不弹审批框**（它没声明注解；旧契约会弹） | ✅ `tool_execution_start` 2 次（`tool_search` + `mcp__weather__get_weather_summary`）、`tool_permission_request` **0 次** |
+| B | `never` 模式让它「用 bash 跑 echo hi」 | 内置 `bash` 仍**拒绝**（放宽只影响外部工具） | ✅ `bash` 执行 0 次；`tool_permission` 1 条 `action: "block"`、理由「当前审批模式为 never：需人工确认的工具直接拒绝」 |
+
+跑完审批模式已还原 `suggest`、临时会话已删。
+
+### 9.4 三条连带后果（必须记住，别当成"没变"）
+
+1. **`never` 模式对"缺注解的工具"现在是放行**（以前拒绝）。`never` 的语义一直是
+   "**需要问的**一律拒绝"，缺注解 ⇒ 不需要问 ⇒ 照常执行。这条有专门用例钉着，改动它要连"never 的定义"一起改。
+2. **注册表里没有的工具名 ⇒ allow**（以前 request）。安全性由执行侧兜：`toolRegistry.execute` 抛
+   `Tool not found`，副作用落不到。
+3. **只声明 `readOnlyHint: false`（单独出现）⇒ 不问**。4.3 的表只列了四行、没有这一行，
+   按"只有明确破坏才问"的字面推导得出。⇒ 将来想让它问，**先改 4.3 的表**，别只改代码。
+
+### 9.5 回归数字
+
+`tsc --noEmit` 0 · `eslint .` 0 · 全量单测 **86 文件 / 1225 条通过**（2 skipped；较前 +2 条净新增）·
+`git diff` 不含 `lib/agent/index.ts`（红线零改动）。

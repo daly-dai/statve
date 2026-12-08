@@ -157,3 +157,83 @@
 **后果（写进已知限制）**：不再有"独立成表"的审批史。要查「这个会话批准过什么」，去翻它目录下的 `trace.*.jsonl`，按 `tool_permission` 事件筛。
 
 **顺带**：`ApprovalOutcome` 类型从被删模块搬到 `lib/permission/approval-outcome.ts` —— 因为 `lib/toolApproval.ts` 还在用它，而 lib 不许依赖 app。
+
+---
+
+## 补记（2026-12-08）：三个模式的**现状**一页说清
+
+> 为什么写这一节：**改变过太多轮**（四档弹框 → 两档、名字白名单 → 工具自声明 → 判据再收窄、MCP 批准门删除），
+> 到 2026-12-08 用户原话：「**咱们改了好多版了 好多东西我都忘了**」。
+> ⇒ 本节是**现状快照**，不是历史。历史见下一节的时间线。
+
+### 一、它们在哪、怎么切
+
+- 页面左下角「审批 建议 / YOLO / 禁止」；接口 `GET|POST /api/chat/approval-mode`
+- 状态住 `globalThis.__approvalMode`（`lib/approvalMode.ts`）——**进程级一份、所有会话共享**，重启恢复默认
+- 默认值来自 `config.approval.mode`（`APPROVAL_MODE` 可配），默认 `suggest`
+
+### 二、判定顺序（三种模式共用同一条链）
+
+```
+① 硬性策略：写 secret / 秘密 的文件  → block（永不弹框，连问的机会都没有）
+② 越界（文件工具，PATH_TOOLS）       → 按模式：建议=弹危险框 / YOLO=block / 禁止=block
+③ 模式                              → YOLO=放行
+④ 注解判据 + never                   → never 且"需要确认"= block
+⑤ 需要确认？                         → 需要=弹框（建议模式）
+⑥ 默认                              → 放行（+ list_files 缺 path 时补 "."）
+```
+
+**"需要确认"的判据只有一条**（C83 4.3，2026-12-07 起）：`annotations.destructiveHint === true`。
+
+### 三、总表（2026-12-08 的真相）
+
+| 情况 | 建议 `suggest` | YOLO `bypass` | 禁止 `never` |
+|---|---|---|---|
+| 只读工具（`read`/`grep`/`find`/`list`/`todo`/`skill`/`web_fetch`/`web_search`/`tool_search`/`ask_user`） | 放行 | 放行 | 放行 |
+| 破坏性内置（`bash`/`write`/`edit`/`delete`/`write_note`） | **弹框** | 放行 | **拒绝** |
+| MCP 工具，server **没声明注解**（常态） | **放行** ← 2026-12-07 改的 | 放行 | **放行** ← 连带后果 |
+| MCP 工具，声明 `destructiveHint` | 弹框 | 放行 | 拒绝 |
+| 文件工具**越界**（工作空间外） | **弹危险框**：按钮是「仍要执行」+ 列绝对路径 | **拒绝** | 拒绝 |
+| 软链指向工作空间外 | 拒绝 | 拒绝 | 拒绝 |
+| 写文件名含 `secret`/`秘密` | 拒绝 | 拒绝 | 拒绝 |
+| `bash` 的命令内容 | **不分析**，一律弹框 | 放行 | 拒绝 |
+| 弹框里能选 | `Y` 允许 / `N` 拒绝（`Esc` 也算拒绝） | —（不弹） | —（不弹） |
+| 审批超时 | 默认 **5 小时**（`APPROVAL_TIMEOUT_MS`），超时=拒绝 | — | — |
+
+### 四、变更时间线（为什么变成今天这样）
+
+| 日期 | 改了什么 | 为什么 |
+|---|---|---|
+| 2026-08-26 | B1 四步：分级模式 + 四档弹框（Y 允许 / A 本会话 / P 一直 / N 拒绝）+ 审批日志 | 初版 |
+| 2026-11-11 | 删审批侧车 `approval.jsonl`（C52） | 只写不读；轨迹里的 `tool_permission` 已覆盖 |
+| 2026-11-17 | **删审批记忆**：四档 → 两档；`bash` 不再"只读命令自动放行" | 按工具名记"允许"太粗——人当时看的是那个路径/那条命令，记住的却只是名字 |
+| 2026-11-18 | （**否掉**）C65 bash「本会话允许」：实现后当天撤回 | 用户：「这个影响太大了」——bash 不参与越界判定，放行≈YOLO 的 bash 部分 |
+| 2026-12-01 | MCP 工具一律弹框（`mcp__` 前缀补丁） | 名字白名单对**运行期**出现的工具必然失效 |
+| 2026-12-03 | 删名字白名单 → 每个工具**自己声明**（`annotations`） | 同上；判据从"名字"换成"声明" |
+| 2026-12-04 | C83 前半：删「每台 MCP server 批准一次」的门 + `enabled` 开关 | 用户：「approve 这玩意一点用没有，单纯添加心智负担」 |
+| **2026-12-07** | **C83 后半：判据收窄成「只有明确声明破坏性才问」** | 用户：「只在危险动作上弹框」；MCP 工具大多不声明注解 ⇒ 每把都问 |
+| 2026-12-08 | 本节 + 更正 `lib/config` 里那段过期说明 | 用户：「改了好多版了，好多东西我都忘了」 |
+
+### 五、三个仍在的不一致 / 坑（别当成"设计"）
+
+1. **`bash` 不在越界判定里**（`lib/permission/tool-escape` 的 `PATH_TOOLS` 只有文件工具）——
+   因为命令里的路径没法静态解析。⇒ **YOLO 下 bash 事实上没有围栏**（能 `cat` 任何文件），
+   而文件工具越界仍被拒绝。**同一件事两种行为**；要不要统一是一条待拍板（见 `PLAN.md` 池子）。
+2. **`never` 对"缺注解的工具"是放行**（C83 的连带后果）。`never` 的语义一直是
+   "**需要问的**一律拒绝"，不是"拒绝一切"；缺注解 ⇒ 不需要问 ⇒ 照常执行。
+3. **模式是进程级、不是会话级**：切一次，所有会话一起变。
+
+（另：`list_files` 缺 `path` 时补 `"."` 的改写只发生在"建议"分支；`bypass`/`never` 不补 ——
+但 `list` 工具自己也会兜底默认 `"."`，所以**没有实际影响**，这里只是解释得清。）
+
+### 六、代码地图
+
+| 住哪 | 管什么 |
+|---|---|
+| `lib/approvalMode.ts` | 模式状态（`globalThis`）+ 默认值解析 |
+| `app/api/chat/_pipeline/approval/index.ts` | **判据**（纯函数 `decideToolCall`，全部决策在这一处） |
+| `app/api/chat/route.ts` 的 `handleToolApproval` | **副作用**：推 `tool_permission_request` 帧、挂起 Promise、发一次性凭据、越界获批补审计 |
+| `lib/permission/tool-escape` | 越界判定（`PATH_TOOLS` 名单 = 只有文件工具） |
+| `app/components/approval-dialog` | 弹框（两档；越界时按钮文案变「仍要执行」） |
+| `app/components/approval-mode-menu` | 三段切换器 |
+| `lib/permission/approval-outcome.ts` | `approved` / `denied` / `timeout` |

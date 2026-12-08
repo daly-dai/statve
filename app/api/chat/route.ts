@@ -292,7 +292,7 @@ async function handleToolApproval(params: {
   record: (event: AgentEvent) => void;
   /**
    * **这把工具自己声明了什么**（`RegisteredTool.annotations`）——
-   * 由 pipeline 从注册表里查好传进来。缺省 = 没声明 ⇒ 审批层要问。
+   * 由 pipeline 从注册表里查好传进来。缺省 = 没声明 ⇒ 审批层不问（C83 4.3）。
    */
   annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {

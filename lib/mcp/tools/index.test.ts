@@ -84,7 +84,7 @@ describe("createMcpTools —— 名字与参数", () => {
     expect(tools[0].annotations).toEqual({ readOnlyHint: true });
   });
 
-  it("server 没声明 ⇒ 工具上**没有**这个字段（缺注解 = 审批层要问）", () => {
+  it("server 没声明 ⇒ 工具上**没有**这个字段（缺注解 = 审批层不问，C83 4.3）", () => {
     const { callTool } = recorder();
     const { tools } = createMcpTools({
       servers: [runtime("fs", [remote("write_file")])],

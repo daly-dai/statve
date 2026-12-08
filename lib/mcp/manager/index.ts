@@ -60,7 +60,7 @@ export type RemoteTool = {
   inputSchema: unknown;
   /**
    * server 声明的注解（`readOnlyHint` 等，含义同 MCP 规范）。
-   * **缺省 = 什么都别说** ⇒ 审批层按"可能要问"处理（决策 10：缺注解就问）。
+   * **缺省 = 什么都别说** ⇒ 审批层按「没说自己危险 ⇒ 不问」处理（C83 4.3，2026-12-07）。
    */
   annotations?: ToolAnnotations;
 };

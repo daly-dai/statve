@@ -235,7 +235,7 @@ function textOf(content: unknown): string {
  * 只挑我们认识的四个布尔（`title` 之类与审批无关，不带）。
  *
  * ⚠️ **不要在这里补默认值**：server 没声明 = "它没说" ⇒ 交给审批层按
- * 「缺注解就问」处理。在这里填 `readOnlyHint: false` 会把"不知道"说成
+ * 「没说自己危险 ⇒ 不问」处理（C83 4.3）。在这里填 `readOnlyHint: false` 会把"不知道"说成
  * "它自己承认会改环境" —— 两句话不一样，而用户看到的是后者。
  */
 function readAnnotations(raw: {

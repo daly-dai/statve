@@ -60,7 +60,8 @@ export class ToolRegistry {
 
   /**
    * 查一把工具的**自我声明**（审批层用，见 `lib/tools/types.ts` 的 `ToolAnnotations`）。
-   * 返回 `undefined` = 这个工具不在注册表里 / 没声明 ⇒ **审批层要问人**。
+   * 返回 `undefined` = 这个工具不在注册表里 / 没声明 ⇒ **审批层不问**
+   * （C83 4.3：只有明确声明破坏性才问；不在注册表的工具执行时会 `Tool not found`）。
    *
    * ⚠️ 为什么审批不在这里做：引擎只收 `beforeToolCall` 的决策结果（见
    * `_pipeline/approval`），注册表只管"回答这把工具声明了什么"——

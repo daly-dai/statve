@@ -141,7 +141,7 @@ function buildTool(input: {
     description: describe(server, remote),
     parameters: toParameters(remote.inputSchema),
     // 注解**原样带上去**（server 声明什么就是什么）：审批层靠它判"要不要问人"。
-    // 没声明就**不带这个字段** ⇒ 审批层按"缺注解就问"处理（决策 10），
+    // 没声明就**不带这个字段** ⇒ 审批层按「没说自己危险 ⇒ 不问」处理（C83 4.3），
     // 不在这一层替它编一个默认值。
     ...(remote.annotations ? { annotations: remote.annotations } : {}),
 
