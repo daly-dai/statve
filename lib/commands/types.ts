@@ -8,6 +8,7 @@
 
 import type { JsonlSessionStore } from "@/lib/session";
 import type { TeachingModel } from "@/lib/model";
+import type { NoticeMessage } from "@/lib/types";
 
 /** 命令来源分类（统一入口预留：未来 skill 进面板） */
 export type CommandSource = "builtin" | "skill";
@@ -19,7 +20,15 @@ export type CommandSource = "builtin" | "skill";
  */
 export type CommandResult =
   | { kind: "success"; text?: string; sourceEventSeq?: number }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  /**
+   * 命令的结果要**以一条系统播报的形式进对话流**（C85，2026-12-08）。
+   *
+   * 为什么不是一个新命令类型：`/mcp` 只是"结果的呈现方式"变了 —— 它仍然是一条命令、
+   * 仍然不走模型。路由看到 `notice` 就把它**落盘成一条 `notice` 消息**，
+   * 前端刷新历史后按消息渲染（不再走底部横幅）。
+   */
+  | { kind: "notice"; noticeKind: NoticeMessage["kind"]; text: string };
 
 /** 命令执行时可用到的服务端能力（app 层组装时注入；前端命令不用即可） */
 export interface CommandApi {

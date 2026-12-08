@@ -308,11 +308,14 @@ export const useRunStore = create<RunStore>()((set, get) => ({
             stats: history.stats,
             todos: history.todos ?? [],
             contextPressure: history.contextPressure,
-            feedback: changed ? "" : (result.text ?? ""),
+            // notice 类结果的"反馈"就是**那条消息本身**（C85）——
+            // 再往底部横幅塞一份就是同一个东西出现两次。
+            feedback:
+              changed || result.kind === "notice" ? "" : (result.text ?? ""),
           }),
         );
       });
-      return result.kind === "success";
+      return result.kind !== "error";
     } catch (e) {
       const msg = (e as Error).message;
       set((state) => {

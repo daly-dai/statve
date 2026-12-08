@@ -69,8 +69,12 @@ type CommandResult = ReturnType<SlashCommand["handler"]>;
  */
 function list(host: McpCommandHost): CommandResult {
   const request = host.toolsForRequest([]);
+  // ⚠️ 产物是一条 **notice**（C85，2026-12-08）：它会作为一条消息落进会话，
+  // 因为它内容长、要能回看、还要能换行显示 —— 底部那条 12.5px 的横幅装不下。
+  // 内容仍然是 `renderMcpStatus` 的那一份（与模型的 `mcp_status` 同源）。
   return {
-    kind: "success",
+    kind: "notice",
+    noticeKind: "mcp-status",
     text: renderMcpStatus({
       servers: request.servers,
       problems: request.problems,

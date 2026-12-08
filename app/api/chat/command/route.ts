@@ -17,6 +17,7 @@ import { createCommands } from "../_pipeline/commands";
 import { createSessionStore } from "../_pipeline/context";
 import { selectModelSafe } from "../_pipeline/model";
 import { parseSlashName } from "@/lib/commands/parse";
+import { createNoticeMessage } from "@/lib/message";
 
 export const runtime = "nodejs";
 
@@ -86,6 +87,14 @@ export async function POST(req: NextRequest) {
     console.log(`[command/done] ${line} → ${error}`);
     return NextResponse.json({ error }, { status: 400 });
   }
+  // notice 类结果要**落进会话**（C85）：它是"给人看的一条消息"，不是横幅文案。
+  // ⚠️ 落盘之后前端会重新拉历史（和 /compact 同一条路），所以顺序必须是先写再返回。
+  if (result.kind === "notice") {
+    await store.appendMessage(
+      createNoticeMessage(result.noticeKind, result.text, Date.now()),
+    );
+  }
+
   console.log(`[command/done] ${line} → ${result.kind}`);
   return NextResponse.json({ result });
 }

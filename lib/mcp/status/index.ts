@@ -95,16 +95,57 @@ export function renderMcpStatus(input: McpStatusInput): string {
 
   // 关掉的那些**照样列出来**：少列一台会让这里答"0 台（还没有配置任何 server）"，
   // 而配置文件里明明有一台 —— 对着自己的文件说假话是这项目最恨的失败形态。
-  const on = servers.filter((server) => server.enabled);
+  // 2026-12-08（C85）：按状态**分组**。等长列表在 4 台以上就读不动了，
+  // 而用户真正想先知道的是"哪几台能用"。
+  // ⚠️ **"正在连" 不是 "连不上"**（用户当场指出）：前者是正常路径上的一瞬间
+  // （每次启动都会经过），后者才需要人去查配置。混在一起 = 每次开机都像出了故障。
+  const enabledServers = servers.filter((server) => server.enabled);
+  const connected = enabledServers.filter((server) => server.state === "ready");
+  const connecting = enabledServers.filter(
+    (server) => server.state === "idle" || server.state === "connecting",
+  );
+  const broken = enabledServers.filter(
+    (server) =>
+      server.state !== "ready" &&
+      server.state !== "idle" &&
+      server.state !== "connecting",
+  );
   const disabled = servers.filter((server) => !server.enabled);
+
   const lines = [
     ...stale,
-    `MCP：${servers.length} 台（启用 ${on.length}${
-      disabled.length > 0 ? ` / 已关闭 ${disabled.length}` : ""
-    }）`,
-    "",
-    ...servers.map(describeServer),
+    `MCP：${servers.length} 台（${summaryOf({
+      connected,
+      connecting,
+      broken,
+      disabled,
+    })}）`,
   ];
+
+  if (connected.length > 0) {
+    lines.push(
+      "",
+      "已连接",
+      ...connected.map((server) => describeServer(server)),
+    );
+  }
+  if (connecting.length > 0) {
+    lines.push(
+      "",
+      "正在连接",
+      ...connecting.map((server) => describeServer(server)),
+    );
+  }
+  if (broken.length > 0) {
+    lines.push("", "连不上", ...broken.map((server) => describeServer(server)));
+  }
+  if (disabled.length > 0) {
+    lines.push(
+      "",
+      "已关闭",
+      ...disabled.map((server) => describeServer(server)),
+    );
+  }
 
   if (problems.length > 0) {
     lines.push("", `配置问题 ${problems.length} 条：`);
@@ -117,13 +158,50 @@ export function renderMcpStatus(input: McpStatusInput): string {
   return lines.join("\n");
 }
 
-/** 一台一行：名字 · 状态 · 工具数 */
+/** 概览那句话：只列数量不为 0 的那几档（"连不上 0" 是噪音） */
+function summaryOf(groups: {
+  connected: readonly McpServerReadout[];
+  connecting: readonly McpServerReadout[];
+  broken: readonly McpServerReadout[];
+  disabled: readonly McpServerReadout[];
+}): string {
+  const parts: string[] = [`已连接 ${groups.connected.length}`];
+  if (groups.connecting.length > 0) {
+    parts.push(`正在连接 ${groups.connecting.length}`);
+  }
+  if (groups.broken.length > 0) parts.push(`连不上 ${groups.broken.length}`);
+  if (groups.disabled.length > 0) {
+    parts.push(`已关闭 ${groups.disabled.length}`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * 一台 server 两行：
+ *
+ * ```
+ *   deepwiki · 3 把工具
+ *     DeepWiki：GitHub 仓库的 AI 文档问答
+ * ```
+ *
+ * 为什么拆两行（2026-12-08 · C85 v2）：描述很长，和名字挤一行会让每台都占满整行宽度、
+ * 密度比正文还高；而它只是「这台是干什么的」的提示，正文在配置页。
+ * ⚠️ 缩进是**约定**：2 空格 = 一台的名字行，4 空格 = 它的描述/原因。
+ * 卡片（`notice-card`）就靠这个分层，**不去解析 ` · ` 分隔符**（描述里可能也有）。
+ */
 function describeServer(server: McpServerReadout): string {
+  const desc = server.description ? `\n    ${server.description}` : "";
+
   // 关掉的**先**判：它的 state 是 `stopped`，照抄会说成"已停用"，但用户要的是
   // "是我关的、在哪打开"这句话
   if (!server.enabled) {
-    return `  ⏸ ${server.name}：在配置里关掉了（enabled: false）· 不连接 ← 要用就在配置弹框里打开它`;
+    return `  ${server.name} · 已关闭${desc}\n    在配置里关掉了 —— 要用就在配置弹框里打开它`;
   }
+
+  if (server.state === "ready") {
+    return `  ${server.name} · ${server.toolCount} 把工具${desc}`;
+  }
+
   // ⚠️ `idle` 在这里的含义是"刚被踢了一脚、连接还没开始翻页"（`/mcp` 自己就
   // 踢了它一脚，见 manager.snapshot）。直接照抄状态词会说成"还没开始连"，
   // 用户刚打开开关看到这句会以为没生效 —— 说"准备连接中"才是实情。
@@ -131,9 +209,8 @@ function describeServer(server: McpServerReadout): string {
     server.state === "idle"
       ? "准备连接中（再敲一次看进展）"
       : describeState(server.state);
-  const tools = `${server.toolCount} 把工具`;
-  const error = server.lastError ? ` · ${server.lastError}` : "";
-  return `  ${server.state === "ready" ? "✅" : "…"} ${server.name}：${state} · ${tools}${error}`;
+  const error = server.lastError ? `\n    上次失败：${server.lastError}` : "";
+  return `  ${server.name} · ${state}${desc}${error}`;
 }
 
 /** 问题出在哪：配置文件级 / 某一台（两种 problem 形状不同，收窄在这里） */
