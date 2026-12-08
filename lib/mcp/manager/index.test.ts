@@ -680,4 +680,38 @@ describe("waitForConnected —— 首次装配等连接落定", () => {
       await manager.dispose();
     }
   });
+
+  it("⭐ 已经有一台 ready ⇒ **一秒都不等**（D16：不再为最慢的那台垫时间）", async () => {
+    // 真机场景（2026-12-08）：deepwiki / parallel 早就 ready，只有 weather 的
+    // `npx` 冷启动要几十秒 —— 于是**每条消息**都被它一个人拖住 20 秒。
+    const connector = createConnector();
+    connector.next([tool("t1")]);
+    const gate = deferred();
+    const manager = createMcpManager({
+      servers: [server("fast"), server("slow")],
+      connect: async (config) => {
+        if (config.name === "slow") await gate.promise;
+        return connector.connect();
+      },
+    });
+    try {
+      manager.snapshot(); // 踢一脚（不等）
+      const deadline = Date.now() + 1_000;
+      while (manager.snapshot()[0].state !== "ready" && Date.now() < deadline) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10);
+        });
+      }
+      expect(manager.snapshot()[0].state).toBe("ready");
+      expect(manager.snapshot()[1].state).toBe("connecting");
+
+      const started = Date.now();
+      await manager.waitForConnected(5_000); // 上限给足 5s
+      // 关键：立刻返回，而不是陪着 slow 等满 5s
+      expect(Date.now() - started).toBeLessThan(500);
+    } finally {
+      gate.resolve(); // 放行在飞的连接，别让 dispose 等它
+      await manager.dispose();
+    }
+  });
 });
