@@ -20,6 +20,7 @@
 
 import { Markdown } from "../../markdown";
 import { AnswerActions } from "./answer-actions";
+import { NoticeCard } from "./notice-card";
 import { ProcessGroup } from "./process-group";
 import { formatElapsed, type TranscriptTurn } from "../../lib/transcript";
 import { useElapsed } from "../../lib/use-elapsed";
@@ -60,6 +61,14 @@ export function Transcript({
         // 格式与进行中的计时器**同一个函数**（用户 2026-11-18 定：一屏里不许有两种写法）
         const durationLabel =
           turn.durationMs === undefined ? "" : formatElapsed(turn.durationMs);
+        // 系统播报（C85）：整条卡片，不是普通回合 —— 它没有"提问 / 过程 / 回答"三段结构
+        if (turn.notice) {
+          return (
+            <section key={turn.index} className={styles.turn}>
+              <NoticeCard notice={turn.notice} at={turn.at} />
+            </section>
+          );
+        }
         return (
           <section
             key={turn.index}
