@@ -37,6 +37,12 @@ function ctx(overrides: Partial<ApprovalContext> = {}): ApprovalContext {
   };
 }
 
+// ⭐ 2026-12-07（C83 4.3）之后，涉及内置工具的用例**必须显式给注解**：
+// 判据只看"工具自己说了什么"，不给注解 = 在测一个"什么都没声明的工具"，
+// 而不再是内置工具（真实注册表里 `write` / `edit` / `bash` 都带 `destructiveHint`）。
+const DESTRUCTIVE = { destructiveHint: true } as const;
+const READ_ONLY = { readOnlyHint: true } as const;
+
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "statve-approval-"));
   WORKSPACE = join(base, "ws");
@@ -71,7 +77,10 @@ describe("decideToolCall —— secret/秘密 硬拦截", () => {
   it("write_file 普通文件名 → 不拦截（走后续判定 → request）", () => {
     // 收紧：断言精确到 request（需要弹框），而不是"不是 block"——
     // not.toBe("block") 会把误 allow 也放行，测不出"走了后续判定"
-    const r = decideToolCall(call("write_file", { path: "notes.md" }), ctx());
+    const r = decideToolCall(
+      call("write_file", { path: "notes.md" }),
+      ctx({ annotations: DESTRUCTIVE }),
+    );
     expect(r.action).toBe("request");
   });
 });
@@ -87,7 +96,7 @@ describe("decideToolCall —— 分级模式", () => {
   it("never 模式 + 需确认工具 → block", () => {
     const r = decideToolCall(
       call("write_file", { path: "x.ts" }),
-      ctx({ getApprovalMode: () => "never" }),
+      ctx({ getApprovalMode: () => "never", annotations: DESTRUCTIVE }),
     );
     expect(r.action).toBe("block");
   });
@@ -97,7 +106,7 @@ describe("decideToolCall —— 分级模式", () => {
       call("read_file", { path: "x.ts" }),
       ctx({
         getApprovalMode: () => "never",
-        annotations: { readOnlyHint: true },
+        annotations: READ_ONLY,
       }),
     );
     expect(r.action).toBe("allow");
@@ -115,9 +124,12 @@ describe("decideToolCall —— bash 不再做静态分析", () => {
     "Get-Content $env:USERPROFILE\\.ssh\\id_rsa", // 只读，但路径在根外（旧实现的洞）
     "cat ../secrets.txt", // 只读，但越界
   ])("suggest 模式下一律 request：%s", (command) => {
-    expect(decideToolCall(call("bash", { command }), ctx()).action).toBe(
-      "request",
-    );
+    expect(
+      decideToolCall(
+        call("bash", { command }),
+        ctx({ annotations: DESTRUCTIVE }),
+      ).action,
+    ).toBe("request");
   });
 
   it("对照：bypass 下 bash 仍然放行（模式是唯一的「别再问」开关）", () => {
@@ -133,7 +145,7 @@ describe("decideToolCall —— bash 不再做静态分析", () => {
     expect(
       decideToolCall(
         call("bash", { command: "git status" }),
-        ctx({ getApprovalMode: () => "never" }),
+        ctx({ getApprovalMode: () => "never", annotations: DESTRUCTIVE }),
       ).action,
     ).toBe("block");
   });
@@ -142,21 +154,47 @@ describe("decideToolCall —— bash 不再做静态分析", () => {
 // ============================================================
 // 工具自我声明（E5 · 2026-12-03）：审批不再看名字，只看工具自己说了什么
 // ============================================================
-// 以前这里钉的是「`mcp__` 前缀 ⇒ 一律弹框」（名字白名单 + 前缀补丁）。
-// 现在判据换成 `RegisteredTool.annotations`：
-//   · **缺注解 ⇒ 问**（决策 10）—— MCP server 没声明时就是这个形状
-//   · 明确"只读且非破坏" ⇒ 放行（这是这次新获得的能力）
-//   · 其余（含自相矛盾：说只读又说会破坏）⇒ 问
+// 判据的**两次**变化，别混淆：
+//   · 2026-12-03（E5）：从"名字白名单 + `mcp__` 前缀补丁"换成"工具自己的注解"。
+//     当时定的是 **缺注解 ⇒ 问** —— 宁可多弹一次框，也不许动态来源的工具滑到兜底放行。
+//   · 2026-12-07（C83 后半，4.3）：**反转成「只有明确声明破坏性才问」**。
+//     理由：MCP 工具绝大多数不声明注解，每把都问等于"接一台 server 就弹到怀疑人生"；
+//     用户拍板「只在危险动作上弹框」。代价是没声明注解的**远端**工具静默执行（4.7 认这个取舍）。
+//   ⇒ 内置工具**不受影响**：14 把都声明了自己是什么（`lib/tools/index.test.ts` 有笼子守着）。
 describe("decideToolCall —— 工具声明（annotations）决定要不要问", () => {
-  it("缺注解 ⇒ request（MCP server 没声明时就是这种）", () => {
-    // 真实状态：接上任何一个 server，它的写操作工具就长这样
-    // （github 的 create_issue、filesystem 的 write_file……）。
-    expect(
-      decideToolCall(call("mcp__github__create_issue"), ctx()).action,
-    ).toBe("request");
+  // ⑧-5 的四条组合，一条用例一列，改动时一眼能看出规则被谁破了
+  it("⑧-5 四种组合：只读不问 / 明确破坏问 / 缺注解不问 / 自相矛盾问", () => {
+    const combos = [
+      { annotations: { readOnlyHint: true }, expected: "allow" },
+      { annotations: { destructiveHint: true }, expected: "request" },
+      { annotations: undefined, expected: "allow" },
+      {
+        annotations: { readOnlyHint: true, destructiveHint: true },
+        expected: "request",
+      },
+    ] as const;
+
+    for (const combo of combos) {
+      const c = ctx(
+        combo.annotations ? { annotations: combo.annotations } : {},
+      );
+      expect(
+        decideToolCall(call("mcp__x__do"), c).action,
+        JSON.stringify(combo.annotations),
+      ).toBe(combo.expected);
+    }
   });
 
-  it("⭐ 远端声明「只读且非破坏」 ⇒ allow（以前做不到：一切按前缀全问）", () => {
+  it("缺注解 ⇒ allow（C83 4.3 的取舍：MCP server 没声明时就是这种）", () => {
+    // 2026-12-03 的旧契约是"缺注解就问"（怕 12-01 那个洞）。现在它是**有意的放宽**：
+    // 那类工具在今天的生态里是绝大多数，全问等于把 deferred 档的便利吃掉。
+    // 缓解不在审批层，在可见性：`/mcp` 要标出"该 server 没声明任何注解"（C83 4.7）。
+    expect(
+      decideToolCall(call("mcp__github__create_issue"), ctx()).action,
+    ).toBe("allow");
+  });
+
+  it("⭐ 远端声明「只读」 ⇒ allow（E5 起就有的能力）", () => {
     const c = ctx({ annotations: { readOnlyHint: true } });
     expect(decideToolCall(call("mcp__fs__read_file"), c).action).toBe("allow");
   });
@@ -170,18 +208,29 @@ describe("decideToolCall —— 工具声明（annotations）决定要不要问"
     );
   });
 
-  it("声明了但没声明只读 ⇒ request（`destructiveHint:false` 不等于只读）", () => {
+  it("声明了「不破坏」但没说只读 ⇒ allow（判据只看 destructiveHint）", () => {
+    // 旧契约下这条是 request（"没声明只读"也算不知道）。C83 4.3 之后，
+    // "不知道它是不是只读"不再是问人的理由 —— 只有"它说它会破坏"才是。
     const c = ctx({ annotations: { destructiveHint: false } });
-    expect(decideToolCall(call("mcp__x__do"), c).action).toBe("request");
+    expect(decideToolCall(call("mcp__x__do"), c).action).toBe("allow");
   });
 
-  it("never 模式 + 缺注解 ⇒ block（MCP 不是 never 的例外）", () => {
+  it("只声明 readOnlyHint: false（单独出现）⇒ allow（同上的字面推导）", () => {
+    // 4.3 的表只列了四行，没有这一行。按"只有明确破坏才问"的字面推导 ⇒ 不问。
+    // ⚠️ 将来想让它问，先改 4.3 的表，别只改代码。
+    const c = ctx({ annotations: { readOnlyHint: false } });
+    expect(decideToolCall(call("mcp__x__write"), c).action).toBe("allow");
+  });
+
+  it("never 模式 + 缺注解 ⇒ allow（它本来就不需要确认，never 只拒「需确认的」）", () => {
+    // ⚠️ 这是 C83 4.3 的连带后果，专门留一条：never 的意思从来是
+    // "需要问的一律拒绝"，不是"拒绝一切"。缺注解 ⇒ 不需要问 ⇒ 照常执行。
     expect(
       decideToolCall(
         call("mcp__github__create_issue"),
         ctx({ getApprovalMode: () => "never" }),
       ).action,
-    ).toBe("block");
+    ).toBe("allow");
   });
 
   it("bypass（YOLO）+ 缺注解 ⇒ allow（模式是唯一的「别再问」开关）", () => {
@@ -193,9 +242,10 @@ describe("decideToolCall —— 工具声明（annotations）决定要不要问"
     ).toBe("allow");
   });
 
-  it("注册表里没有的工具名 ⇒ 也 request（动态来源不许兜底放行）", () => {
-    // 这是那次洞的**本形**：名字随便起一个、注解也没有 —— 以前滑到兜底 allow。
-    expect(decideToolCall(call("create_issue"), ctx()).action).toBe("request");
+  it("注册表里没有的工具名 ⇒ allow（执行侧会 Tool not found，落不到副作用）", () => {
+    // 旧契约下这里是 request（"动态来源不许兜底放行"）。现在 allow 是安全的：
+    // 工具不在注册表 ⇒ `toolRegistry.execute` 抛错 ⇒ 模型收到 isError，什么也没发生。
+    expect(decideToolCall(call("create_issue"), ctx()).action).toBe("allow");
   });
 });
 
@@ -278,7 +328,7 @@ describe("decideToolCall —— 越界（人写在外面的路径）", () => {
   it("界内不受影响：写工作区内的文件仍走普通确认（无 danger）", () => {
     const decision = decideToolCall(
       call("write_file", { path: "notes/a.md" }),
-      ctx(),
+      ctx({ annotations: DESTRUCTIVE }),
     );
     expect(decision.action).toBe("request");
     if (decision.action !== "request") return;

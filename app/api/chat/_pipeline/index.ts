@@ -202,7 +202,7 @@ export async function runPipeline(params: RunPipelineParams) {
     maxTurns: config.agent.maxTurns,
     // 工具调用前审批钩子。
     // ⚠️ 包一层：引擎只给 `call`，这里补上"这把工具声明了什么"（查注册表）。
-    //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按"要问"处理。
+    //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按「不问」处理（C83 4.3）。
     beforeToolCall: (call) =>
       params.beforeToolCall({
         call,

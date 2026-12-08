@@ -28,11 +28,13 @@
 //   以前 `TOOLS_NEEDING_CONFIRM` 写死五个名字、外加一个 `isMcpToolName()`
 //   前缀补丁 —— 那条补丁存在的唯一原因是"静态名单对**动态来源**的工具必然失效"
 //   （MCP 工具名是运行期从 `tools/list` 来的）。现在改成**每个工具自己声明**
-//   （`RegisteredTool.annotations`，语义抄 pi 的 tool annotations），审批层只读声明：
-//     · 缺声明 ⇒ **问**（决策 10：缺注解就问）
-//     · 明确 `readOnlyHint: true` 且非破坏 ⇒ 放行
-//     · 其余（含远端声明"可能破坏"）⇒ 问
-//   ⇒ 判据从"名字对不对得上表"变成"这个工具自己说了什么"，前缀补丁随之删除。
+//   （`RegisteredTool.annotations`，语义抄 pi 的 tool annotations），审批层只读声明。
+//
+// ⭐ 2026-12-07（C83 后半）：**判据再收窄一次** —— 从「缺注解就问」改成
+//   「**只有明确声明破坏性才问**」（详案 4.3）。当前的三条：
+//     · `destructiveHint: true` ⇒ 问
+//     · 其余（只读 / 没声明 / 只声明"不破坏"）⇒ 放行
+//   ⇒ 判据从"名字对不对得上表"变成"这个工具自己说了什么"，再变成"它有没有说自己危险"。
 
 import { classifyEscape } from "@/lib/permission/tool-escape";
 import type { ToolAnnotations } from "@/lib/tools/types";
@@ -65,26 +67,29 @@ export type ApprovalContext = {
   getApprovalMode: () => "suggest" | "bypass" | "never";
   /**
    * **这次调用的工具**声明了什么（`RegisteredTool.annotations`）。
-   * `undefined` = 没声明 / 注册表里没有这把工具 ⇒ 按"要问"处理。
+   * `undefined` = 没声明 / 注册表里没有这把工具。**两种都不问**（C83 4.3）：
+   * 没声明 = 没说自己危险；注册表里没有的，执行时也一定会 `Tool not found`。
    */
   annotations?: ToolAnnotations;
 };
 
 /**
- * 要不要问人。判据只有一条：**这个工具自己说的**。
+ * 要不要问人。判据只有一条：**它有没有明确说"我会搞破坏"**（C83 4.3，2026-12-07）。
  *
- *   · 没声明 ⇒ 问（"缺注解就问"——决策 10）
- *   · 声明只读、且没声明破坏性 ⇒ 放行
- *   · 其余一律问（包括"声明只读但又说会破坏"这种自相矛盾的，按最坏算）
+ *   · `destructiveHint: true` ⇒ **问**（含"说只读又说破坏"这种自相矛盾的 —— 按最坏算）
+ *   · 其余一律**不问**：只读、没声明、只声明"不破坏"，都不问
  *
- * ⚠️ 为什么不用名字表：动态来源的工具（MCP）名字是运行期的，表里永远没有它 ——
- * 那正是 2026-12-01 那个洞的形状（详见文件头）。
+ * ⚠️ 这条在 2026-12-03 是反过来的（「缺注解就问」）—— 当时的理由是"宁可多弹一次，
+ * 也不许动态来源的工具滑到兜底放行"。2026-12-07 用户拍板收窄成「只在危险动作上弹框」：
+ * MCP 工具**绝大多数不声明注解**，每把都问等于把 deferred 档的便利吃掉，接一台 server 就弹到怀疑人生。
+ *
+ * 代价照认（`c83-mcp-trust.md` 4.7）：**没声明注解的远端工具会静默执行**。
+ * 缓解不在审批层，在可见性 —— `/mcp` 要标出"该 server 没声明任何注解"，让用户知道自己在信谁。
+ * 内置工具**不受影响**：14 把都声明了自己是什么，`lib/tools/index.test.ts` 有一条笼子盯着，
+ * 将来谁新增工具忘了写注解，那条测试会红（而不是悄悄变成静默放行）。
  */
 function needsHumanConfirm(annotations: ToolAnnotations | undefined): boolean {
-  if (!annotations) return true;
-  if (annotations.readOnlyHint !== true) return true;
-  if (annotations.destructiveHint === true) return true;
-  return false;
+  return annotations?.destructiveHint === true;
 }
 
 /**

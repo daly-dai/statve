@@ -177,10 +177,13 @@ export const config = {
   approval: {
     /** 超时兜底：默认 5 小时（前端不展示时间，用户不该有催促感） */
     timeoutMs: num("APPROVAL_TIMEOUT_MS", 5 * 60 * 60 * 1000),
-    /** 审批模式（B1-② 分级，抄 CodeWhale approval_mode）：
-     *  suggest 默认——只读命令静态分析放行 + 写操作弹框
-     *  bypass（YOLO）——除硬性策略外全部放行（调试/教学演示）
-     *  never——需确认的工具直接拒绝（演示安全边界）
+    /** 审批模式默认值（运行时可在页面上切，见 `lib/approvalMode.ts`）。
+     *  ⚠️ 2026-12-08 更正：下面的说明按**今天**的行为写（旧说明已过期）——
+     *  suggest：「**只有明确声明破坏性的工具**才弹框」+ 越界弹危险框；
+     *           bash 不再做"只读命令分析"（2026-11-17 删），一律弹框；
+     *  bypass（YOLO）：除**硬性策略**（secret 文件名）与**越界**（文件工具）外全部放行；
+     *  never：需要确认的（= 声明破坏性的）直接拒绝。
+     *  ⚠️ bash **不参与越界判定** ⇒ YOLO 下 bash 事实上没有围栏，见 `doc/plan/b1-approval.md` 补记。
      *  APPROVAL_MODE 环境变量覆盖 */
     mode: env("APPROVAL_MODE", "suggest"),
   },

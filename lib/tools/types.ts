@@ -50,12 +50,13 @@ export type ToolExecutor = (
  * 语义与 MCP 规范的 tool annotations 一致）。
  *
  * ⚠️ **这些是"作者说的"，不是我们验证过的**（pi 文档原话 "not verified"）。
- * 判据只有一条：**缺声明就当"可能要问"** —— 不许因为"看起来无害"就放行。
+ * 判据（C83 4.3，2026-12-07 起）：**只有明确 `destructiveHint: true` 才问人**；
+ * 缺声明 = 没说自己危险 ⇒ 不问（这是用户拍的取舍，代价与缓解见 `c83-mcp-trust.md` 4.7）。
  */
 export type ToolAnnotations = {
-  /** 不改环境（只读）。**只有明确 `true` 才放行** */
+  /** 不改环境（只读）。今天**不再决定要不要问人**，只作语义说明（判据看 `destructiveHint`） */
   readOnlyHint?: boolean;
-  /** 可能删除/覆盖数据（只在非只读时有意义） */
+  /** 可能删除/覆盖数据 ⇒ **唯一**决定"要不要问人"的字段 */
   destructiveHint?: boolean;
   /** 同样参数重复调用不再产生新效果 */
   idempotentHint?: boolean;
