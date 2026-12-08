@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { McpWarmUp } from "./components/mcp-warm-up";
 import "./globals.css";
 
 // 字体策略（2026-08-26 从 next/font/google 改为系统字体栈）：
@@ -19,7 +20,11 @@ export default function RootLayout({
 }) {
   return (
     <html lang="zh-CN">
-      <body>{children}</body>
+      <body>
+        {/* MCP 预热：页面一加载就开始连（D16）。不渲染任何东西。 */}
+        <McpWarmUp />
+        {children}
+      </body>
     </html>
   );
 }

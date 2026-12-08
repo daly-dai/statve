@@ -1,9 +1,10 @@
 // ============================================================
-// lib/mcp/prompt/index.test.ts —— 提示词里的 MCP 那一节
+// lib/mcp/prompt/index.test.ts —— 提示词里的 MCP 那两节
 // ============================================================
-// 两条最要紧的断言：
-//   ① **没有可用的 server ⇒ 返回空串**（提示词与没接 MCP 时逐字节相同 ⇒ 不废缓存）
-//   ② 有上限（每行 250 / 整节 4096）—— 外部描述不该能把提示词吃光
+// 三条最要紧的断言：
+//   ① **什么都没配 ⇒ 空串**（提示词与没接 MCP 时逐字节相同 ⇒ 不废缓存）
+//   ② **没连上的那台必须出现**（D12：真机上它被过滤掉，模型就装作没这回事）
+//   ③ 有上限（每行 250 / 整节 4096）—— 外部描述不该能把提示词吃光
 // ============================================================
 
 import { describe, expect, it } from "vitest";
@@ -14,12 +15,35 @@ describe("renderMcpServersSection", () => {
     expect(renderMcpServersSection([])).toBe("");
   });
 
-  it("server 都还没连上（0 把）⇒ 也当没有（不给模型一个搜不到东西的名单）", () => {
-    expect(
-      renderMcpServersSection([
-        { name: "fs", state: "connecting", toolCount: 0 },
-      ]),
-    ).toBe("");
+  it("⭐ server 还没连上（0 把）⇒ **列进「还没连上」那一节**（2026-12-08 D12 改判）", () => {
+    // 改判前这里是 `toBe("")`，理由是"不给模型一个搜不到东西的名单"。
+    // 真机推翻了它（会话 s_2026-12-08T07-35-38-969Z_oe4h6j）：`weather` 还在连 ⇒ 被过滤掉
+    // ⇒ 模型**根本不知道有这台**，于是拿网页把天气答得很漂亮、一个字不提 MCP。
+    // 现在的话术是"说出来，让用户决定"。
+    const section = renderMcpServersSection([
+      { name: "fs", state: "connecting", toolCount: 0 },
+    ]);
+    expect(section).toContain("## 还没连上的 MCP server");
+    expect(section).toContain("- fs（正在连接）");
+    expect(section).not.toContain("## 可用的 MCP server");
+  });
+
+  it("连不上（backoff）⇒ 状态词说「连不上，正在自动重试」，不猜原因", () => {
+    const section = renderMcpServersSection([
+      { name: "fs", state: "backoff", toolCount: 0 },
+    ]);
+    expect(section).toContain("- fs（连不上，正在自动重试）");
+  });
+
+  it("两节同时出现时，「可用」在前、「还没连上」在后", () => {
+    const section = renderMcpServersSection([
+      { name: "slow", state: "connecting", toolCount: 0 },
+      { name: "fs", state: "ready", toolCount: 3 },
+    ]);
+    expect(section.indexOf("## 可用的 MCP server")).toBeGreaterThanOrEqual(0);
+    expect(section.indexOf("## 还没连上的 MCP server")).toBeGreaterThan(
+      section.indexOf("## 可用的 MCP server"),
+    );
   });
 
   it("正常一台：名字 + 工具数 + 怎么用（同时教 query 与 server 两种用法）", () => {
@@ -80,6 +104,16 @@ describe("renderMcpServersSection", () => {
     }));
     expect(renderMcpServersSection(many).length).toBeLessThanOrEqual(4_096);
   });
+
+  it("没连上的一大堆 ⇒ 「还没连上」那节同样不超过 4096", () => {
+    const many = Array.from({ length: 200 }, (_, index) => ({
+      name: `server-${index}`,
+      state: "connecting",
+      toolCount: 0,
+      description: "描述".repeat(50),
+    }));
+    expect(renderMcpServersSection(many).length).toBeLessThanOrEqual(4_096);
+  });
 });
 
 // ------------------------------------------------------------------
@@ -90,11 +124,13 @@ describe("renderMcpServersSection", () => {
 // 现在没有"待批准"这个中间态了：一台 server 要么开着（进「可用」那节）、
 // 要么被用户关掉（连提都不提 —— 模型改不了开关，知道也只会浪费上下文）。
 describe("renderMcpServersSection —— 关闭的那台不出现", () => {
-  it("0 把工具（还没连上）⇒ 空串，不给模型一个搜不到东西的名单", () => {
+  it("没连上的那台仍然出现（D12），关掉的仍然不出现", () => {
     const section = renderMcpServersSection([
       { name: "groundapi", state: "connecting", toolCount: 0 },
+      { name: "weather", state: "stopped", toolCount: 0, enabled: false },
     ]);
-    expect(section).toBe("");
+    expect(section).toContain("groundapi");
+    expect(section).not.toContain("weather");
   });
 
   it("什么都没配 ⇒ 仍是空串（逐字节不变，不废缓存）", () => {

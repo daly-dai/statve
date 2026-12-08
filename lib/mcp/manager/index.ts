@@ -22,8 +22,9 @@
 //
 // ① **懒连接 + 「首轮等一等」**（⭐ 2026-12-08 改判，原判决是"不等"）：
 //    `snapshot()` 仍是**同步**的，它读到缓存、顺手踢一脚连接就立刻返回。
-//    但**首次装配**时调用方可以 `await waitForConnected(上限)`：等正在连的那几台
-//    落定（ready / backoff）再算工具清单。
+//    但装配前调用方会 `await waitForConnected(上限)`：等正在连的那几台
+//    落定（ready / backoff）再算工具清单。⚠️ 它**每轮都被调用**（不是"首次装配"），
+//    真正决定"要不要等"的是函数里那个「一台 ready 都没有」的判断。
 //
 //    为什么改：原判决写的是「等它连上就是把一轮对话押在一个可能起不来的外部进程上，不接受」。
 //    2026-12-08 用户用真机推翻它：「**没连接的时候就不能连接一下吗**？实际条件下我们很多任务
@@ -31,9 +32,15 @@
 //    工具清单是空的，`tool_search` 甚至不会注册，模型只能退回联网（用它自己的话说
 //    「你要的 weather MCP 工具现在还用不了」）。**而这些 server 没有平替**，退回联网是错的出路。
 //
-//    所以现在的取舍是：**有上限地等**（`MCP_READY_TIMEOUT_MS`，默认 20s）；
-//    只等 `connecting`（首次连接在飞），**不等 `backoff`**（失败退避的窗口是 1→30s，
+//    所以现在的取舍是：**有上限地等**（`MCP_READY_TIMEOUT_MS`）；
+//    只等 `connecting`（连接在飞），**不等 `backoff`**（失败退避的窗口是 1→30s，
 //    等它等于把请求押在"它重试会不会成功"上）。超时就按现状返回（诚实的"正在连"）。
+//
+// ①-b **当天二次改判（D16 · 2026-12-08）**：上面那个"等 20 秒"被用户当场否掉 ——
+//    「**让客户干等着 20 秒是一件很蠢的事情**」。真正的病根不是数字，是**开始连接的时机**：
+//    以前要等用户发出第一条消息才开始连，于是整段连接时间都落在人身上。
+//    两条改法：① 页面一加载就预热（`app/services/mcp`）；② 这里**只要有一台 ready 就立刻返回**。
+//    默认上限也跟着从 20s 降到 3s，只兜"开了页面就秒发"这一下。
 //
 // ② **断线不删工具**：`backoff` 期间 `tools` 照旧给出去。两个理由 ——
 //    工具清单突变 = 提示词变了 = 整段前缀缓存作废；而且"工具突然消失"会让
@@ -149,9 +156,11 @@ export type McpManager = {
   /**
    * 等"正在连"的那几台落定（ready / backoff），最多等 `timeoutMs`。
    *
-   * 用途：**首次装配工具清单前**，让冷启动的第一条消息就能用上 MCP 工具
-   * （2026-12-08 用户拍板：这些 server 没有平替，不能退回联网）。
+   * 用途：装配工具清单前，让**手上一个 MCP 工具都没有**的那一轮先等一等
+   * （2026-12-08 两次改判：这些 server 没有平替，不能退回联网；但也不能让人干等）。
    * ⚠️ 只等 `connecting`：`idle` 会顺手踢一脚再等；`backoff` 是失败退避，不等。
+   * ⚠️ **只要已经有一台 `ready` 就立刻返回**（D16）—— 手上有工具就够了，
+   *    剩下的让模型自己 `mcp_connect`（C94）。这条是"每条消息垫 20 秒"的解法。
    */
   waitForConnected(timeoutMs: number): Promise<void>;
   /** 调一次远端工具（找不到 server / 已停用 / 连不上都给 `ok: false`） */
@@ -376,6 +385,14 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
    */
   async function waitForConnected(timeoutMs: number): Promise<void> {
     if (disposed) return;
+    // ⚠️ D16：已经有一台 ready 就**一秒都不等**。手上有 MCP 工具就够了，
+    // 剩下的那几台让模型自己 `mcp_connect`（C94）—— 每条消息都为"最慢的那台"垫时间，
+    // 正是 2026-12-08 用户说的「让客户干等着 20 秒是一件很蠢的事情」。
+    const anyReady = [...runtimes.values()].some(
+      (runtime) => runtime.state === "ready",
+    );
+    if (anyReady) return;
+
     for (const runtime of runtimes.values()) {
       if (runtime.state === "idle") void ensureConnected(runtime);
     }

@@ -1,22 +1,28 @@
 // ============================================================
-// lib/mcp/prompt —— 系统提示词里的 MCP 那一节（6.11）
+// lib/mcp/prompt —— 系统提示词里的 MCP 那两节（6.11 + D12）
 // ============================================================
-// 为什么要有①「可用的 server」：MCP 工具默认**不进** `tools`（deferred），
-// 模型得先知道"有哪些 server、可以搜"才会去调 `tool_search`。没有这一节，
-// 工具就成了藏起来的东西 —— 模型不知道它存在，也就永远不会搜。
+// 两节对应模型能做的两件事：
+//   ①「可用的 MCP server」：工具是 **deferred**（默认不摊进 tools），所以得先 `tool_search`。
+//      没有这一节，工具就成了藏起来的东西 —— 模型不知道它存在，也就永远不会搜。
+//   ②「还没连上的 MCP server」：让模型**知道它存在**（2026-12-08 · D12）。
 //
-// ⚠️ 2026-12-04：原来还有②「已配置但未启用」（让模型能把"为什么用不了"说出来）。
-// 随批准门一起**删掉了**：现在没有"待批准"这个中间态，一台 server 要么开着
-// （进这一节）、要么被用户关掉。关掉是用户的动作，模型既改不了也不必知道
-// —— 它只需要知道"现在手上能用什么"。
+// ② 为什么必须有（真机撞出来的）：冷启动第一条消息里 `weather` 还在连接，
+// `toolCount` 是 0，被 ① 的过滤挡掉 ⇒ 模型**完全不知道有这台**，于是拿网页搜索把天气
+// 答得很漂亮，一个字都不提 MCP（会话 `s_2026-12-08T07-35-38-969Z_oe4h6j`）。
+// 用户的原话是「实际条件下我们很多任务**并没有平替**」—— 而模型连"有没有平替"都判断不了，
+// 因为它看不见那台 server。**答得越像正常回答，越危险。**
+//
+// ⚠️ 与「关掉的那些」不是一回事：2026-12-04 随批准门删掉的「已配置但未启用」说的是
+// **用户主动关掉**（模型改不了，也没必要知道）；② 说的是**没连上**（正在连 / 连不上）。
+// 前者不出现，后者必须出现 —— 混起来就又回到"模型对着文件说假话"。
 //
 // 两条上限（抄 pi 的两级降级）：
 //   · 每台一行最多 `MAX_LINE_CHARS` —— 描述来自外部，不设上限能把整段提示词吃掉
 //   · 整节最多 `MAX_SECTION_CHARS` —— server 多的时候**先截断条目再截断整节**
 //
-// ⚠️ 这一节会随 server 增减而变化 ⇒ 会废掉提示词的缓存。但**没有比它更省的办法**：
-// 模型不知道有什么，就永远不会用；而没配 MCP 时（或只有一台在连）这里返回空串，
-// 提示词与没接 MCP 时**逐字节相同**，不废缓存。
+// ⚠️ 这两节会随 server 状态变化 ⇒ 会废掉提示词的缓存。但**没有比它更省的办法**：
+// 模型不知道有什么，就永远不会用；而**没配 MCP 时这里返回空串**，提示词与没接 MCP 时
+// **逐字节相同**，不废缓存（这条不变量仍然成立）。
 // ============================================================
 
 /** 一台 server 一行（给提示词看的信息，不含连接细节） */
@@ -49,7 +55,7 @@ const MAX_LINE_CHARS = 250;
 const MAX_SECTION_CHARS = 4_096;
 
 /**
- * 渲染 MCP 那一节。**空串 = 这一节不出现** —— 提示词与没接 MCP 时逐字节相同
+ * 渲染 MCP 那两节。**空串 = 两节都不出现** —— 提示词与没接 MCP 时逐字节相同
  * （缓存友好，也让"没配 MCP"这件事可验证）。
  */
 export function renderMcpServersSection(
@@ -59,8 +65,16 @@ export function renderMcpServersSection(
   // （"开不开"由用户在界面上决定，模型没有能改变它的动作）。
   const live = servers.filter((server) => server.enabled !== false);
   const usable = live.filter((server) => server.toolCount > 0);
+  // 0 把工具 = 还没连上（`idle` / `connecting`）或连不上（`backoff`）。
+  // ⚠️ 别把它删掉：真机上正是因为这里被过滤，模型才不知道 weather 存在（D12）。
+  const pending = live.filter((server) => server.toolCount === 0);
 
-  return usable.length > 0 ? renderUsable(usable) : "";
+  const sections = [
+    usable.length > 0 ? renderUsable(usable) : "",
+    pending.length > 0 ? renderPending(pending) : "",
+  ].filter((section) => section.length > 0);
+
+  return sections.join("\n\n");
 }
 
 /** 能用的那些（模型可以 `tool_search` 找它们） */
@@ -91,6 +105,45 @@ function renderUsable(servers: readonly McpPromptServer[]): string {
   }
 
   return [...header, ...result].join("\n");
+}
+
+/**
+ * 还没连上的那些。
+ *
+ * **这一节不是为了"让模型等"，是为了"让它别装作没这回事"**：真机里它拿网页把天气
+ * 答完了、不提 MCP 一个字 —— 那比答错更糟（用户根本不知道自己在等什么）。
+ * 所以话术只有一句：**说出来，让用户决定**。
+ */
+function renderPending(servers: readonly McpPromptServer[]): string {
+  const header = [
+    "## 还没连上的 MCP server",
+    "",
+    "下面这些**已经配好了**，但它们的工具现在拿不到。遇到这类任务**不要**默认改用网页搜索顶替：",
+    "先用一句话告诉用户「哪台还没连上、现在是什么状态」，让他决定是等一下还是去看配置。",
+    "",
+  ];
+
+  const result: string[] = [];
+  let used = header.join("\n").length;
+  for (const server of servers) {
+    const summary = server.description ? ` · ${server.description}` : "";
+    const line = clip(
+      `- ${server.name}${summary}（${pendingStateText(server.state)}）`,
+      MAX_LINE_CHARS,
+    );
+    if (used + line.length + 1 > MAX_SECTION_CHARS) break;
+    result.push(line);
+    used += line.length + 1;
+  }
+
+  return [...header, ...result].join("\n");
+}
+
+/** 状态词：只说我们确定的那几种，不猜原因（"为什么连不上"由读数负责） */
+function pendingStateText(state: string): string {
+  if (state === "backoff") return "连不上，正在自动重试";
+  if (state === "stopped") return "已停用";
+  return "正在连接";
 }
 
 function clip(text: string, max: number): string {
