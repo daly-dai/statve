@@ -7,6 +7,7 @@ import type {
   AgentMessage,
   AssistantMessage,
   CompactionSummaryMessage,
+  NoticeMessage,
   ReasoningContent,
   TextContent,
   ToolCallContent,
@@ -53,12 +54,24 @@ export function createCompactionSummaryMessage(
   return { role: "compactionSummary", summary, tokensBefore, timestamp };
 }
 
+/** 系统播报消息（C85）：命令结果以「消息」的身份进历史，但**永远不会发给模型** */
+export function createNoticeMessage(
+  kind: NoticeMessage["kind"],
+  text: string,
+  timestamp: number,
+): NoticeMessage {
+  return { role: "notice", kind, text, timestamp };
+}
+
 /** 从消息中提取纯文本（用于 MockModel 关键词匹配、摘要、会话预览等） */
 export function messageText(message: AgentMessage): string {
   // compactionSummary 没有 content 数组（只有 summary 文本）——单独处理
   if (message.role === "compactionSummary") {
     return `（旧上下文压缩摘要）${message.summary}`;
   }
+  // notice 是**给人看的播报**（命令结果），不是对话内容：
+  // 标题与预览都不许掺进去，否则会话列表里会出现「MCP：4 台（已连接 3…）」。
+  if (message.role === "notice") return "";
   // 注意：不用 filter(isTextContent)——message.content 在 AgentMessage
   // 联合类型下是「两种数组的联合」，类型守卫在联合数组上收窄不稳；
   // flatMap + 内联窄化（block.type === "text"）对两种数组都成立。

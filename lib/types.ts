@@ -111,7 +111,31 @@ export type CompactionSummaryMessage = {
 };
 
 export type AgentMessage =
-  UserMessage | AssistantMessage | ToolResultMessage | CompactionSummaryMessage;
+  | UserMessage
+  | AssistantMessage
+  | ToolResultMessage
+  | CompactionSummaryMessage
+  | NoticeMessage;
+
+/**
+ * 一条「系统播报」：命令的结果以**消息**的身份进入对话流（2026-12-08 · C85）。
+ *
+ * 为什么独立 role（照 `compactionSummary` 的先例）：它**既进历史、又不是对话** ——
+ * 前端要把它渲染成一张可回看的卡片，而**模型永远不该看到它**（状态是给人看的；
+ * 模型要查自己会调 `mcp_status`）。伪装成 assistant 会同时错两处：模型看到自己没说过的话、
+ * 前端把它当普通回答渲染。
+ *
+ * ⚠️ 代价（诚实记）：新增 role 牵动 6 处 —— 消息转换 / 摘要序列化 / 统计 / 标题预览 /
+ * 前端渲染 / 旧数据兼容。每一处都必须显式处理；好在联合类型会让编译器把它们全点名。
+ */
+export type NoticeMessage = {
+  role: "notice";
+  /** 哪一种播报。今天只有 `mcp-status`；留字段是为了将来别的命令要长输出时直接复用 */
+  kind: "mcp-status";
+  /** 已经渲染好的正文（多行纯文本）—— 不经过模型，所以不需要结构化 */
+  text: string;
+  timestamp: number;
+};
 
 // --- 用量 ---
 

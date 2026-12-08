@@ -531,6 +531,10 @@ function toOpenAiMessages(
       continue;
     }
 
+    // notice → **跳过**（C85，2026-12-08）：它是系统播报（命令结果），给人看的。
+    // 模型要查 MCP 状态会自己调 `mcp_status` —— 两边各有各的入口，别混。
+    if (message.role === "notice") continue;
+
     if (message.role === "assistant") {
       const plainText = messageText(message);
 

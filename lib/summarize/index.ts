@@ -152,8 +152,11 @@ export function serializeConversation(messages: AgentMessage[]): string {
       continue;
     }
 
+    // notice 是给人看的播报（命令结果），对"压缩旧对话"没有信息量 —— 跳过（C85）
+    if (message.role === "notice") continue;
+
     // user / 摘要 / 工具结果都已在上面 continue 掉，剩下的一定是 assistant
-    // （四种角色互斥）。不套 if，下面那层 for 才停在 max-depth 之内。
+    // （五种角色互斥）。不套 if，下面那层 for 才停在 max-depth 之内。
     const texts: string[] = [];
     const toolCalls: string[] = [];
 

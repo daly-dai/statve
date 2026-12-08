@@ -1,0 +1,101 @@
+/* 系统播报（C85 · A 版：安静的消息块）
+   用户 2026-12-08 从三版里选的：**不画任何线、不做卡片**。
+   区分只靠三件事：字号与正文一致 / 颜色淡一档 / 组标题前的留白。
+   token 全部来自 globals.css，没有自创值。 */
+.card {
+  margin: 4px 0 10px;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  margin-bottom: 8px;
+}
+
+.cmd {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sep {
+  color: var(--line-strong);
+}
+
+.body {
+  /* 正文是纯文本：换行由数据决定，不许被 HTML 折叠 —— 这正是它以前坏掉的原因 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gap {
+  height: 6px;
+}
+
+/* 组标题：只靠"小字 + 字距 + 上方留白"，不画线（A 版的核心取舍） */
+.group {
+  margin: 14px 0 3px;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-mid);
+}
+
+.group:first-child {
+  margin-top: 0;
+}
+
+/* 一台：名字（等宽）+ 状态或工具数（更淡） */
+.row {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.alias {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.tail {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+/* 那台的描述：小一档、灰、**只占一行**，超了省略（全文在配置页） */
+.desc {
+  margin: 0 0 2px;
+  font-size: 13px;
+  color: var(--ink-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 失败原因 */
+.failed {
+  margin: 0 0 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--pen-error);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 概览句 / 结尾那句配置路径 */
+.plain {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-mid);
+}
+
+.plain:last-child {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}

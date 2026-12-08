@@ -7,6 +7,9 @@
 //   ① `/mcp approve` —— 随批准门一起删（配置即授权，`doc/plan/c83-mcp-trust.md` ⑦）
 //   ② `/mcp reconnect` —— 用户：「reconnect 也没啥用的 咱们不是有 reload 吗」
 // 两者现在都必须报"不认识的参数"，**不能静默当成别名**（静默比报错难查得多）。
+//
+// ⚠️ 2026-12-08（C85）：正常路径的产物从 `success` 改成 **`notice`** ——
+// 它要作为一条消息落进会话（多行、可回看），不再走底部横幅。断言随之改成 `notice`。
 // ============================================================
 
 import { describe, expect, it } from "vitest";
@@ -99,11 +102,11 @@ describe("/mcp —— 列表", () => {
   it("列出每台的状态与工具数（没有「待批准」这一档了）", async () => {
     const { host } = fakeHost();
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
 
-    expect(result.text).toContain("MCP：2 台（启用 2）");
-    expect(result.text).toContain("fx：已连上 · 3 把工具");
+    expect(result.text).toContain("MCP：2 台（已连接 2）");
+    expect(result.text).toContain("fx · 3 把工具");
     expect(result.text).not.toContain("批准");
     expect(result.text).toContain("用法");
   });
@@ -113,11 +116,11 @@ describe("/mcp —— 列表", () => {
     // 这时说"0 台"就是对着自己的配置文件说假话。
     const { host } = fakeHost({ servers: [OFF] });
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
 
-    expect(result.text).toContain("MCP：1 台（启用 0 / 已关闭 1）");
-    expect(result.text).toContain("off：在配置里关掉了");
+    expect(result.text).toContain("MCP：1 台（已连接 0 · 已关闭 1）");
+    expect(result.text).toContain("在配置里关掉了");
   });
 
   it("刚打开开关、连接还没开始 ⇒ 说「准备连接中」，不说「还没开始连」", async () => {
@@ -125,17 +128,17 @@ describe("/mcp —— 列表", () => {
     // （本命令自己踢了懒连接一脚，连接在下一个微任务才真正起步）。
     const { host } = fakeHost({ states: { fx: "idle" } });
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
-    expect(result.text).toContain("fx：准备连接中");
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
+    expect(result.text).toContain("fx · 准备连接中");
     expect(result.text).not.toContain("还没开始连");
   });
 
   it("一台都没配 ⇒ 说清配置写在哪、改完敲 /reload", async () => {
     const { host } = fakeHost({ servers: [] });
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
     expect(result.text).toContain("MCP：0 台");
     expect(result.text).toContain("mcp.json");
     expect(result.text).toContain("/reload");
@@ -145,8 +148,8 @@ describe("/mcp —— 列表", () => {
     // 分叉的代价：用户看到的和模型看到的不是一回事，排障时两边互相打脸。
     const { host, readouts } = fakeHost();
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
 
     expect(result.text).toBe(
       renderMcpStatus({
@@ -170,8 +173,8 @@ describe("/mcp —— 列表", () => {
       ],
     });
     const result = await run(host, "");
-    expect(result.kind).toBe("success");
-    if (result.kind !== "success") return;
+    expect(result.kind).toBe("notice");
+    if (result.kind !== "notice") return;
     expect(result.text).toContain("配置问题 2 条");
     expect(result.text).toContain("groundapi：第一版只支持 stdio");
     expect(result.text).toContain("配置文件：JSON 第 3 行少个逗号");
