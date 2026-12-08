@@ -33,6 +33,8 @@ export type McpCommandHost = {
   toolsForRequest(messages: readonly []): {
     servers: McpServerReadout[];
     problems: Array<McpConfigProblem | McpToolProblem>;
+    /** 宿主已重载时是真 —— 渲染层要说明「这是旧快照」（P0-2） */
+    stale?: boolean;
   };
 };
 
@@ -73,6 +75,7 @@ function list(host: McpCommandHost): CommandResult {
       servers: request.servers,
       problems: request.problems,
       configPath: defaultMcpConfigPath(),
+      ...(request.stale ? { stale: true } : {}),
     }),
   };
 }

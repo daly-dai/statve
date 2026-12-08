@@ -170,6 +170,14 @@ export type McpManager = {
     args: Record<string, unknown>,
   ): Promise<McpCallResult>;
   /**
+   * 宿主是否已经 dispose（被 `/reload` 或配置变更重建过）。
+   *
+   * 为什么要暴露：dispose 会清空 `runtimes`，`snapshot()` 就返回 `[]` —— 而**空数组有两种
+   * 完全不同的含义**：「确实一台都没配」和「这份快照读不到配置」。混成一句就会
+   * 对着自己的文件说假话（P0-2）。读数层靠它说「宿主已重载」。
+   */
+  isDisposed(): boolean;
+  /**
    * 关掉所有连接和定时器。
    *
    * ⚠️ 2026-12-04：这里原来还有一个 `reconnect(serverName)`（单台重连）。
@@ -503,7 +511,13 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     runtimes.clear();
   }
 
-  return { snapshot, callTool, waitForConnected, dispose };
+  return {
+    snapshot,
+    callTool,
+    waitForConnected,
+    dispose,
+    isDisposed: () => disposed,
+  };
 }
 
 /** 默认定时器（返回取消函数 —— 统一成 ScheduleFn 的形状） */

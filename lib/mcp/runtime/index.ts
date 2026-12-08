@@ -48,6 +48,11 @@ export type McpRequestTools = {
   tools: RegisteredTool[];
   servers: McpServerReadout[];
   problems: Array<McpConfigProblem | McpToolProblem>;
+  /**
+   * 宿主已经 dispose（被 `/reload` 或配置变更重建）。这时 `servers` 可能是空的，
+   * 但那是"读不到"、不是"没配" —— 渲染层靠它把话说清楚（P0-2）。
+   */
+  stale: boolean;
 };
 
 export type McpRequestToolsInput = {
@@ -137,6 +142,8 @@ export function createMcpHost(options?: {
     input?: McpRequestToolsInput,
   ): McpRequestTools {
     const snapshot = manager.snapshot();
+    // 宿主已 dispose（被重建）⇒ 这份读数只是个旧快照，渲染时要说明白（P0-2）
+    const stale = manager.isDisposed();
     const problems: Array<McpConfigProblem | McpToolProblem> = [
       ...loaded.problems,
     ];
@@ -209,11 +216,13 @@ export function createMcpHost(options?: {
             servers: readouts(),
             problems,
             configPath,
+            // 执行时再判一次：这一轮工具是请求开始算的，跑到这里时宿主可能已经被重建
+            ...(manager.isDisposed() ? { stale: true } : {}),
           }),
       }),
     );
 
-    return { tools, servers: serversReadout, problems };
+    return { tools, servers: serversReadout, problems, stale };
   }
 
   return {

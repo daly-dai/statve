@@ -49,6 +49,14 @@ export type McpStatusInput = {
   problems: ReadonlyArray<McpConfigProblem | McpToolProblem>;
   /** 配置文件位置由调用方给（测试要用临时路径，不碰用户真配置） */
   configPath: string;
+  /**
+   * 这份读数是不是**旧快照**（宿主已经被重建：`/reload` 或改配置）。
+   *
+   * 为什么必须有（P0-2）：`servers: []` 有两种完全不同的含义 ——「确实一台都没配」和
+   * 「这份快照读不到配置（宿主已 dispose，runtimes 被清空）」。混成一句就会
+   * 对着自己的文件说假话，而那是这个项目最恨的失败形态。
+   */
+  stale?: boolean;
 };
 
 /**
@@ -63,14 +71,23 @@ export type McpStatusInput = {
 export const MCP_USAGE =
   "用法：`/mcp`（只看状态）。要它重新连 / 重读配置，敲 `/reload`。";
 
+/** 旧快照的提示（只在这里写一份：`/mcp` 和 `mcp_status` 都要一模一样） */
+const STALE_NOTICE =
+  "⚠️ MCP 宿主已重载（配置变了或被 `/reload` 重建），这份是旧快照；下一轮会重新算。";
+
 /** `/mcp` 与 `mcp_status` 共用的正文（两个调用方**都必须**走它） */
 export function renderMcpStatus(input: McpStatusInput): string {
   const { servers, problems, configPath } = input;
+  const stale = input.stale === true ? [STALE_NOTICE, ""] : [];
 
-  // 0 台：说清"没配"、"配在哪"、"改完怎么生效" —— 这三句正好是用户下一步要的
+  // 0 台：说清"没配"、"配在哪"、"改完怎么生效" —— 这三句正好是用户下一步要的。
+  // ⚠️ 但空数组有两种含义：真的没配 / 这份快照读不到配置。后者不许说成"没配"（P0-2）。
   if (servers.length === 0) {
     return [
-      "MCP：0 台（还没有配置任何 server）",
+      ...stale,
+      input.stale === true
+        ? "MCP：0 台（这份快照读不到服务器列表）"
+        : "MCP：0 台（还没有配置任何 server）",
       "",
       `配置写在 ${configPath}；改完敲 \`/reload\` 生效（不用重启）。`,
     ].join("\n");
@@ -81,6 +98,7 @@ export function renderMcpStatus(input: McpStatusInput): string {
   const on = servers.filter((server) => server.enabled);
   const disabled = servers.filter((server) => !server.enabled);
   const lines = [
+    ...stale,
     `MCP：${servers.length} 台（启用 ${on.length}${
       disabled.length > 0 ? ` / 已关闭 ${disabled.length}` : ""
     }）`,
