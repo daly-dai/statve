@@ -20,10 +20,20 @@
 //
 // 四条关键设计（都不是实现细节，改了就是另一个东西）：
 //
-// ① **懒连接 ≠ 首轮就有工具**：`snapshot()` 是**同步**的，它读到的是缓存，
-//    顺手踢一脚连接就立刻返回。代价：刚配好的 server，**第一轮模型看不到它的
-//    工具**，连上之后的下一轮才有。换成"等它连上再返回"就是把一轮对话押在
-//    一个可能起不来的外部进程上，不接受。
+// ① **懒连接 + 「首轮等一等」**（⭐ 2026-12-08 改判，原判决是"不等"）：
+//    `snapshot()` 仍是**同步**的，它读到缓存、顺手踢一脚连接就立刻返回。
+//    但**首次装配**时调用方可以 `await waitForConnected(上限)`：等正在连的那几台
+//    落定（ready / backoff）再算工具清单。
+//
+//    为什么改：原判决写的是「等它连上就是把一轮对话押在一个可能起不来的外部进程上，不接受」。
+//    2026-12-08 用户用真机推翻它：「**没连接的时候就不能连接一下吗**？实际条件下我们很多任务
+//    并没有平替，只能靠指定的 MCP」——真机证据：冷启动后第一条消息里 weather 还在 `connecting`，
+//    工具清单是空的，`tool_search` 甚至不会注册，模型只能退回联网（用它自己的话说
+//    「你要的 weather MCP 工具现在还用不了」）。**而这些 server 没有平替**，退回联网是错的出路。
+//
+//    所以现在的取舍是：**有上限地等**（`MCP_READY_TIMEOUT_MS`，默认 20s）；
+//    只等 `connecting`（首次连接在飞），**不等 `backoff`**（失败退避的窗口是 1→30s，
+//    等它等于把请求押在"它重试会不会成功"上）。超时就按现状返回（诚实的"正在连"）。
 //
 // ② **断线不删工具**：`backoff` 期间 `tools` 照旧给出去。两个理由 ——
 //    工具清单突变 = 提示词变了 = 整段前缀缓存作废；而且"工具突然消失"会让
@@ -136,6 +146,14 @@ export type CreateMcpManagerOptions = {
 export type McpManager = {
   /** 同步读快照；顺手踢一脚懒连接（**不等**，见文件头 ①） */
   snapshot(): McpServerRuntime[];
+  /**
+   * 等"正在连"的那几台落定（ready / backoff），最多等 `timeoutMs`。
+   *
+   * 用途：**首次装配工具清单前**，让冷启动的第一条消息就能用上 MCP 工具
+   * （2026-12-08 用户拍板：这些 server 没有平替，不能退回联网）。
+   * ⚠️ 只等 `connecting`：`idle` 会顺手踢一脚再等；`backoff` 是失败退避，不等。
+   */
+  waitForConnected(timeoutMs: number): Promise<void>;
   /** 调一次远端工具（找不到 server / 已停用 / 连不上都给 `ok: false`） */
   callTool(
     serverName: string,
@@ -349,6 +367,34 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     return [...runtimes.values()].map(toPublic);
   }
 
+  /**
+   * 等"正在连"的落定（见接口注释）。
+   *
+   * 轮询 50ms 就够了：状态机没有事件总线，而这一步只在**首次装配**发生一次，
+   * 50ms 的粒度对一个 20s 量级的上限没有意义。只等 `connecting` —— `backoff`
+   * 是失败退避（窗口 1→30s），等它等于把请求押在"重试会不会成功"上。
+   */
+  async function waitForConnected(timeoutMs: number): Promise<void> {
+    if (disposed) return;
+    for (const runtime of runtimes.values()) {
+      if (runtime.state === "idle") void ensureConnected(runtime);
+    }
+
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (Date.now() < deadline) {
+      if (disposed) return;
+      // ⚠️ `idle` 也算"在飞"：ensureConnected 的第一步是 `await acquireSlot()`，
+      //    在那之前状态还是 idle —— 只看 connecting 会**立刻就返回**（这条被测试抓过）。
+      const stillPending = [...runtimes.values()].some(
+        (runtime) => runtime.state === "connecting" || runtime.state === "idle",
+      );
+      if (!stillPending) return;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 50);
+      });
+    }
+  }
+
   async function callTool(
     serverName: string,
     rawName: string,
@@ -440,7 +486,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     runtimes.clear();
   }
 
-  return { snapshot, callTool, dispose };
+  return { snapshot, callTool, waitForConnected, dispose };
 }
 
 /** 默认定时器（返回取消函数 —— 统一成 ScheduleFn 的形状） */

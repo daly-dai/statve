@@ -153,7 +153,16 @@ export async function runPipeline(params: RunPipelineParams) {
   //   ⚠️ 没有配置 / 没批准 / 没连上时它返回空数组 —— 行为与没有 MCP 时一致。
   // ⭐ C86：`onActivate` 让 `tool_search` 命中时**当场**把真工具注册进来 ——
   //    没有它，激活要等到下一次请求才生效，同一轮里逐把调用全是 `Tool not found`。
-  const mcp = getMcpHost().toolsForRequest(context, {
+  //
+  // ⭐ 2026-12-08：**先等正在连的落定，再算工具清单**。
+  //    懒连接的直接后果是"冷启动后第一条消息里 server 还在 connecting、工具清单为空、
+  //    连 tool_search 都不注册"——模型只能退回联网。而这些 MCP 往往**没有平替**
+  //    （用户真机：weather 那条被答成"你现在用不了"，然后去抓了网页）。
+  //    上限 `config.mcp.readyTimeoutMs`（默认 20s）；只等首次连接，不等失败退避。
+  const host = getMcpHost();
+  await host.manager.waitForConnected(config.mcp.readyTimeoutMs);
+
+  const mcp = host.toolsForRequest(context, {
     onActivate: (tool) => toolRegistry.register(tool),
   });
   for (const tool of mcp.tools) toolRegistry.register(tool);

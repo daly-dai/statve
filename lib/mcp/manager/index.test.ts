@@ -609,3 +609,75 @@ describe("dispose", () => {
 // 用户：「reconnect 也没啥用的 咱们不是有 reload 吗」⇒ 单台重连的入口删掉了，
 // 恢复走 `/reload`（`resetMcpHost` → dispose → 按磁盘内容重建）。
 // 「关连接」由上面 dispose 那两条守着；「重建后再连」由 `lib/mcp/runtime` 的单例组守着。
+
+// ============================================================
+// waitForConnected —— 「首轮等一等」（2026-12-08 改判）
+// ============================================================
+// 为什么要等：冷启动后第一条消息里 server 还在 `connecting`，工具清单为空，
+// `tool_search` 甚至不会注册 —— 模型只能退回联网，而那些 MCP 往往没有平替。
+// 三条用例各自钉一个边界：**等到就返回** / **到点就回（不挂死）** / **不等退避**。
+describe("waitForConnected —— 首次装配等连接落定", () => {
+  it("等到 ready 就返回：工具进清单（首条消息能用 MCP 的前提）", async () => {
+    const connector = createConnector();
+    connector.next([tool("t1")]);
+    // 连接故意慢 120ms（真实冷启动是起进程 + 握手，几秒到几十秒）
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+    });
+    try {
+      manager.snapshot(); // 踢一脚懒连接（不等）
+      setTimeout(() => gate.resolve(), 120);
+      await manager.waitForConnected(2_000);
+
+      expect(manager.snapshot()[0].state).toBe("ready");
+      expect(manager.snapshot()[0].tools.map((item) => item.name)).toEqual([
+        "t1",
+      ]);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("连不上（一直 connecting）⇒ **到点就回**，不把请求押死在外部进程上", async () => {
+    const connector = createConnector();
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+    });
+    try {
+      manager.snapshot();
+      const started = Date.now();
+      await manager.waitForConnected(150);
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(manager.snapshot()[0].state).toBe("connecting");
+    } finally {
+      gate.resolve(); // 放行在飞的连接，别让 dispose 等它
+      await manager.dispose();
+    }
+  });
+
+  it("失败落进 backoff ⇒ **立刻**返回（不等重试窗口）", async () => {
+    const connector = createConnector();
+    connector.next(new Error("起不来"));
+    const timers = fakeScheduler();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+      schedule: timers.schedule,
+    });
+    try {
+      manager.snapshot();
+      await manager.waitForConnected(5_000);
+      // 没有一直等到 5s（否则说明它在等 backoff 的重试窗口）
+      expect(manager.snapshot()[0].state).toBe("backoff");
+      expect(timers.pendingCount()).toBe(1); // 退避定时器已排上，但我们没等它
+    } finally {
+      await manager.dispose();
+    }
+  });
+});
