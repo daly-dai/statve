@@ -277,4 +277,32 @@ describe("createMcpTools —— 执行与内容投影", () => {
       mcp: { server: "fs", tool: "read_file" },
     });
   });
+
+  // ---------- F9：畸形结果不许进模型上下文（2026-12-08 收尾补） ----------
+  // 依据：DSH `tool-definition.spec.ts:45` 的 it.each 三例 —— 这些形状是**真实 SDK
+  // 校验失败时抓到的**，不是编的。要求不是"优雅处理"，而是**垃圾一个字节都不许进上下文**。
+
+  it("content 里混进原语（42）⇒ 落成「空内容」，42 不出现", async () => {
+    const { tool } = await executeOf([42]);
+    const body = (await tool.execute({})).content[0].text;
+    expect(body).toContain("空内容");
+    expect(body).not.toContain("42");
+  });
+
+  it("content 根本不是数组（null / 对象）⇒ 同样落成「空内容」，不抛", async () => {
+    for (const broken of [null, { content: "x" }, undefined]) {
+      const { tool } = await executeOf(broken);
+      const body = (await tool.execute({})).content[0].text;
+      expect(body).toContain("空内容");
+    }
+  });
+
+  it("图片块的 base64 **不进上下文**（只留 mime 一行）", async () => {
+    const { tool } = await executeOf([
+      { type: "image", mimeType: "image/png", data: "QUJDREVG" },
+    ]);
+    const body = (await tool.execute({})).content[0].text;
+    expect(body).toContain("[图片：image/png");
+    expect(body).not.toContain("QUJDREVG");
+  });
 });

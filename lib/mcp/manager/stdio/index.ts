@@ -32,7 +32,63 @@ const CLIENT_INFO = { name: "statve", version: "0.4.0" } as const;
 /** stderr 只留最后这么多字符（够看"为什么起不来"，又不至于把内存撑爆） */
 const STDERR_TAIL_LIMIT = 2_000;
 
+/**
+ * 握手（`initialize`）等多久算超时 —— **必须有**，因为"进程起来了但永远不说话"
+ * 是一种真实状态（server 卡在自己的初始化里），而 `client.connect()` 对它是**无限等待**。
+ *
+ * 2026-12-08 实测：造一台 `node -e "setInterval(()=>{},1000)"`（进程在、永不回
+ * `initialize`），`createStdioConnection` **跑过 300 秒都没失败** —— 管理器会永远停在
+ * `connecting`，工具永远不出现，用户只看到"连接中"。
+ *
+ * 60 秒的理由：`npx -y <包>` 冷启动要下载包，几十秒是常态；给太短会把"正常但慢"
+ * 判成失败。这个值只兜"永远不说话"，不替代 server 自己的启动时间。
+ */
+const CLIENT_INFO_HANDSHAKE_TIMEOUT_MS = 60_000;
+
 const execFileAsync = promisify(execFile);
+
+/** 握手带超时（超时后由调用方负责把进程收干净） */
+async function connectWithTimeout(
+  attempt: Promise<void>,
+  timeoutMs: number,
+  onTimeout: () => Promise<void>,
+): Promise<void> {
+  if (timeoutMs <= 0) {
+    await attempt;
+    return;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(
+        new Error(
+          `${Math.round(timeoutMs / 1000)}s 内没有完成握手（server 进程起来了，但一直没有回 initialize）`,
+        ),
+      );
+    }, timeoutMs);
+  });
+
+  try {
+    await Promise.race([attempt, timeout]);
+  } catch (error) {
+    if (!timedOut) throw error;
+
+    // ⚠️ 两件事的顺序有意义：
+    //   ① 先给 `attempt` 挂一个空的 catch —— 它已经被 race 抛弃，之后无论是
+    //      "Connection closed" 还是别的，都没人接了，会变成未处理的拒绝（能把测试进程带崩）。
+    //   ② 再做清理（杀进程树 + 关连接）—— 清理会让 `attempt` 以 "Connection closed" 结束，
+    //      **不能让它的错误赢过超时错误**，否则用户看到的是"连接被关了"而不是"超时了"。
+    void attempt.catch(() => undefined);
+    await onTimeout();
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * 起一条真连接。
@@ -42,6 +98,7 @@ const execFileAsync = promisify(execFile);
  */
 export async function createStdioConnection(
   server: McpStdioConfig,
+  options: { connectTimeoutMs?: number } = {},
 ): Promise<McpConnection> {
   const transport = new StdioClientTransport({
     command: server.command,
@@ -89,8 +146,18 @@ export async function createStdioConnection(
   }
 
   try {
-    // connect() 里做的是 initialize 握手（legacy 模式先 initialize 再发 initialized 通知）
-    await client.connect(transport);
+    // connect() 里做的是 initialize 握手（legacy 模式先 initialize 再发 initialized 通知）。
+    // ⚠️ 它**不会自己超时**：server 起了但不说话时会无限等（F2 的实测，见常量注释）。
+    await connectWithTimeout(
+      client.connect(transport),
+      options.connectTimeoutMs ?? CLIENT_INFO_HANDSHAKE_TIMEOUT_MS,
+      async () => {
+        // 超时的这一刻 connect 仍悬着，拿不到 connection 句柄 ⇒ 只能靠 pid 收进程树，
+        // 否则宿主上会留一个"起来了但没人管"的孤儿进程。
+        await killProcessTree(transport.pid);
+        await client.close().catch(() => undefined);
+      },
+    );
   } catch (error) {
     // 握手失败也要把进程收干净，否则会留孤儿
     await client.close().catch(() => undefined);

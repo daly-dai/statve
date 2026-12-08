@@ -23,6 +23,12 @@ const FIXTURE = join(
   "fixture-server.mjs",
 );
 
+/** 专门返回畸形结果的夹具（F9）—— 为什么单独一个文件见它自己的文件头 */
+const BAD_FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixture-bad-server.mjs",
+);
+
 function fixtureConfig(
   overrides: Partial<McpStdioConfig> = {},
 ): McpStdioConfig {
@@ -172,6 +178,21 @@ describe("createStdioConnection —— 起真进程", () => {
     await expect(closed).resolves.toMatch(/退出|关闭|断开/);
   });
 
+  it("F2：server 起了但永不回 initialize ⇒ 到点失败（不无限挂住）", async () => {
+    // 2026-12-08 实测出来的真状态：`node -e "setInterval(()=>{},1000)"` 进程在、
+    // 但永远不说一句话。修之前 `connect()` 无限等（探针跑过 300 秒都没失败），
+    // 管理器会永远停在 connecting。这里把超时压到 300ms 来验"到点会失败"。
+    const started = Date.now();
+    await expect(
+      createStdioConnection(
+        fixtureConfig({ args: ["-e", "setInterval(()=>{},1000)"] }),
+        { connectTimeoutMs: 300 },
+      ),
+    ).rejects.toThrow(/没有完成握手/);
+    // 到点就回，别把测试自己挂死（300ms 的超时 + 杀进程，给 5s 余量）
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it("命令不存在 ⇒ 抛错并带上**具体**原因（不静默、不谎报成功）", async () => {
     // 冒烟 S4 抓到过一个问题：官方会把 spawn 失败交给 onerror，而 connect()
     // 只得到一句 "Connection closed" ⇒ 用户看不出是"命令不存在"。
@@ -208,6 +229,27 @@ describe("createStdioConnection —— 起真进程", () => {
       expect(JSON.stringify(result)).toContain("via manager");
     } finally {
       await manager.dispose();
+    }
+  });
+});
+
+describe("F9 —— 远端返回畸形 result（真进程，看官方 SDK 的校验在不在）", () => {
+  // 2026-12-08 实测出来的真实行为（比"期望"更有信息量）：
+  //   · `content: [42]`  → 官方 SDK **当场拒绝**（`SdkError: Invalid result for tools/call`，
+  //     错误码 `invalid_union`）⇒ 垃圾根本到不了我们的适配层。这条钉住它。
+  //   · `result: null`    → **不快速失败**，一直挂到 SDK 的请求超时（默认 60s）；
+  //     生产上 manager 的 `callTimeoutMs`（也 60s）会兜住它。60 秒的东西不进 CI，
+  //     实测记录写在 `doc/plan/c1-mcp.md` 的 7.3 表里。
+  it("content 里放原语（42）⇒ 官方 SDK 当场拒绝（错误不进模型上下文）", async () => {
+    const connection = await createStdioConnection(
+      fixtureConfig({ name: "bad", args: [BAD_FIXTURE] }),
+    );
+    try {
+      await expect(connection.callTool("content_42", {})).rejects.toThrow(
+        /Invalid result for tools\/call|invalid_union/,
+      );
+    } finally {
+      await connection.close();
     }
   });
 });
