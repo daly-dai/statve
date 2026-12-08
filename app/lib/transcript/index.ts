@@ -22,6 +22,7 @@
 import type {
   AgentMessage,
   AssistantMessage,
+  NoticeMessage,
   ReasoningContent,
   TextContent,
   ToolCallContent,
@@ -136,10 +137,19 @@ export type TranscriptTurn = {
    * `undefined` = 缺时间戳（老数据 / 一条都没有）⇒ 界面上什么都不显示，**不编数字**。
    */
   durationMs?: number;
+  /**
+   * 系统播报（C85）：回合里只有一条 `notice` 消息时填它。
+   *
+   * 为什么挂在回合上、而不是做成一个 `ProcessStep`：它不是"过程里的一步"，
+   * 而是一整条**独立的消息**（整列宽、可回看、不参与提问/回答的结构）。
+   */
+  notice?: { kind: NoticeMessage["kind"]; text: string };
 };
 
 function textOf(message: AgentMessage): string {
   if (message.role === "compactionSummary") return message.summary;
+  // notice 的正文就在它自己身上（不经过模型，所以没有内容块）
+  if (message.role === "notice") return message.text;
   let joined = "";
   for (const block of message.content) {
     if (block.type !== "text") continue;
@@ -173,9 +183,10 @@ function sliceTurns(messages: readonly AgentMessage[]): TurnSlice[] {
   let current: TurnSlice | undefined;
 
   for (const message of messages) {
-    // 回合起点：用户消息（技能注入不算）或压缩记录
+    // 回合起点：用户消息（技能注入不算）、压缩记录、或一条系统播报（C85）
     const startsTurn =
       message.role === "compactionSummary" ||
+      message.role === "notice" ||
       (message.role === "user" && !isSkillInjection(message));
     if (startsTurn) {
       current = {
@@ -279,6 +290,21 @@ function pushBlock(input: {
 
 /** 一个回合的折叠：工具结果先按 id 归位，再按顺序走一遍消息 */
 function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
+  const first = slice.messages[0];
+  // 播报回合（C85）：里面只有一条 notice —— 渲染成一张卡片，不是普通对话回合。
+  // 它没有 prompt、没有过程、没有回答，所以提前返回比让它走完整条折叠路径更诚实。
+  if (first?.role === "notice") {
+    return {
+      index,
+      prompt: "",
+      at: first.timestamp,
+      steps: [],
+      answer: "",
+      status: "ok",
+      notice: { kind: first.kind, text: first.text },
+    };
+  }
+
   const turn: TranscriptTurn = {
     index,
     prompt: slice.prompt,
@@ -327,6 +353,9 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
       return;
     }
     if (message.role === "toolResult") return; // 已并进对应的工具步
+    // 播报自己开一个回合（foldTurn 开头已提前返回）—— 这里只是兜底，
+    // 万一将来有人把 notice 塞进普通回合，也不会被当成助手消息。
+    if (message.role === "notice") return;
 
     turn.status = statusOf(message.stopReason);
 

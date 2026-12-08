@@ -437,6 +437,8 @@ function collectText(message: AgentMessage, includeReasoning: boolean): string {
   if (message.role === "compactionSummary") {
     return message.summary;
   }
+  // notice 是给人看的播报，**永远不发模型** ⇒ 不占输入 token（C85）
+  if (message.role === "notice") return "";
   const parts: string[] = [];
   for (const block of message.content) {
     if (isTextContent(block)) {

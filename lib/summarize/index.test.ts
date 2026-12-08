@@ -13,6 +13,7 @@ import { generateSummary, serializeConversation } from "./index";
 import {
   createAssistantMessage,
   createCompactionSummaryMessage,
+  createNoticeMessage,
   createUserMessage,
   messageText,
   text,
@@ -89,6 +90,17 @@ describe("serializeConversation —— 消息 → 文本", () => {
 
     const out = serializeConversation(messages);
     expect(out).toContain("[Compaction summary]: ## Goal");
+  });
+
+  it("notice 不进摘要（C85：它是给人看的播报，对'压缩旧对话'没有信息量）", () => {
+    const messages: AgentMessage[] = [
+      createNoticeMessage("mcp-status", "MCP：4 台（已连接 3）", Date.now()),
+      createUserMessage("继续"),
+    ];
+
+    const out = serializeConversation(messages);
+    expect(out).not.toContain("MCP：4 台");
+    expect(out).toContain("继续");
   });
 
   it("空内容消息不产生空行", () => {

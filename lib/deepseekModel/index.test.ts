@@ -25,6 +25,7 @@ import { DeepSeekModel } from "./index";
 import {
   createAssistantMessage,
   createCompactionSummaryMessage,
+  createNoticeMessage,
   createUserMessage,
   messageText,
   text,
@@ -168,6 +169,33 @@ describe("toOpenAiMessages —— 进模型前转换", () => {
     expect(summaryMsg!.role).toBe("user");
     expect(String(summaryMsg!.content)).toContain("以下是旧上下文摘要");
     expect(String(summaryMsg!.content)).toContain("写排序算法");
+  });
+
+  it("⭐ notice **完全不发模型**（C85：状态给人看，模型自己会调 mcp_status）", async () => {
+    // 这是 notice 这条通道存在的全部意义：它进历史、进界面，但**永远不过网络**。
+    // 漏了这一处的后果不是报错，而是模型看到"自己没说过的话"，还会照着它答。
+    const capture = stubFetch(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: { role: "assistant", content: "ok" },
+            finish_reason: "stop",
+          },
+        ],
+      }),
+    );
+
+    const messages: AgentMessage[] = [
+      createNoticeMessage("mcp-status", "MCP：4 台（已连接 3）", Date.now()),
+      createUserMessage("继续"),
+    ];
+
+    await makeModel().complete({ systemPrompt: "sp", messages, tools: [] });
+
+    const { messages: sent } = capturedBody(capture);
+    // 只剩 system + user；播报一个字都没进请求体
+    expect(sent).toHaveLength(2);
+    expect(JSON.stringify(sent)).not.toContain("MCP：4 台");
   });
 
   it("请求头带 Bearer 与 Content-Type，body 带 model", async () => {

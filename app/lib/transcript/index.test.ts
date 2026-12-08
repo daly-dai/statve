@@ -78,6 +78,29 @@ const compaction = (summary: string): CompactionSummaryMessage => ({
 });
 
 describe("buildTranscript：回合边界", () => {
+  it("⭐ notice 自己开一个回合，内容挂在 `notice` 字段上（C85）", () => {
+    // 它既不是提问也不是回答：prompt/answer/steps 全空，只有 notice 有值。
+    // 组件据此渲染成一张卡片，而不是"用户问了什么 / 助手答了什么"。
+    const turns = buildTranscript([
+      user("看看 mcp 状态"),
+      {
+        role: "notice",
+        kind: "mcp-status",
+        text: "MCP：4 台（已连接 3 · 已关闭 1）",
+        timestamp: 500,
+      },
+    ]);
+
+    expect(turns).toHaveLength(2);
+    expect(turns[1].notice).toEqual({
+      kind: "mcp-status",
+      text: "MCP：4 台（已连接 3 · 已关闭 1）",
+    });
+    expect(turns[1].prompt).toBe("");
+    expect(turns[1].answer).toBe("");
+    expect(turns[1].steps).toEqual([]);
+  });
+
   it("两条用户消息 ⇒ 两个回合（一条用户消息开一回合）", () => {
     const turns = buildTranscript([
       user("第一个问题"),
