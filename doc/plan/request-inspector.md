@@ -472,7 +472,7 @@ export type RequestView = {
   - 三 tab、schema 展开、按原文看、重新抓取（`抓取于 19:19:07 → 19:20:10`）均通；
   - `/api/tools` 响应键与工具名、数量（17）与改前一致。
 - **commit**：`5a3befb` 分块 / `6953c3f` 装配点 / `118412b` 接口 / `cb4ecf3` UI。
-- **没跑**（见 `doc/iteration/i6.md` 终态表）：6②③（改 `AGENTS.md` 后不刷新 / 重启后现取；本机该会话工作区没有 `AGENTS.md`，需要用户挑一个带记忆的空间）、15/16（技能与 MCP 开关）、19（400 轮实测）、20（压缩摘要真机）。
+- **没跑**（见 `doc/iteration/i6.md` 终态表）：6②③（改 `AGENTS.md` 后不刷新 / 重启后现取；本机该会话工作区没有 `AGENTS.md`，需要用户挑一个带记忆的空间）、15/16（技能与 MCP 开关）、19（400 轮实测）、20（压缩摘要真机）。这五条当晚按「快速路线」补跑，结果见 7.5。
 
 ### 7.3 一个环境坑（会伪装成"代码没生效"）
 
@@ -484,3 +484,22 @@ export type RequestView = {
 - 旧 dev server（12-08 起）已停，重启后 HMR 恢复；重启前它的客户端产物是旧的，这解释了"C94 之后一直没水化"的旧现象。
 - Playwright 的剪贴板权限被拒，`复制全文` 的真机效果没验成（代码走 `navigator.clipboard`，本地 `localhost` 是安全上下文）；需要人点一次确认。
 - `GET /api/tools` 现在也会读 `AGENTS.md`（因为它走同一装配）—— 多一次小文件读，换来"三处不会漂"。
+
+### 7.5 五条遗留验收的补跑（2026-12-09 晚，用户选「快速路线」）
+
+**判据先说清**：能自动化的一律补成**单测/合成数据**（可重复、不进用户真实配置），只有"页面里点一下才知道"的那部分才真机。下表如实标每条是**哪种证据**。
+
+| # | 结论 | 证据 |
+|---|---|---|
+| 6② 改 `AGENTS.md` 后现取 | ✅ 真机（HTTP + 页面） | 临时工作空间 `%TEMP%\c87-accept` 写 `AGENTS.md`；改文件后**同一进程**再抓：hash `ff90dc4e062b` → `ec32758712de`，`memory.bytes` 114 → 134，提示词里旧句消失、新句出现。页面侧：打开后写 `UI-REFRESH-1909`，点「重新抓取」（`抓取于 19:55:35 → 19:55:50`）新句出现、旧句消失，**没有强刷** |
+| 6③ 重启服务后现取 | ✅ 真机 | 先写 `重启之后写的新规矩`，再 `taskkill` 掉旧 dev server（PID 17676）→ 起新进程 → `GET /api/request`：hash `add8afe228f4`、含那句话；响应头 `cache-control: no-store, no-cache, must-revalidate` |
+| 15 技能开关敏感性 | ⚠️ 单测（不是真拨用户配置） | 临时技能根 + 真 `loadSkills`；用配置弹框同一条写手 `setDisableModelInvocation` 拨到关 → 清单行 `- \`demo-skill\`: 演示用技能` 消失、`modelInvocable` true → false、`skills.count` 仍 1、hash 变 |
+| 16 MCP 开关敏感性 | ⚠️ 单测（假 host 换 server 列表） | servers `[]` → `[weather]`：出现 `## MCP server` 与 `- weather`、hash 变；再 `enabled: false`：整段消失且 hash **回到**空列表那个值（停用 = 与没配逐字节相同） |
+| 19 长会话 | ✅ 合成 1000 条消息（真 HTTP + 真 UI） | 会话文件 500 轮 / 1000 条：`GET /api/request` **366,913 B / 64ms**，`context.count=1000`、`chars=161,780`、`pressure=81,300`；UI 首屏 5 行（上读 "1000 条 · 161,780 字符 · 预估 81,300 / 1,000,000 tokens"）、按钮「还剩 995 条，每次 100 条」→ 点一次 105 行 / 剩 895。单测里同样 1000 条：**330,440 B / 装配 3ms**，断言 `< 1.5MB` |
+| 20 压缩摘要 | ✅ 已有单测，**没有**真跑压缩 | `request-view` 用真工厂 `createCompactionSummaryMessage` 造夹具：首条 `role=compactionSummary`、`summary` 全文、`tokensBefore=12000`、`compacted=true`。真跑一次压缩要调模型、花钱，且压缩**生产者**（会话存储侧）另有测试 —— 这里不重复付那份成本 |
+
+**今晚新发现的一个坑（值得记）**：合成会话的第一版助手消息**没带 `usage`**，`describeRequest` 直接 500 —— `Cannot read properties of undefined (reading 'totalTokens')`。原因：`computeContextPressure` 从最后一条助手消息的 `usage` 取读数。⇒ **这正是 AGENTS 11.5 ② 那条纪律的反面教材**：夹具得由真实生产者产出的形状来（真模型的助手消息一定带 usage）。补上 `usage` 后一次通过。
+
+**顺手做的一处收编**：上下文的"首 2 + 尾 3 + 每次一页"从 `context-section.tsx` 里抽成纯函数 `app/lib/request-view-window`（+5 条单测：`<=5`、6 条起折叠、1000 条默认 5/点一次 105、`extra` 超量不重复、负数当 0）。它不是 hook（不含 React 状态），按 AGENTS 11.9 该住 `app/lib`，也就能在 node 里测。
+
+**仍未跑**：`复制全文` 的剪贴板真机效果（Playwright 不给权限；留给用户点一次）。全量测试这一轮 **1288 通过 / 2 跳过**（90 个文件 + 1 个 integration 跳过）。
