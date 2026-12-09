@@ -13,6 +13,7 @@
 // ============================================================
 
 import { api } from "@/plugins/http";
+import type { RequestView } from "@/app/lib/request-view";
 import type {
   ChatHistoryResult,
   ApproveParams,
@@ -142,4 +143,20 @@ export function downloadSessionFile(sessionId: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+/**
+ * GET /api/request?sessionId= —— 「请求」观察页的数据（C87）。
+ *
+ * ⚠️ `cache: "no-store"` 是硬要求：这个接口每次现装配，被 HTTP 缓存住就会
+ * 显示旧提示词。服务端已经 `no-store`，客户端这一层也不能漏（详案 §4.5）。
+ */
+export function fetchRequestView(
+  sessionId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<RequestView> {
+  return api(`/api/request?sessionId=${encodeURIComponent(sessionId)}`, {
+    signal: opts?.signal,
+    cache: "no-store",
+  });
 }

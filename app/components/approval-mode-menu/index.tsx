@@ -19,31 +19,8 @@
 
 import { Menu } from "../ui/menu";
 import type { ApprovalMode } from "../../services/chat/types";
+import { APPROVAL_MODES } from "@/app/lib/approval-modes";
 import styles from "./approval-mode-menu.module.css";
-
-/** 三项各自的**一句人话**：菜单里只有三个词（建议 / YOLO / 禁止）等于黑话，
- *  第一次看到的人得猜。说明就写在这（原来住在 chip 的 title 里，很不好发现）。 */
-const MODES: {
-  value: ApprovalMode;
-  label: string;
-  description: string;
-}[] = [
-  {
-    value: "suggest",
-    label: "建议",
-    description: "写操作和 bash 都问你，只放行这一次",
-  },
-  {
-    value: "bypass",
-    label: "YOLO",
-    description: "全部放行（越界除外），调试用，重启恢复",
-  },
-  {
-    value: "never",
-    label: "禁止",
-    description: "需人工确认的工具直接拒绝",
-  },
-];
 
 type ApprovalModeMenuProps = {
   mode: ApprovalMode;
@@ -51,7 +28,8 @@ type ApprovalModeMenuProps = {
 };
 
 export function ApprovalModeMenu({ mode, onChange }: ApprovalModeMenuProps) {
-  const current = MODES.find((item) => item.value === mode) ?? MODES[0];
+  const current =
+    APPROVAL_MODES.find((item) => item.value === mode) ?? APPROVAL_MODES[0];
 
   return (
     <Menu
@@ -62,7 +40,7 @@ export function ApprovalModeMenu({ mode, onChange }: ApprovalModeMenuProps) {
       selection="single"
       triggerClassName={styles.trigger}
       panelClassName={styles.panel}
-      items={MODES.map((item) => ({
+      items={APPROVAL_MODES.map((item) => ({
         label: item.label,
         description: item.description,
         checked: item.value === mode,

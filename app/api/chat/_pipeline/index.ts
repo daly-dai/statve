@@ -25,7 +25,6 @@ import type { TraceRecorder } from "@/lib/trace";
 import { runAgentLoop, type ToolDecision } from "@/lib/agent";
 import {
   loadSkills,
-  buildSkillCatalog,
   renderSkillContent,
   findSkillInvocations,
   messageText,
@@ -33,15 +32,9 @@ import {
 } from "@/lib";
 import type { ToolContext } from "@/lib/tools";
 import { config } from "@/lib/config";
-import {
-  readWorkspaceMemory,
-  renderWorkspaceMemorySection,
-} from "@/app/lib/workspace-memory";
 import type { StreamFrame } from "./frames";
-import { buildSystemPrompt } from "./prompt";
-import { createPipelineTools } from "./tools";
+import { prepareModelRequest } from "./request-view";
 import { getMcpHost } from "@/lib/mcp/runtime";
-import { renderMcpServersSection } from "@/lib/mcp/prompt";
 import { maybeCompact } from "./compact";
 import { computeContextPressure } from "./context";
 
@@ -136,61 +129,26 @@ export async function runPipeline(params: RunPipelineParams) {
     }
   }
 
-  const context = store.buildContext();
-
-  // 1e) 每请求组装工具注册表（_pipeline/tools.ts）：
-  //     todo/askUser 两个 hooks 闭包都在 tools.ts 内部统一绑定（传 recorder 拿 runId）。
-  const toolRegistry = createPipelineTools({
-    toolContext,
-    store,
-    recorder,
-    send,
-  });
-
-  // 1e-2) MCP：把这一代该给模型的工具注册进去。
-  //   一次做完三件事：① 从 messages 重放激活记录 ② 决定要不要注册 tool_search
-  //   ③ 顺手拿到每台 server 的状态与工具数（提示词那一节要用）。
-  //   ⚠️ 没有配置 / 没批准 / 没连上时它返回空数组 —— 行为与没有 MCP 时一致。
-  // ⭐ C86：`onActivate` 让 `tool_search` 命中时**当场**把真工具注册进来 ——
-  //    没有它，激活要等到下一次请求才生效，同一轮里逐把调用全是 `Tool not found`。
+  // 1e) 装配"这一代给模型的东西"（C87 唯一装配点，2026-12-09）：
+  //     上下文 / 工具注册表 / MCP 工具 / 工作区记忆 / 系统提示词全在 `prepareModelRequest`。
+  //     `GET /api/request` 调的是同一个函数 —— 观察页和真实请求才可能一致。
+  //     ⚠️ 调用方负责"前戏"：用户消息已落盘、技能手势已注入（有副作用，观察页不做）。
   //
-  // ⭐ 2026-12-08：**先等正在连的落定，再算工具清单**。
+  // ⭐ 2026-12-08：**先等正在连的 MCP 落定，再算工具清单**（只有 pipeline 等，观察页不等）。
   //    懒连接的直接后果是"冷启动后第一条消息里 server 还在 connecting、工具清单为空、
-  //    连 tool_search 都不注册"——模型只能退回联网。而这些 MCP 往往**没有平替**
-  //    （用户真机：weather 那条被答成"你现在用不了"，然后去抓了网页）。
+  //    连 tool_search 都不注册"——模型只能退回联网。而这些 MCP 往往**没有平替**。
   //    上限 `config.mcp.readyTimeoutMs`（默认 20s）；只等首次连接，不等失败退避。
   const host = getMcpHost();
   await host.manager.waitForConnected(config.mcp.readyTimeoutMs);
 
-  const mcp = host.toolsForRequest(context, {
-    onActivate: (tool) => toolRegistry.register(tool),
-  });
-  for (const tool of mcp.tools) toolRegistry.register(tool);
-
-  // 1f) 系统提示词的**唯一装配点**（C34，2026-09-16 从 route.ts 搬来）。
-  //     为什么搬：提示词有三个输入，其中"各工具专属的规矩"来自 `toolRegistry.guidelines()`
-  //     —— 而注册表是在这一层建的。放在 route.ts 就只能装两个，第三个没地方来。
-  //     搬完的收益是三个输入同源；代价是 route 少一个参数、这里多十行。
-  //   - 时间：每请求现取（模型需要知道"现在"，否则把训练截止当今年 —— 2026-09-14 真机 bug）
-  //   - 技能清单：用上面那份 `skills`（**同一遍扫描**，不为了提示词再扫一次）
-  //   - 工具规矩：各工具自己声明、注册表收集（文本住工具文件，不住提示词 —— 见 C34 判据）
-  //   - 工作区记忆（B10）：读工作区根的 `AGENTS.md`。每请求现读、不缓存 ——
-  //     重读不改变字符串 ⇒ 系统提示词不变 ⇒ 前缀缓存照样命中；只有文件真变了才废一次
-  //     （代价：整段会话按未命中价重算，约 10 倍输入成本）。文件出任何问题都只是
-  //     "这一节不出现"，不让整轮请求失败。
-  const workspaceMemory = renderWorkspaceMemorySection(
-    await readWorkspaceMemory(toolContext.workspaceRoot),
-  );
-
-  //   - 工作空间路径（C74）：会话头的 `cwd`，告诉模型"你在哪"—— 不给的话它
-  //     只有相对路径可用，想拼绝对路径只能猜
-  const systemPrompt = buildSystemPrompt({
-    // now 走默认（注入时刻只是为了可测）
-    workspaceRoot: toolContext.workspaceRoot,
-    skillCatalog: buildSkillCatalog(skills, diagnostics),
-    toolGuidelines: toolRegistry.guidelines(),
-    workspaceMemory,
-    mcpServers: renderMcpServersSection(mcp.servers),
+  const { context, toolRegistry, systemPrompt } = await prepareModelRequest({
+    toolContext,
+    store,
+    skills,
+    diagnostics,
+    recorder,
+    send,
+    host,
   });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。

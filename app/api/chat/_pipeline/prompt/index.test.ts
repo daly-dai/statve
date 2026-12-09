@@ -12,7 +12,11 @@
 
 import { describe, expect, it } from "vitest";
 import { createToolRegistry } from "@/lib/tools";
-import { buildSystemPrompt, formatCurrentDate } from ".";
+import {
+  buildSystemPrompt,
+  buildSystemPromptBlocks,
+  formatCurrentDate,
+} from ".";
 
 /** 固定时刻（本地时区构造，落在哪一天与时区无关）——2026-09-14 是星期一 */
 const FIXED = new Date(2026, 8, 14, 18, 43);
@@ -412,5 +416,75 @@ describe("buildSystemPrompt —— 工作空间路径（C74）", () => {
     const build = () =>
       buildSystemPrompt({ now: FIXED, workspaceRoot: WORKSPACE });
     expect(build()).toBe(build());
+  });
+});
+
+// ------------------------------------------------------------
+// 带出处的分块（C87「请求」观察页，2026-12-09 加）
+// ------------------------------------------------------------
+// 分块**只做标注**：不改发出的字节。这条不变量是整个观察页"看到的就是真的"
+// 的地基 —— 一旦 blocks 拼回去跟 buildSystemPrompt 不等，页面就开始撒谎。
+
+describe("buildSystemPromptBlocks —— 带出处的分块（C87）", () => {
+  /** 六路输入全给：这样每个可选块都会出现 */
+  const ALL = {
+    now: FIXED,
+    workspaceRoot: "E:\\work\\proj",
+    skillCatalog: "- `alpha`: 甲技能",
+    toolGuidelines: [{ name: "bash", text: "规矩一" }],
+    workspaceMemory: "记忆正文",
+    mcpServers: "## MCP server\n\n- deepwiki · 说明",
+  };
+
+  it("⭐ 拼回去逐字节等于整份提示词（分块只是标注，不改字节）", () => {
+    for (const input of [ALL, { now: FIXED }]) {
+      const blocks = buildSystemPromptBlocks(input);
+      expect(blocks.map((block) => block.text).join("\n")).toBe(
+        buildSystemPrompt(input),
+      );
+    }
+  });
+
+  it("块 id 唯一、text 非空、出处不空（空块会多插一个换行，拼接就不等了）", () => {
+    const blocks = buildSystemPromptBlocks(ALL);
+    expect(new Set(blocks.map((block) => block.id)).size).toBe(blocks.length);
+    for (const block of blocks) {
+      expect(block.text.length).toBeGreaterThan(0);
+      expect(block.source.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("⭐ 出处分类：写死的=static / 文件与配置=injected / 每请求算=generated", () => {
+    const byId = new Map(
+      buildSystemPromptBlocks(ALL).map((block) => [block.id, block]),
+    );
+    expect(byId.get("identity")?.origin).toBe("static");
+    expect(byId.get("date")?.origin).toBe("generated");
+    expect(byId.get("tool-guidelines")?.origin).toBe("generated");
+    expect(byId.get("skills")?.origin).toBe("injected");
+    expect(byId.get("workspace-memory")?.origin).toBe("injected");
+    expect(byId.get("mcp")?.origin).toBe("injected");
+  });
+
+  it("可选输入缺席 ⇒ 对应块不出现（与 buildSystemPrompt 的省略一致）", () => {
+    const ids = buildSystemPromptBlocks({ now: FIXED }).map(
+      (block) => block.id,
+    );
+    expect(ids).not.toContain("skills");
+    expect(ids).not.toContain("tool-guidelines");
+    expect(ids).not.toContain("workspace-memory");
+    expect(ids).not.toContain("mcp");
+    expect(ids).toContain("tool-principles");
+  });
+
+  it("前导空行留在块里（展示层不许 trim，否则拼回去就不等了）", () => {
+    const byId = new Map(
+      buildSystemPromptBlocks(ALL).map((block) => [block.id, block]),
+    );
+    expect(byId.get("date")?.text.startsWith("\n## 当前日期")).toBe(true);
+    expect(
+      byId.get("workspace-memory")?.text.startsWith("\n## 工作区说明"),
+    ).toBe(true);
+    expect(byId.get("mcp")?.text.startsWith("\n## MCP server")).toBe(true);
   });
 });

@@ -17,12 +17,12 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib/session";
-import { getMcpHost } from "@/lib/mcp/runtime";
+import { loadSkills } from "@/lib";
 import {
   createSessionStore,
   toolContextForWorkspace,
 } from "../chat/_pipeline/context";
-import { createPipelineTools } from "../chat/_pipeline/tools";
+import { prepareModelRequest } from "../chat/_pipeline/request-view";
 
 export const runtime = "nodejs";
 
@@ -43,30 +43,31 @@ export async function GET(req: NextRequest) {
 
   const store = await createSessionStore(sessionId);
   const toolContext = toolContextForWorkspace(location.cwd);
+  // 技能扫一遍（装配要用它拼提示词；本路由虽然只回工具，但装配只有一个入口）
+  const { skills, diagnostics } = loadSkills(toolContext.skillsRoots);
 
-  const registry = createPipelineTools({
+  // ⭐ C87：和 pipeline / `/api/request` 调**同一个装配函数**。
+  // 不建真 recorder（`ask_user_question` 那条路才用到它，这里不会触发）——
+  // 否则每探一次就多一个空轨迹文件。
+  const prepared = await prepareModelRequest({
     toolContext,
     store,
-    // 只读探测只需要 `runId`（`ask_user_question` 那条路才用到它，这里不会触发）。
-    // 不建真 recorder 是**故意的**：否则每探一次就多一个空轨迹文件。
+    skills,
+    diagnostics,
     recorder: { runId: `tools-probe_${Date.now()}` },
     send: () => {
       // 这条路由不推流：工具装配只用到 send 做副作用推送，探测时没有副作用
     },
   });
 
-  // MCP：和 pipeline 同一步、同一份入参（`buildContext()` 决定激活重放）
-  const mcp = getMcpHost().toolsForRequest(store.buildContext());
-  for (const tool of mcp.tools) registry.register(tool);
-
   return NextResponse.json({
     sessionId,
     workspaceRoot: toolContext.workspaceRoot,
     /** 这一代给模型的全部工具定义（name / description / parameters） */
-    tools: registry.definitions(),
+    tools: prepared.toolRegistry.definitions(),
     /** 每台 MCP server：状态 / 工具数 / 是否启用 */
-    mcpServers: mcp.servers,
+    mcpServers: prepared.mcp.servers,
     /** 配置层面的问题（坏 server / 不支持的形态） */
-    mcpProblems: mcp.problems,
+    mcpProblems: prepared.mcp.problems,
   });
 }

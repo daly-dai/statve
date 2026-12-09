@@ -151,7 +151,7 @@ export function buildSystemPrompt(input?: BuildSystemPromptInput): string; // = 
 | `workspace` | 工作空间 | 动态 | 会话头的 `cwd`（`:147-149`） |
 | `date` | 当前日期 | 动态 | 运行时时钟 + 时区（`formatCurrentDate`） |
 | `tool-principles` | 工具使用原则（通用） | 默认 | 写死（`:166-169`） |
-| `tool-guidelines` | 工具使用原则（各工具自己的规矩） | 动态 | `ToolRegistry.guidelines()`（**紧跟上一块，提示词里没有新标题**） |
+| `tool-guidelines` | 各工具自己的规矩 | 动态 | 各工具文件自己声明（`ToolRegistry` 收集） |
 | `skills` | 技能清单 | 注入 | 技能根扫描（`loadSkills`） |
 | `web` | 什么时候必须联网 | 默认 | 写死（`:179-193`） |
 | `citation` | 引用来源 | 默认 | 写死（`:195-199`） |
@@ -173,7 +173,7 @@ export type RequestView = {
   fetchedAt: number;              // 抓取时刻（毫秒），界面必须显示
   workspaceRoot: string;
   model:
-    | { label: string; provider: string; contextWindow: number }
+    | { label: string; model: string; contextWindow: number }
     | { error: string };          // 缺 key 时仍返回其余部分
   approval: { mode: ApprovalMode };
   prompt: {
@@ -441,8 +441,46 @@ export type RequestView = {
 
 ---
 
-## 六、⚠️ 缺什么才能定案
+## 六、开工前缺口（2026-12-09 已全部处置）
 
-1. **静态 demo 未出**：§4.6 只定了信息架构与交互，配色 / 字号 / 折叠形态以 demo 为准 —— 用户说「可以」之后才写 `app/` 下的 UI。
-2. **§4.2 的结构改动待确认**：为了让观察页不撒谎，要动 `_pipeline/index.ts` 与 `/api/tools/route.ts` 的装配（**不是红线文件**，行为不变，靠 §五 第 2 条证明）。若用户不接受，退路是"观察页复制一份装配" —— 但那是已知会漂的路，不建议。
-3. **C71 是否随后启动**：本项只解决"请求时刻"，事后回放仍缺；那是一项独立决策（落盘可先在 pipeline 层做、不必碰红线），不影响 C87 定案。
+1. ✅ **静态 demo**：已出并确认 —— `workspace/prototype-c87-request-inspector.html`；用户 2026-12-09 回「开工」。
+2. ✅ **§4.2 的结构改动**：已确认并落地 —— pipeline / `/api/tools` / `/api/request` 三处同源，靠 §五 第 2 条（逐字节相等）证明行为未变。
+3. **C71 仍待定**（不影响本项）：本项只解决"请求时刻"；多版本/回放的材料在 `doc/plan/prompt-replay.md`。
+
+---
+
+## 七、实施补记（2026-12-09）
+
+### 7.1 落地点（与 §4.10 的差异）
+
+- 提示词分块在 `app/api/chat/_pipeline/prompt/index.ts`：`buildSystemPromptBlocks` + `buildSystemPrompt`（后者 = 前者拼回去）。
+- 唯一装配点在 `app/api/chat/_pipeline/request-view/index.ts`：`prepareModelRequest` / `describeRequest`；wire 类型在 `app/lib/request-view.ts`（type-only）。
+- pipeline 删掉 1c–1f 的 40 行，改调 `prepareModelRequest`；`/api/tools` 改调同一函数，响应键不变。
+- UI：`stage-tabs` 第三个 tab + `stage-body`（三选一）+ `request-pane/`（壳 + 5 个 section）+ `page.tsx` 保持 500 行（ESLint 实测 499）。
+- 审批标签抽到 `app/lib/approval-modes.ts`（菜单与观察页共用）。
+- **与 §4.4 的一处差异**：`model` 用 `{ label, model, contextWindow }`，没有 `provider`（`label` 就是 provider 显示名；`model` 是模型 id）。文档已同步。
+- **与 §4.6 的一处差异**：上下文"回到首 2 + 尾 3"用 `<ContextSection key={fetchedAt}>` 重挂载实现，而不是 effect 里 `setExtra(0)` —— 后者触发 `react-hooks/set-state-in-effect`（cascading render）。
+
+### 7.2 证据
+
+- **逐字节**：固定输入下重构前后 `buildSystemPrompt` 输出相等 —— full 1454 字符 `19131e546deea781`、minimal 1186 字符 `ef5948889303c918`；`blocks.map(text).join("\n")` 也等于全文（单测 + 临时脚本比对，脚本已删）。
+- **单测**：`prompt` +5、`request-view` +5（含"每次调用重读 AGENTS.md"）；全量 **1280 通过 / 2 跳过**。
+- **真机**（`localhost:3000`，会话 `s_2026-12-09T06-37-07-652Z_8tbrk1`）：
+  - `GET /api/request` 200 / 58,344 B / 257ms（首编译）；
+  - `cache-control: no-store, no-cache, must-revalidate`；
+  - prompt 10,367 字符 / 10 块 / `#c4cbe455ffd3`；工具 17；上下文 1 条（notice）；MCP 4 台；
+  - 三 tab、schema 展开、按原文看、重新抓取（`抓取于 19:19:07 → 19:20:10`）均通；
+  - `/api/tools` 响应键与工具名、数量（17）与改前一致。
+- **commit**：`5a3befb` 分块 / `6953c3f` 装配点 / `118412b` 接口 / `cb4ecf3` UI。
+- **没跑**（见 `doc/iteration/i6.md` 终态表）：6②③（改 `AGENTS.md` 后不刷新 / 重启后现取；本机该会话工作区没有 `AGENTS.md`，需要用户挑一个带记忆的空间）、15/16（技能与 MCP 开关）、19（400 轮实测）、20（压缩摘要真机）。
+
+### 7.3 一个环境坑（会伪装成"代码没生效"）
+
+**用 `127.0.0.1` 打开页面时，Next 16 dev 会把 `/_next/hmr` 与 `__nextjs_font` 当跨源请求挡住（403）**，页面看起来"没水化"：按钮点了没反应、snapshot 里没有 React 键、也没有 API 请求。服务端日志原文写着要配 `allowedDevOrigins`。
+⇒ **浏览器验收一律用 `http://localhost:3000`**（不是 `127.0.0.1`）。同一天先在 127.0.0.1 上排查了很久，最后是这行日志破的案 —— 记在这里，免得下次再把它当成"新代码坏了"。
+
+### 7.4 其他记一笔
+
+- 旧 dev server（12-08 起）已停，重启后 HMR 恢复；重启前它的客户端产物是旧的，这解释了"C94 之后一直没水化"的旧现象。
+- Playwright 的剪贴板权限被拒，`复制全文` 的真机效果没验成（代码走 `navigator.clipboard`，本地 `localhost` 是安全上下文）；需要人点一次确认。
+- `GET /api/tools` 现在也会读 `AGENTS.md`（因为它走同一装配）—— 多一次小文件读，换来"三处不会漂"。
