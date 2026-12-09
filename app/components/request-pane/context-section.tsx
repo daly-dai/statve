@@ -13,6 +13,7 @@
 
 import { useMemo, useState } from "react";
 import type { RequestContextItem, RequestView } from "@/app/lib/request-view";
+import { contextWindow } from "@/app/lib/request-view-window";
 import styles from "./index.module.css";
 
 /** 每点一次「展开中间」多挂多少条 */
@@ -101,22 +102,4 @@ function ContextRow({ item }: { item: RequestContextItem }) {
       </div>
     </li>
   );
-}
-
-/** 首 2 + 尾 3；`extra` 从中间往上多取（每次一页） */
-function contextWindow(
-  items: RequestContextItem[],
-  extra: number,
-): { visible: RequestContextItem[]; hidden: number } {
-  if (items.length <= 5) return { visible: items, hidden: 0 };
-  const middle = items.slice(2, items.length - 3);
-  const take = Math.min(extra, middle.length);
-  return {
-    visible: [
-      ...items.slice(0, 2),
-      ...middle.slice(0, take),
-      ...items.slice(-3),
-    ],
-    hidden: middle.length - take,
-  };
 }

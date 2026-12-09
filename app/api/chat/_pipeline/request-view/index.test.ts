@@ -9,10 +9,11 @@
 // 工厂造，和真管道同源，不是我手拼的对象。
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonlSessionStore } from "@/lib/session";
+import { setDisableModelInvocation } from "@/lib/skill/frontmatter";
 import {
   createAssistantMessage,
   createCompactionSummaryMessage,
@@ -63,6 +64,15 @@ const MODEL = {
   model: "deepseek-v4-flash",
   contextWindow: 1_000_000,
 } as const;
+
+/** 技能开关那条（15）用的真 SKILL.md —— 正文不会被塞进提示词，只有清单那一行会 */
+const SKILL_CONTENT = `---
+name: demo-skill
+description: 演示用技能
+---
+
+正文不会被塞进系统提示词（只有清单那一行会）。
+`;
 
 describe("describeRequest —— 请求观察页的数据", () => {
   it("⭐ 提示词 = blocks 拼回去，且工具/上下文来自同一套装配", async () => {
@@ -241,4 +251,141 @@ describe("describeRequest —— 请求观察页的数据", () => {
     expect(second.prompt.text).not.toContain("旧规矩");
     expect(second.prompt.hash).not.toBe(first.prompt.hash);
   });
+
+  // ----------------------------------------------------------
+  // 开关敏感性：15（技能）/ 16（MCP）
+  // ----------------------------------------------------------
+  // 观察页每次现算，所以"拨开关 → 提示词变"应当是**免费的**（不缓存、不重启）。
+  // 这里把两把开关各拨一次，证明它真的免费 —— 同时证明拨的是**真文件**，
+  // 不是页面自己另存的一份账。
+  // ----------------------------------------------------------
+
+  it("⭐ 15 技能开关：拨 disable-model-invocation 前后，清单与 modelInvocable 同步变", async () => {
+    const { dir, store } = await makeStore();
+    const skillsRoot = await makeSkillsRoot(dir, SKILL_CONTENT);
+
+    const read = () =>
+      describeRequest({
+        sessionId: "s_test",
+        store,
+        toolContext: { workspaceRoot: dir, skillsRoots: [skillsRoot] },
+        model: MODEL,
+        approval: "suggest",
+        host: { toolsForRequest: () => EMPTY_MCP },
+      });
+
+    const on = await read();
+    expect(on.prompt.text).toContain("- `demo-skill`: 演示用技能");
+    expect(on.skills.items[0]?.modelInvocable).toBe(true);
+
+    // 用配置弹框同一条写手拨到「关」（它只返回新内容，写盘是调用方的事）
+    await writeFile(
+      join(skillsRoot, "demo-skill", "SKILL.md"),
+      setDisableModelInvocation(SKILL_CONTENT, true),
+      "utf8",
+    );
+
+    const off = await read();
+    expect(off.prompt.text).not.toContain("demo-skill");
+    expect(off.skills.items[0]?.modelInvocable).toBe(false);
+    // 技能本身还在（面板要用），只是模型清单里没了
+    expect(off.skills.count).toBe(1);
+    expect(off.prompt.hash).not.toBe(on.prompt.hash);
+  });
+
+  it("⭐ 16 MCP 开关：server 列表增删（含停用）→ 提示词 MCP 段随之出现/消失", async () => {
+    const { dir, store } = await makeStore();
+
+    const read = (servers: McpRequestTools["servers"]) =>
+      describeRequest({
+        sessionId: "s_test",
+        store,
+        toolContext: makeContext(dir),
+        model: MODEL,
+        approval: "suggest",
+        host: {
+          toolsForRequest: () => ({
+            tools: [],
+            servers,
+            problems: [],
+            stale: false,
+          }),
+        },
+      });
+
+    const weather = {
+      name: "weather",
+      state: "ready" as const,
+      toolCount: 1,
+      enabled: true,
+    };
+
+    const none = await read([]);
+    expect(none.prompt.text).not.toContain("## MCP server");
+
+    const on = await read([weather]);
+    expect(on.prompt.text).toContain("## MCP server");
+    expect(on.prompt.text).toContain("- weather");
+    expect(on.prompt.hash).not.toBe(none.prompt.hash);
+
+    // 用户把 server 停用（enabled=false）：模型拿不到它的工具 ⇒ 提示词里连名字都不该出现
+    const disabled = await read([{ ...weather, enabled: false }]);
+    expect(disabled.prompt.text).not.toContain("## MCP server");
+    expect(disabled.prompt.hash).toBe(none.prompt.hash);
+  });
+
+  // ----------------------------------------------------------
+  // 19：长会话的响应体（页面"渲染不动"的另一半原因在 DOM，分页逻辑见
+  // `app/lib/request-view-window` 的单测）
+  // ----------------------------------------------------------
+
+  it("⭐ 19 1000 条消息：响应体 < 1.5MB，且每条只给 80 字预览", async () => {
+    const { dir, store } = await makeStore();
+    const turn =
+      "这一轮的问题和回答都故意写长一点，模拟真实对话里那种一段话四五行的情况。";
+    // 三份拼起来 > 80 字，才会真的触发预览截断（否则断言测的是"没截断"）
+    const body = turn.repeat(3);
+    for (let index = 0; index < 500; index++) {
+      await store.appendMessage(createUserMessage(`第 ${index} 轮：${body}`));
+      await store.appendMessage(
+        createAssistantMessage([text(`第 ${index} 轮：${body}`)]),
+      );
+    }
+
+    const started = performance.now();
+    const view = await describeRequest({
+      sessionId: "s_test",
+      store,
+      toolContext: makeContext(dir),
+      model: MODEL,
+      approval: "suggest",
+      host: { toolsForRequest: () => EMPTY_MCP },
+    });
+    const elapsedMs = Math.round(performance.now() - started);
+    const bytes = Buffer.byteLength(JSON.stringify(view), "utf8");
+
+    // 真机读数：这条日志就是 i6 里"实测"那一格的来源，不靠回忆
+    console.log(
+      `[C87/19] 1000 条消息：${bytes} 字节 / 装配 + 折视图 ${elapsedMs} ms`,
+    );
+
+    expect(view.context.count).toBe(1000);
+    expect(bytes).toBeLessThan(1_500_000);
+    // 预览截断到 80 字 + 省略号：上限 81（`chars` 才是真实长度）
+    expect(view.context.items.every((item) => item.preview.length <= 81)).toBe(
+      true,
+    );
+    console.log("[C87/19] 首条：", JSON.stringify(view.context.items[0]));
+    expect(view.context.items[0]?.preview.endsWith("…")).toBe(true);
+    expect(view.context.items[0]?.chars).toBeGreaterThan(81);
+  });
 });
+
+/** 临时技能根（真目录 + 真 SKILL.md —— 走生产同一条 `loadSkills`） */
+async function makeSkillsRoot(baseDir: string, body: string): Promise<string> {
+  const root = join(baseDir, "skills");
+  const dir = join(root, "demo-skill");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "SKILL.md"), body, "utf8");
+  return root;
+}
