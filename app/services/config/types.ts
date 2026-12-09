@@ -73,3 +73,22 @@ export type ConfigData = {
     diagnostics: ConfigSkillDiagnostic[];
   };
 };
+
+/**
+ * POST /api/mcp/test 的返回（C94 配置页的「测试连接」）。
+ *
+ * `probed: true` = 这台是**关着的**，走了一次性探针（连 → 列工具 → 立刻关，
+ * 不写回连接管理器）—— 界面据此标一句"这台当前是关闭的"。
+ */
+export type McpTestResult = {
+  ok: boolean;
+  /** 结束时那一档（`ready` / `connecting` / `backoff` / `stopped`） */
+  state: string;
+  toolCount: number;
+  durationMs: number;
+  probed: boolean;
+  /** 我们的判断（超时 / 没有这一台） */
+  error?: string;
+  /** 连接自身说的（stderr 尾 / HTTP 状态码那段）—— 原样显示，不加工 */
+  lastError?: string;
+};

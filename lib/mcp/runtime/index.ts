@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RegisteredTool } from "../../tools/types";
 import { createToolSearchTool } from "../../tools/tool-search";
+import { createMcpConnectTool } from "../../tools/mcp-connect";
 import { config } from "../../config";
 import { collectActivatedNames, pickActivated } from "../activation";
 import {
@@ -28,6 +29,8 @@ import {
 } from "../config";
 import {
   createMcpManager,
+  type ForceConnectOptions,
+  type ForceConnectResult,
   type McpConnection,
   type McpEvent,
   type McpManager,
@@ -74,12 +77,50 @@ export type McpHost = {
     messages: readonly ActivationMessage[],
     input?: McpRequestToolsInput,
   ): McpRequestTools;
+  /**
+   * 给**模型入口**的强制连接（`mcp_connect`）。
+   *
+   * 与 `testServer` 的差别只有一处：**关着的那台直接拒绝**（6.2）—— "关"是用户的决定，
+   * 模型连上给工具等于绕过开关；而配置页的"测试"是用户自己点的，可以测。
+   */
+  forceConnect(
+    serverName: string,
+    options?: ForceConnectOptions,
+  ): Promise<ForceConnectResult>;
+  /**
+   * 给**配置页「测试连接」**的入口：`enabled: false` 的那台也允许测，
+   * 走**探针**（临时连一下 → 列工具 → 立刻关），**不写回 manager**
+   * —— 否则"关着"的那台会在后台常驻一个进程，开关的语义就破了（6.2）。
+   */
+  testServer(
+    serverName: string,
+    options?: { timeoutMs?: number },
+  ): Promise<ForceConnectResult>;
   dispose(): Promise<void>;
 };
 
 /** 默认配置文件的位置：`<数据根>/mcp.json`（数据根规则住在 `lib/config`） */
 export function defaultMcpConfigPath(): string {
   return join(config.paths.home, "mcp.json");
+}
+
+/** 配置页「测试连接」的上限：20s（详案 6.8 —— 握手本身的上限是 60s，人不会等那么久） */
+const TEST_TIMEOUT_MS = 20_000;
+
+/** 「配置里没有这一台」的统一说法（两个入口共用一份，免得一边改了另一边没改） */
+function notFoundResult(serverName: string): ForceConnectResult {
+  return {
+    name: serverName,
+    state: "stopped",
+    ok: false,
+    tools: [],
+    durationMs: 0,
+    error: `没有叫「${serverName}」的 MCP server（配置里没有这一台）。`,
+  };
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -114,9 +155,13 @@ export function createMcpHost(options?: {
   // `mcp_status`）必须能说出"有这么一台，只是被关掉了"：只说 0 台是**假话**。
   const activeServers = servers.filter((server) => server.enabled);
 
+  // 起一条连接的**唯一入口**：manager 用它建立常驻连接，探针用它建一次性连接。
+  // ⚠️ 必须是同一个函数：测试里注入的假连接才能同时覆盖这两条路。
+  const connectServer = options?.connect ?? connectionFor;
+
   const manager = createMcpManager({
     servers: activeServers,
-    connect: options?.connect ?? connectionFor,
+    connect: connectServer,
     onEvent: options?.onEvent,
   });
 
@@ -222,13 +267,171 @@ export function createMcpHost(options?: {
       }),
     );
 
+    // ⭐ C94：`mcp_connect` **无条件**进列表（对齐 `mcp_status` 的判例，详案 6.6）——
+    // 0 台时它也能立刻答"还没配置任何 server"；而且条件注册会让提示词随 server 数量抖动。
+    tools.push(
+      createMcpConnectTool({
+        connect: (serverName, options) =>
+          forceConnectForModel(serverName, options),
+        activateToolsOf: (serverName) => {
+          // ⚠️ **现读快照**：连上之后这一台才第一次有工具（请求开始时它还是空的，
+          // 所以闭包里那份 `deferredTools` 里根本没有它 —— 详案 6.4）。
+          const snapshot = manager
+            .snapshot()
+            .find((server) => server.name === serverName);
+          if (!snapshot || snapshot.tools.length === 0) return [];
+          const generated = createMcpTools({
+            servers: [snapshot],
+            callTool: manager.callTool,
+          });
+          problems.push(...generated.problems);
+          // 本轮可见 = 立刻注册；下一轮可见 = 结果文本里的 `[activated: …]`（两条腿）
+          for (const tool of generated.tools) input?.onActivate?.(tool);
+          return generated.tools.map((tool) => tool.name);
+        },
+      }),
+    );
+
     return { tools, servers: serversReadout, problems, stale };
+  }
+
+  /**
+   * **模型入口**：关着的那台直接拒绝（详案 6.2）。
+   * 理由：`enabled: false` 的用户决定，模型没有能改变它的动作；
+   * 连上给工具 = 绕过开关。它该做的是把这件事说出来。
+   */
+  async function forceConnectForModel(
+    serverName: string,
+    options: ForceConnectOptions = {},
+  ): Promise<ForceConnectResult> {
+    const server = servers.find((item) => item.name === serverName);
+    if (!server) return notFoundResult(serverName);
+    if (!server.enabled) {
+      return {
+        name: serverName,
+        state: "stopped",
+        ok: false,
+        tools: [],
+        durationMs: 0,
+        error: `「${serverName}」在配置里是关着的（enabled: false）—— 开关只能由用户在配置界面打开。`,
+      };
+    }
+    return manager.forceConnect(serverName, options);
+  }
+
+  /**
+   * **配置页入口**：`enabled: false` 的那台也允许测。
+   *
+   * 走**探针**：临时连一下 → 列工具 → 立刻关，**不写回 manager**。
+   * 否则"关着"的那台会在后台常驻一个进程 —— 开关的语义就破了（详案 6.2）。
+   */
+  async function testServer(
+    serverName: string,
+    options: { timeoutMs?: number } = {},
+  ): Promise<ForceConnectResult> {
+    const server = servers.find((item) => item.name === serverName);
+    if (!server) return notFoundResult(serverName);
+    // 开着的：就是一次"真的连上"（顺带让它真的可用 —— 这本来就是用户点测试想要的结果）
+    if (server.enabled) {
+      return manager.forceConnect(serverName, {
+        ...(options.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: options.timeoutMs }),
+      });
+    }
+    return probeServer(server, options.timeoutMs ?? TEST_TIMEOUT_MS);
+  }
+
+  /**
+   * 一次性探针：连 → 列工具 → 立刻关。
+   *
+   * 两个细节都是"不这么做就出事"：
+   *   ① **迟到的连接也要关**：超时那一刻拿不到句柄，只能在 `opened.then` 里补一刀，
+   *      否则宿主上会留一个没人管的孤儿进程（stdio 层踩过同样的坑）；
+   *   ② 失败也要关：`connect` 起了一半就抛，句柄可能已经存在。
+   */
+  async function probeServer(
+    server: McpServerConfig,
+    timeoutMs: number,
+  ): Promise<ForceConnectResult> {
+    const startedAt = Date.now();
+    const elapsed = (): number => Date.now() - startedAt;
+    let timedOut = false;
+    let closed = false;
+
+    const closeOnce = async (
+      connection: McpConnection | undefined,
+    ): Promise<void> => {
+      if (!connection || closed) return;
+      closed = true;
+      try {
+        await connection.close();
+      } catch {
+        // 关的时候报错没人能处理，也不能让它把关闭流程卡住（同 manager 的 closeQuietly）
+      }
+    };
+
+    const opened = connectServer(server).then(async (connection) => {
+      if (timedOut) await closeOnce(connection);
+      return connection;
+    });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const connection = await Promise.race([
+        opened,
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error(`${Math.round(timeoutMs / 1_000)}s 内没连上`));
+          }, timeoutMs);
+        }),
+      ]);
+      const tools = await connection.listTools();
+      return {
+        name: server.name,
+        state: "ready",
+        ok: true,
+        tools,
+        durationMs: elapsed(),
+        probed: true,
+      };
+    } catch (error) {
+      if (timedOut) {
+        return {
+          name: server.name,
+          state: "connecting",
+          ok: false,
+          tools: [],
+          durationMs: elapsed(),
+          error: `「${server.name}」还在连（超过 ${Math.round(timeoutMs / 1_000)}s 没连上）。这是**测试**，它不会自己重试 —— 稍后再点一次。`,
+          probed: true,
+        };
+      }
+      return {
+        name: server.name,
+        state: "backoff",
+        ok: false,
+        tools: [],
+        durationMs: elapsed(),
+        error: `测试没能连上「${server.name}」。`,
+        lastError: messageOf(error),
+        probed: true,
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+      void opened
+        .then((connection) => closeOnce(connection))
+        .catch(() => undefined);
+    }
   }
 
   return {
     manager,
     servers,
     toolsForRequest,
+    forceConnect: forceConnectForModel,
+    testServer,
     dispose: () => manager.dispose(),
   };
 }
@@ -285,10 +488,23 @@ function serverOfPublicName(publicName: string): string {
 
 const GLOBAL_KEY = "__statveMcpHost";
 
-/** 一个宿主的槽位：宿主 + 它**创建时**看到的配置内容指纹 */
+/**
+ * 宿主的**形状版本**。加方法 / 改返回值时 +1。
+ *
+ * 为什么需要（2026-12-09 真机 500）：单例挂 `globalThis`，dev server 不重启的话，
+ * HMR 换掉的是**模块代码**，而那份宿主还是**旧代码建的** —— 于是新路由调
+ * `host.testServer()` 直接 TypeError ⇒ 500，而 `/mcp`（老方法）一切正常。
+ * 症状是"新功能全炸、老功能正常"，很容易被误读成"新代码写错了"。
+ *
+ * 规则：**给 `McpHost` 加/删成员就 +1**。代价是一次重建（连接断一次，自己会重连）。
+ */
+const HOST_SHAPE_VERSION = 2;
+
+/** 一个宿主的槽位：宿主 + 它**创建时**看到的配置内容指纹 + 建它的代码形状 */
 type HostSlot = {
   host: McpHost;
   configSignature: string;
+  shapeVersion: number;
 };
 
 type HostGlobal = typeof globalThis & { [GLOBAL_KEY]?: HostSlot | McpHost };
@@ -327,7 +543,11 @@ export function getMcpHost(options?: { configPath?: string }): McpHost {
       ? (existing as HostSlot)
       : undefined;
 
-  if (current && current.configSignature === configSignature) {
+  if (
+    current &&
+    current.configSignature === configSignature &&
+    current.shapeVersion === HOST_SHAPE_VERSION
+  ) {
     return current.host;
   }
 
@@ -342,7 +562,11 @@ export function getMcpHost(options?: { configPath?: string }): McpHost {
     onEvent: (event) =>
       console.log(`[mcp] ${event.kind} ${event.server} ${event.detail ?? ""}`),
   });
-  holder[GLOBAL_KEY] = { host, configSignature };
+  holder[GLOBAL_KEY] = {
+    host,
+    configSignature,
+    shapeVersion: HOST_SHAPE_VERSION,
+  };
   return host;
 }
 

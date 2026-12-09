@@ -161,10 +161,16 @@ export async function createStdioConnection(
   } catch (error) {
     // 握手失败也要把进程收干净，否则会留孤儿
     await client.close().catch(() => undefined);
-    // 优先用传输层报的**具体**原因（ENOENT 之类），退回到 connect 的错误
+    // 优先用传输层报的**具体**原因（ENOENT 之类），退回到 connect 的错误。
+    // 阶段判断：传输层报错 = 进程都没起来（ENOENT / EACCES）；否则就是握手没成。
     const reason = transportError ?? messageOf(error);
     throw new Error(
-      `连不上 MCP server「${server.name}」：${reason}${stderrTail.forError()}`,
+      connectFailureText({
+        server,
+        stage: transportError ? "起进程" : "握手",
+        reason,
+        stderrTail: stderrTail.forError(),
+      }),
     );
   }
 
@@ -182,18 +188,30 @@ export async function createStdioConnection(
   return {
     ...(instructions ? { instructions } : {}),
     async listTools(): Promise<RemoteTool[]> {
-      const result = await client.listTools();
-      // 官方 2.2.0 起 listTools 会自己跟 nextCursor，不用我们翻页
-      return result.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-        // 注解要**带上去**：审批层靠它判"要不要问人"（第 7 步）。
-        // 只挑我们认识的四个布尔，别把 server 的整包元数据塞进来。
-        ...(tool.annotations
-          ? { annotations: readAnnotations(tool.annotations) }
-          : {}),
-      }));
+      try {
+        const result = await client.listTools();
+        // 官方 2.2.0 起 listTools 会自己跟 nextCursor，不用我们翻页
+        return result.tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          // 注解要**带上去**：审批层靠它判"要不要问人"（第 7 步）。
+          // 只挑我们认识的四个布尔，别把 server 的整包元数据塞进来。
+          ...(tool.annotations
+            ? { annotations: readAnnotations(tool.annotations) }
+            : {}),
+        }));
+      } catch (error) {
+        // 第三段失败的阶段：进程起来了、握手也过了，但工具清单拿不到。
+        // ⚠️ 不判案：只说"卡在列工具" + 原始报错（详案 3.3）
+        throw new Error(
+          connectFailureText({
+            server,
+            stage: "列工具",
+            reason: messageOf(error),
+          }),
+        );
+      }
     },
 
     async callTool(
@@ -239,6 +257,31 @@ export async function createStdioConnection(
       return transport.pid;
     },
   };
+}
+
+/**
+ * 失败文本：**顺序就是确定性递减**（详案 3.3）。
+ *
+ *   ① 卡在哪一步 —— 我们自己的仪表，确知
+ *   ② 试的那条命令 —— 用户能直接粘进终端复现
+ *   ③ 原始报错（+ stderr 尾）
+ *
+ * ⚠️ 第 ② 段不能省：`npx -y <包>` 失败时 `spawn npx` 是**成功**的，真正的话在 stderr 里；
+ * 反过来 `ENOENT` 意味着"npx 不在 PATH"，**不是**"那个包不存在"。不给命令，
+ * 用户会把 ENOENT 读成包名写错 —— 然后去改一个本来没错的包名。
+ */
+function connectFailureText(input: {
+  server: McpStdioConfig;
+  stage: "起进程" | "握手" | "列工具";
+  reason: string;
+  stderrTail?: string;
+}): string {
+  const command = [input.server.command, ...input.server.args].join(" ");
+  return [
+    `连不上 MCP server「${input.server.name}」，卡在：${input.stage}`,
+    `试的命令：${command}`,
+    `原因：${input.reason}${input.stderrTail ?? ""}`,
+  ].join("\n");
 }
 
 /**

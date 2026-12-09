@@ -94,8 +94,12 @@ describe("createMcpHost —— 配置与工具装配", () => {
     try {
       expect(host.servers).toEqual([]);
       const request = host.toolsForRequest([]);
-      // 0 台也有一把 `mcp_status`（C82）：模型被问「MCP 状态」时唯一的依据
-      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
+      // 0 台也有一把 `mcp_status`（C82）+ 一把 `mcp_connect`（C94）：
+      // 没配 server 时，这两把正是模型"问状态 / 试一次"的手
+      expect(request.tools.map((tool) => tool.name)).toEqual([
+        "mcp_status",
+        "mcp_connect",
+      ]);
       expect(request.problems).toEqual([]);
     } finally {
       await host.dispose();
@@ -147,7 +151,10 @@ describe("createMcpHost —— 配置与工具装配", () => {
       const request = host.toolsForRequest([]);
 
       // ② 唯一一台被关了 ⇒ 连 `tool_search` 都不该出现（它没有东西可搜）
-      expect(request.tools.map((tool) => tool.name)).toEqual(["mcp_status"]);
+      expect(request.tools.map((tool) => tool.name)).toEqual([
+        "mcp_status",
+        "mcp_connect",
+      ]);
 
       // ③ 读数里在，且标成关掉
       expect(request.servers).toEqual([
@@ -178,6 +185,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
     try {
       expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
         "mcp_status",
+        "mcp_connect",
       ]); // 第一次：踢一脚
       expect(
         await waitFor(() => host.manager.snapshot()[0].state === "ready"),
@@ -187,6 +195,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
       expect(request.tools.map((tool) => tool.name)).toEqual([
         "tool_search",
         "mcp_status",
+        "mcp_connect",
       ]);
       expect(request.servers[0]).toMatchObject({
         name: "fs",
@@ -220,6 +229,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
         "mcp__fs__read_file",
         "tool_search",
         "mcp_status",
+        "mcp_connect",
       ]);
     } finally {
       await host.dispose();
@@ -244,6 +254,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
         "mcp__fs__read_file",
         "mcp__fs__write_file",
         "mcp_status",
+        "mcp_connect",
       ]);
       expect(names).not.toContain("tool_search");
     } finally {
@@ -263,6 +274,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
       expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
         "tool_search",
         "mcp_status",
+        "mcp_connect",
       ]);
     } finally {
       await host.dispose();
@@ -432,5 +444,193 @@ describe("getMcpHost —— 单例与「配置改了要生效」", () => {
     utimesSync(configPath, stat.atime, stat.mtime);
 
     expect(getMcpHost({ configPath })).not.toBe(first);
+  });
+});
+
+// ------------------------------------------------------------
+// C94：两个入口（模型 / 配置页）+ 探针 + mcp_connect 的装配
+// ------------------------------------------------------------
+// 分工：决策逻辑在 `manager/force-connect` 测过了，这里盯的是**宿主怎么接线**：
+//   ① 模型入口拒绝关着的（绕过开关不行）
+//   ② 配置页入口能测关着的（走探针、用完就关、不写回 manager）
+//   ③ `mcp_connect` 0 台也注册（对齐 mcp_status）
+//   ④ 连上之后这台的工具真的被激活（本轮可见）
+describe("C94 —— 两个入口、一个能力", () => {
+  /** 记一笔：连了几次、关了几次 */
+  function recordingConnect(tools: RemoteTool[]) {
+    const calls = { connect: 0, close: 0 };
+    return {
+      calls,
+      connect: async (): Promise<McpConnection> => {
+        calls.connect += 1;
+        return {
+          listTools: async () => tools,
+          callTool: async (rawName) => ({
+            ok: true,
+            content: [{ type: "text", text: rawName }],
+          }),
+          close: () => {
+            calls.close += 1;
+          },
+        };
+      },
+    };
+  }
+
+  /** 等一轮微任务 + 一个宏任务（懒连接是 fire-and-forget） */
+  async function flush(): Promise<void> {
+    await Promise.resolve();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+
+  it("⭐ 关着的那台：模型入口**拒绝**（开关是用户的），一次连接都不起", async () => {
+    const record = recordingConnect(FS_TOOLS);
+    const host = createMcpHost({
+      configPath: writeConfig({
+        weather: { command: "npx", args: ["-y", "fake"], enabled: false },
+      }),
+      connect: record.connect,
+    });
+
+    const result = await host.forceConnect("weather");
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("关着");
+    expect(result.error).toContain("用户");
+    expect(record.calls.connect).toBe(0);
+    await host.dispose();
+  });
+
+  it("⭐ 关着的那台：配置页入口**允许测**，走探针（连 1 次 / 关 1 次 / 不写回 manager）", async () => {
+    const record = recordingConnect(FS_TOOLS);
+    const host = createMcpHost({
+      configPath: writeConfig({
+        weather: { command: "npx", args: ["-y", "fake"], enabled: false },
+      }),
+      connect: record.connect,
+    });
+
+    const result = await host.testServer("weather", { timeoutMs: 1_000 });
+
+    expect(result.ok).toBe(true);
+    expect(result.probed).toBe(true);
+    expect(result.tools.map((tool) => tool.name)).toEqual([
+      "read_file",
+      "write_file",
+    ]);
+    expect(record.calls.connect).toBe(1);
+    expect(record.calls.close).toBe(1); // 用完就关：开关的语义（关着 = 不跑进程）
+    // 不写回：manager 里根本不该有这台（它建 manager 时就过滤掉了）
+    expect(
+      host.manager.snapshot().find((server) => server.name === "weather"),
+    ).toBeUndefined();
+    await host.dispose();
+  });
+
+  it("探针超时：如实说「还在连」，**迟到的那条连接也要关**（不留孤儿进程）", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let closed = 0;
+    const host = createMcpHost({
+      configPath: writeConfig({
+        weather: { command: "npx", args: ["-y", "fake"], enabled: false },
+      }),
+      connect: async (): Promise<McpConnection> => {
+        await gate;
+        return {
+          listTools: async () => FS_TOOLS,
+          callTool: async () => ({ ok: true, content: [] }),
+          close: () => {
+            closed += 1;
+          },
+        };
+      },
+    });
+
+    const result = await host.testServer("weather", { timeoutMs: 10 });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("还在连");
+    release();
+    await flush();
+    expect(closed).toBe(1);
+    await host.dispose();
+  });
+
+  it("0 台也注册 `mcp_connect`（对齐 mcp_status：没配时最需要它）", async () => {
+    const record = recordingConnect(FS_TOOLS);
+    const host = createMcpHost({
+      configPath: writeConfig({}),
+      connect: record.connect,
+    });
+
+    const names = host.toolsForRequest([]).tools.map((tool) => tool.name);
+
+    expect(names).toContain("mcp_connect");
+    expect(names).toContain("mcp_status");
+    await host.dispose();
+  });
+
+  it("连上之后，这台的工具被激活进本轮（`activateToolsOf` 现读快照，不是请求开始那份）", async () => {
+    const record = recordingConnect(FS_TOOLS);
+    const host = createMcpHost({
+      configPath: writeConfig({
+        weather: { command: "npx", args: ["-y", "fake"] },
+      }),
+      connect: record.connect,
+    });
+    const activated: string[] = [];
+    const request = host.toolsForRequest([], {
+      onActivate: (tool) => activated.push(tool.name),
+    });
+    const connectTool = request.tools.find(
+      (tool) => tool.name === "mcp_connect",
+    );
+    expect(connectTool).toBeDefined();
+
+    const result = await connectTool!.execute({ server: "weather" });
+    const body = result.content
+      .map((block) =>
+        typeof block === "object" && block !== null && "text" in block
+          ? String((block as { text: unknown }).text)
+          : "",
+      )
+      .join("");
+
+    // 公开名由适配层算（`mcp__<别名>__<原始名>`），激活的必须是同一批
+    expect(activated).toEqual([
+      "mcp__weather__read_file",
+      "mcp__weather__write_file",
+    ]);
+    expect(body).toContain("[activated: mcp__weather__read_file");
+    await host.dispose();
+  });
+
+  it("⭐ 旧代码建的宿主会被重建 —— 否则新方法不存在，新路由直接 500", async () => {
+    // 真实形态（2026-12-09 真机）：dev server 不重启 ⇒ `globalThis` 上那份宿主是
+    // **旧模块**建的 ⇒ 新路由调 `host.testServer()` 抛 TypeError；而 `/mcp`（老方法）一切正常。
+    // 症状是"新功能全炸、老功能正常"，最容易被误读成"新代码写错了"。
+    const configPath = writeConfig({});
+    getMcpHost({ configPath });
+    const slot = (globalThis as Record<string, unknown>).__statveMcpHost as {
+      configSignature: string;
+    };
+    const staleHost = { dispose: async () => undefined };
+    // 造一个"旧槽位"：指纹一样、但没有 shapeVersion
+    (globalThis as Record<string, unknown>).__statveMcpHost = {
+      host: staleHost,
+      configSignature: slot.configSignature,
+    };
+
+    const rebuilt = getMcpHost({ configPath });
+
+    expect(rebuilt).not.toBe(staleHost);
+    expect(typeof rebuilt.testServer).toBe("function");
+    await rebuilt.dispose();
+    await resetMcpHost();
   });
 });

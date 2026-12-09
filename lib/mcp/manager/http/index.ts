@@ -69,8 +69,14 @@ export async function createHttpConnection(
   } catch (error) {
     await client.close().catch(() => undefined);
     const reason = transportError ?? messageOf(error);
+    // 三段诊断（详案 3.3）：**阶段** + **哪个地址** + 原始报错。
+    // ⚠️ 与 stdio 的差别："试的那条命令"在这里没有意义 —— 远程服务要的是地址。
     throw new Error(
-      `连不上 MCP server「${server.name}」（${server.url}）：${reason}`,
+      [
+        `连不上 MCP server「${server.name}」，卡在：握手`,
+        `地址：${server.url}`,
+        `原因：${reason}`,
+      ].join("\n"),
     );
   }
 
@@ -84,15 +90,26 @@ export async function createHttpConnection(
     ...(instructions ? { instructions } : {}),
 
     async listTools(): Promise<RemoteTool[]> {
-      const result = await client.listTools();
-      return result.tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-        ...(tool.annotations
-          ? { annotations: readAnnotations(tool.annotations) }
-          : {}),
-      }));
+      try {
+        const result = await client.listTools();
+        return result.tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          ...(tool.annotations
+            ? { annotations: readAnnotations(tool.annotations) }
+            : {}),
+        }));
+      } catch (error) {
+        // 与 stdio 同一条纪律：只说"卡在列工具" + 原始报错，不替用户下结论
+        throw new Error(
+          [
+            `连不上 MCP server「${server.name}」，卡在：列工具`,
+            `地址：${server.url}`,
+            `原因：${messageOf(error)}`,
+          ].join("\n"),
+        );
+      }
     },
 
     async callTool(

@@ -183,12 +183,20 @@ describe("createStdioConnection —— 起真进程", () => {
     // 但永远不说一句话。修之前 `connect()` 无限等（探针跑过 300 秒都没失败），
     // 管理器会永远停在 connecting。这里把超时压到 300ms 来验"到点会失败"。
     const started = Date.now();
-    await expect(
-      createStdioConnection(
+    let error: Error | undefined;
+    try {
+      await createStdioConnection(
         fixtureConfig({ args: ["-e", "setInterval(()=>{},1000)"] }),
         { connectTimeoutMs: 300 },
-      ),
-    ).rejects.toThrow(/没有完成握手/);
+      );
+    } catch (reason) {
+      error = reason as Error;
+    }
+
+    expect(error?.message).toMatch(/没有完成握手/);
+    // C94：还要说清"卡在握手"和试的那条命令（详案 3.3 的前两段）
+    expect(error?.message).toContain("卡在：握手");
+    expect(error?.message).toContain("试的命令：");
     // 到点就回，别把测试自己挂死（300ms 的超时 + 杀进程，给 5s 余量）
     expect(Date.now() - started).toBeLessThan(5_000);
   });
@@ -203,6 +211,28 @@ describe("createStdioConnection —— 起真进程", () => {
     ).rejects.toThrow(
       /连不上 MCP server「fixture」[\s\S]*(ENOENT|not found|spawn)/i,
     );
+  });
+
+  it("C94：失败文本三段 —— 卡在哪一步 + 试的那条命令 + 原始原因", async () => {
+    // 为什么第 ② 段必须存在：`npx` 起不来时 `ENOENT` 表示"npx 不在 PATH"，
+    // 不是"包名写错"。不给命令，用户会去改一个本来没错的包名（详案 3.3）。
+    let error: Error | undefined;
+    try {
+      await createStdioConnection(
+        fixtureConfig({
+          command: "statve-no-such-command-xyz",
+          args: ["-y", "x"],
+        }),
+      );
+    } catch (reason) {
+      error = reason as Error;
+    }
+
+    expect(error?.message).toContain("卡在：起进程");
+    expect(error?.message).toContain(
+      "试的命令：statve-no-such-command-xyz -y x",
+    );
+    expect(error?.message).toMatch(/ENOENT|not found|spawn/i);
   });
 
   it("和 manager 接起来：懒连接 → ready → 调通（装配点将来看到的就是这个组合）", async () => {
