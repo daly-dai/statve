@@ -29,6 +29,12 @@ export async function api<T>(
     method?: "GET" | "POST" | "PATCH" | "DELETE";
     body?: unknown; // 有值 → 自动 JSON.stringify + Content-Type
     signal?: AbortSignal; // 组件卸载取消请求（替代手写 cancelled 标志）
+    /**
+     * fetch 的缓存策略。**默认不写**（浏览器默认）。
+     * C87 的「请求」观察页必须传 `"no-store"`：它是现算的读数，
+     * 被 HTTP 缓存住就会显示旧提示词（2026-12-04 真机踩过）。
+     */
+    cache?: RequestCache;
   },
 ): Promise<T> {
   const res = await fetch(url, {
@@ -40,6 +46,7 @@ export async function api<T>(
     body:
       options?.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options?.signal,
+    ...(options?.cache ? { cache: options.cache } : {}),
   });
 
   if (!res.ok) {
