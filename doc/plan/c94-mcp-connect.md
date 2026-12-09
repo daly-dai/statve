@@ -41,12 +41,14 @@
 
 返回：`{ name, state, tools, lastError?, durationMs }`（就是读数快照 + 耗时）。
 
+> ⚠️ 表里 `stopped` / `ready` 两行**已被 §六 修订**（6.1 加 `force`；6.2 关闭态两个入口分叉、走探针）。以 §六 为准。
+
 ### 3.2 工具：`lib/mcp/connect/`（新模块，纯函数拼文本 + 注入 manager 能力）
 
 | 项 | 值 |
 |---|---|
 | `name` | `mcp_connect` |
-| `parameters` | `{ server: string }` —— **必填**。两个入口都天然知道是哪一台：模型是从 `mcp_status` 的读数里点名的，配置页那一行自己就是名字。⇒ 没有「不给名字该怎么办」这个歧义（2026-12-08 用户拍板） |
+| `parameters` | `{ server: string }` —— **必填**。两个入口都天然知道是哪一台：模型是从 `mcp_status` 的读数里点名的，配置页那一行自己就是名字。⇒ 没有「不给名字该怎么办」这个歧义（2026-12-08 用户拍板）；**`force?: boolean` 见 §6.1** |
 | `annotations` | `{ openWorldHint: true }`（会起外部进程）——**不声明 destructive** ⇒ 按 C83 **不弹审批框**；理由：它不读写文件、不改配置，只是把**用户自己写的配置**连起来（自动连接本来也会做同一件事） |
 | 成功文本 | 「「weather」已连上（1.2s），6 把工具：`a` / `b`…**现在就能调用**」+ 已注册进本轮 |
 | 失败文本 | **不判案**：卡在哪一步 + 试的那条命令 + 原始报错（含 server stderr 尾）。格式见 3.3 |
@@ -54,7 +56,7 @@
 | 正在连 | 等它（有上限），不另起进程 |
 
 ⚠️ **同一轮可见**：连接成功后，把这台的工具通过 `onActivate`（**C86 那条现成通道**）交给注册表——
-否则模型会得到「我连上了，但工具还是调不到」的半截体验。
+否则模型会得到「我连上了，但工具还是调不到」的半截体验。**另需 `[activated: …]` 标记管下一轮，见 6.3 / 6.4。**
 
 ### 3.3 报告失败的方式：**不判案**（2026-12-08 用户质疑后改定）
 
@@ -79,9 +81,11 @@
 
 ⚠️ 代码上这件小事落在 `lib/mcp/manager/stdio/index.ts` 的 `createStdioConnection`：现在错误只有「原因 + stderr 尾」（第 3 段），要补第 1、2 段。它是**两个入口共用**的，所以算 C94 的一部分，不算顺手改别的。
 
+⚠️ **2026-12-09 补**：这条路**两个传输都要走** —— HTTP 那边「哪一步」是"连哪个地址 + HTTP 状态码"，不是"那条命令"（`lib/mcp/manager/http/index.ts:72-73`）。见 §6.1 之后的施工刀 2。
+
 ### 3.4 接口：`POST /api/mcp/test { name }`
 
-返回 `{ ok, state, toolCount, durationMs, error? }`；薄路由，逻辑全在 lib。
+返回 `{ ok, state, toolCount, durationMs, error? }`；薄路由，逻辑全在 lib。**上限 20s 见 6.8。**
 
 ### 3.5 界面：配置弹框 MCP 每行一个「测试」按钮
 
@@ -122,3 +126,298 @@
 1. **`server` 必填** —— 两个入口本来就都知道名字（3.2）。
 2. **不判案**：只报"哪一步 + 那条命令 + 原始 stderr"，不写"是配置错还是 server 的错"——我们分不出（3.3）。
 3. **不弹审批框**（3.2 注解那一行的理由）；将来要问，改 `annotations` 一处即可。
+
+> ⚠️ **2026-12-09 补**：本节写「无阻塞项」时只核了"地基有没有"，没核"异常态走不走得通"。讨论后发现**有一处设计会把这条需求的目的堵死**（`ready` 不重连 ⇒ 网络切换那半边无解），另有 6 个实现级决策没落纸。全部记在 **§六**；**与 §三 冲突处一律以 §六 为准**。
+
+---
+
+## 六、实施级决策（2026-12-09 讨论后定）
+
+### 6.0 先把动机校准：它是给**异常态**的一条出路
+
+用户 2026-12-09 原话：
+
+> 「我们封装这个 tools 不就是为了，譬如说有一些特殊情况下，mcp 没有自动连接上的时候，或者因为网络切换等问题的时候，能够给 ai 强制连接 mcp 的工具吗」
+
+⇒ 这把工具不是"给正常态多一个按钮"，是给三种异常态修一条**模型自己走得通的路**。而今天这三种状态，模型手里一个动作都没有：
+
+| 异常态 | 机制（现状） | 模型今天的手段 |
+|---|---|---|
+| **还没连**（`idle`） | `snapshot()` 只顺手踢一脚（`lib/mcp/manager/index.ts:377-385`）；`waitForConnected` 有 3s 上限、且**只要有一台 ready 就立刻返回**（`:396-402`） | 无，只能等下一轮 |
+| **退避中**（`backoff`） | 1→2→4→8→16→30s 无限重试；`attempt` 攒大之后**下一次要等 30s**（`:191-198, 357-367`） | 无，只能等窗口到点 |
+| **假 ready**（网络切换） | TCP 半开 / HTTP 长连没断 ⇒ `onclose` 不一定到；调用要挂满 60s（`callTimeoutMs`）；而且**失败之后状态不变、不排重连**（`:463-468` 只回一句错误） | 无，每调一次烧 60s；唯一出路是 `/reload`（**用户的**动作，且整宿主重建） |
+
+`waitForConnected` 的「只要有一台 ready 就立刻返回」本来就是把这个缺口交给了本项（`lib/mcp/manager/index.ts:163` 的注释原话：「剩下的让模型自己 `mcp_connect`（C94）」）。
+
+### 6.1 修订 §3.1：`ready` 加 `force`（两步升级）
+
+**§3.1 原写**：「`ready` → 直接返回现状（不重连；要重建走 `/reload`）」—— 这条在"假 ready"面前会把目的堵死：模型得到"本来就连着"，然后无路可走。
+
+定：
+
+- `force: false`（默认）：`ready` 直接报现状 + 一句「如果它其实调不通，再调一次并带 `force: true`」；
+- `force: true`：**先 `close()` 再重连**（`close()` 已走 `killProcessTree` + 官方 close，进程收得干净：`lib/mcp/manager/stdio/index.ts:219-227`）。
+
+两条**没选**的路，理由记着别再提：
+
+- **`ready` 一律重连**：模型会滥用（它可能只是自己参数写错了），而且会打断正在用的连接、白起一次进程；
+- **`ready` 时做健康检查（`listTools` 带短超时）**：每次 `mcp_connect` 变成一次远端往返，且 `listTools` 成功 ≠ `tools/call` 能用。
+
+### 6.2 关闭态（`enabled: false`）两个入口**分叉**
+
+| 入口 | 行为 | 理由 |
+|---|---|---|
+| 配置页「测试」（人） | **允许**，走**探针**（临时连接 → `listTools` → 立刻关），**不写回 manager** | 手动测试不该被开关挡住；但"关着 = 不跑进程"是开关的语义，所以探针用完必须收干净、且不能变成常驻连接 |
+| `mcp_connect`（模型） | **拒绝**并指路：「这台在配置里关着，开关只能由用户在配置界面打开」 | "关"是用户的决定；模型连上给工具 = 绕过开关 |
+
+⚠️ 这条同时解释了为什么 `forceConnect` 不能只是 `ensureConnected` 的包装：`enabled: false` 的那批**根本不在 manager 里**（宿主建 manager 时就 `filter(enabled)` 掉了，`lib/mcp/runtime/index.ts:115`）—— 想测它就得另起一条探针连接。
+
+### 6.3 激活要"两条腿"，且**不许**建内存 Set
+
+| 腿 | 管哪一次 | 落点 |
+|---|---|---|
+| `onActivate` | **本轮**：模型在同一轮里继续就能调 | `toolRegistry.register(tool)`（`app/api/chat/_pipeline/index.ts:165-167`） |
+| `[activated: …]` 标记 | **下一轮**：每请求从会话日志重放 | `collectActivatedNames`（`lib/mcp/activation/index.ts`） |
+
+缺任一条的失效形态都见过：**只有标记** ⇒ 本轮 `Tool not found`（C86 真机）；**只有回调** ⇒ 下一轮工具消失，模型再调又是 `Tool not found`。
+
+**明确不做**：为"已激活的工具"建一个全局 `Set` —— 那正是 6.11 / C86 否掉的形态（pi 栽过两次：resume 之后激活丢了；丢了还看起来正常）。
+
+### 6.4 落点：由 `lib/mcp/runtime` 注入 `activateToolsOf(server)`
+
+`mcp_connect` **拿不到工具对象**：`createMcpTools` 是在 `toolsForRequest` 里跑的（`lib/mcp/runtime/index.ts:153-157`），而那一刻这台可能还是 `tools: []`。所以实现时：
+
+- `lib/mcp/runtime` 给 `mcp_connect` 一个 `activateToolsOf(server)`：**重新读一次快照** → `createMcpTools` 取这一台 → 逐把 `input.onActivate(tool)`；
+- ⚠️ **不能只认 `deferredTools`**（那是请求开始时的闭包快照，`lib/mcp/runtime/index.ts:172-177`）—— `direct` 档的 server 连上后同样要进注册表。
+
+### 6.5 投喂面：怎么让模型"想到用它"
+
+先纠正一个前提：模型**看得到**这把工具（工具定义每请求发送，`definitions()` 见 `lib/tools/index.ts:75`）⇒ 不存在"不知道有这个方法"。
+
+真正的失败形态是 **知道却想不到用**（C86 真机：搜到工具却调不通，于是退回 `web_fetch` 抓网页）。所以三处落点，各管一件事：
+
+| 落点 | 管什么 | 缓存影响 |
+|---|---|---|
+| `mcp_connect.description` | 它是**什么** | 无（工具定义本来每请求都发） |
+| `mcp_connect.guidelines` | **什么时候该用**（由 `ToolRegistry.guidelines()` 渲染进提示词「工具规矩」列表） | 上线时变一次，之后稳定 |
+| `lib/mcp/status` 的输出正文 | 模型**此刻真读到"连不上"**的那一处 | 无（toolResult，在前缀之后） |
+
+**不写进 `lib/mcp/prompt` 那一节**，两条理由：① 那一节 12-08 已定「**状态不进提示词**」（状态抖 = 整段前缀缓存废，`lib/mcp/prompt/index.ts:6-12`）；② C34 反对"同一句话两个家"（那一节已经点了 `tool_search` / `mcp_status`，`:71-75`）。
+
+文案见 **附录 A**。
+
+### 6.6 0 台时也注册 `mcp_connect`
+
+- 对齐 `mcp_status` 的判例（「0 台时最需要它」，`lib/mcp/status/index.ts:11`）；
+- 另一个好处：条件注册会让提示词随 server 数量增减而变（`guidelines` 那行出现/消失）⇒ 白废一次前缀缓存。
+
+### 6.7 状态同步：**不需要**新增"已连接清单"缓存
+
+- **连接状态**就是那份全局状态：每台的 `state` / `tools` / `summary` / `lastError` 住在 manager 的 `runtimes`，manager 挂在 `globalThis` 单例上（`lib/mcp/runtime/index.ts:286, 319-347`）。连上那一刻 `connectOnce` 已把五样都写好并发了 `connected` 事件（`lib/mcp/manager/index.ts:304-318`）⇒ **`forceConnect` 改的就是这份，不用另外同步**。
+- **读数现取**：`mcp_status` / `/mcp` 执行时才 `manager.snapshot()`（`lib/mcp/runtime/index.ts:211-222`）；配置弹框每次打开重读（`app/api/config/route.ts:54`）⇒ 连上之后三处立刻如实。
+- 唯一要"同步"的是**激活记录**（6.3）。
+- ⚠️ **已知不对称，写进能力声明**：`tool_search` 的索引是**请求开始时**的快照（`lib/tools/tool-search/index.ts:62`），所以同一轮里搜不到刚连上的那台的新工具，而 `mcp_status` 是活的。**验收不许写成"连上后 tool_search 能搜到"。**
+- 前端：测试成功后照现成模式 `await load()` 重拉（`config-dialog/index.tsx:157`）；`/mcp` 卡片不用动（每次敲命令现取）。
+
+#### 6.7.1 两份状态，别混（**这就是"内存"那个词的歧义**）
+
+| | **连接状态** | **激活状态** |
+|---|---|---|
+| 回答的问题 | 这台 server **连上了吗**、几把工具、上次为什么失败 | 这一代**给不给模型**这些工具 |
+| 住哪 | **进程内存**：manager 的 `runtimes` Map（`lib/mcp/manager/index.ts:201-216`），manager 挂在 `globalThis.__statveMcpHost` 单例上（`lib/mcp/runtime/index.ts:286, 319-347`） | **会话日志（磁盘）**：toolResult 文本里一行 `[activated: a, b, c]`（`lib/mcp/activation/index.ts`） |
+| 活多久 | 进程活多久（跨请求、跨会话共享） | 会话活多久（重启 / `/reload` 都还在，因为写在日志里） |
+| 谁写 | `connectOnce` 连上/失败时写（`:304-318`） | `tool_search`（将来还有 `mcp_connect`）写进**自己的结果文本** |
+| 丢了会怎样 | 全部重连一次（`/reload` 干的正是这个） | 模型手上少一批工具，得重新搜一次 |
+
+一句话：**「工具能用」（连接状态）≠「工具给模型」（激活状态）**。C94 的两条腿只跟后一份打交道。
+
+#### 6.7.2 正常流程：一条消息从进来到工具可调
+
+```
+页面加载
+  └ warmUpMcp() →GET /api/mcp/servers→ getMcpHost()
+                                          │ mcp.json 指纹（sha256 前 16 位）没变？复用
+                                          └ 变了 → dispose 旧的（杀进程）+ 按新配置重建
+每条消息进来：
+  createPipelineTools() → ToolRegistry（本次请求的工具清单）
+        ⚠️ 交给引擎的是 liveDefinitions()（同一个数组实例，活视图）
+  await manager.waitForConnected(3000ms)     ← 3s 上限；有一台 ready 就立刻返回
+  toolsForRequest(messages, { onActivate })
+     ├─ manager.snapshot()                  ← 同步读缓存，顺手踢一脚 idle（不等）
+     ├─ createMcpTools(snapshot)            ← 远端 schema → 我们格式的 RegisteredTool
+     ├─ 按 exposure 分 direct / deferred
+     ├─ 从 messages 重放 [activated:]        ← ★ 激活状态被读出来的地方
+     ├─ 还有 deferred → 注册 tool_search（带 activate 回调 → onActivate）
+     └─ 无条件注册 mcp_status
+  register 这批工具 → 引擎跑 loop（最多 16 轮，每轮读同一个 tools 数组）
+  模型调用 → manager.callTool()             ← 状态不是 ready 时会等它连（模型已在调）
+```
+
+四个容易误解的点：
+
+1. **连接是懒的**，但有两个"提前踢"：页面预热（`app/services/mcp/index.ts`）与 `waitForConnected`。后者只等 **3s**（`lib/config/index.ts:211`），且**只要有一台 ready 就立刻返回**（`lib/mcp/manager/index.ts:396-402`）。
+2. **模型真调用时是会等的**：`callTool` 里状态不是 `ready` 就先 `ensureConnected`（`:450-451`）——这一次不设 3s 上限，代价是连不上要等握手超时（60s）。
+3. **每轮都读同一个 tools 数组**（`liveDefinitions()`，`lib/tools/index.ts:84-86`）——这是"运行期注册的工具下一轮就能看见"的**唯一原因**（`:40-45` 的注释就是警告：换成新数组，这个能力静默失效）。
+4. **激活要两条腿**（6.3）：`onActivate` 管本请求剩下的轮次；`[activated:]` 标记管下一次请求。**标记里必须用公开名**（重放时是按公开名去候选池里挑的）。
+
+#### 6.7.3 连接完之后：四层变化
+
+| 层 | 变了什么 | 立刻生效？ |
+|---|---|---|
+| **① 进程内存**（Runtime） | `state → ready`；`tools = 这一代`；`attempt = 0`；`lastError` 清空；`connection = 新连接`；`retryAt` / `cancelRetry` 清空；`connecting`（在飞 promise）结束置空（`:304-312`）。并发一条 `connected` 事件（`:313-318`） | ✅ 整个进程立刻共享（下一条消息的 `snapshot()` 读到的就是它） |
+| **② 本次请求的工具清单** | `activateToolsOf(server)` 把这一台的工具对象塞进当前 `ToolRegistry` → 活数组多出 N 条 | ✅ **本请求剩下的轮次**模型就能看见、能调 |
+| **③ 会话日志** | 结果文本末尾那行 `[activated: mcp__weather__…]`（公开名） | ❌ 本次不用（② 已做）；**下一次请求**重放时才用上——这就是"重启后工具还在"的原因 |
+| **④ 界面读数** | `mcp_status` / `/mcp` / 配置弹框都是**执行时现取** `manager.snapshot()`（`lib/mcp/runtime/index.ts:130-138, 211-222`；`app/api/config/route.ts:54`） | ✅ 立刻显示「已连接 · N 把工具」；配置页点完测试再 `load()` 重拉一次 |
+
+#### 6.7.4 不变的四样（容易误以为是坑，其实是设计）
+
+1. **系统提示词**：MCP 那节故意不含状态（`lib/mcp/prompt/index.ts:6-12`）——状态抖一下，整段前缀缓存就废了。连上**不该**让提示词变。
+2. **`mcp.json` / `enabled`**：`mcp_connect` 只连接，不改配置；`enabled: false` 的那台模型入口直接拒绝（6.2）。
+3. **`tool_search` 的索引**：本次请求开始时的快照（`lib/tools/tool-search/index.ts:62`）⇒ 同一次请求里搜不到刚连上的那台（而 `mcp_status` 是活的）。**验收不许写成"连上后 tool_search 能搜到"。**
+4. **工具清单的顺序**：同一代按公开名稳定排序（`lib/mcp/runtime/index.ts:154-157` 的约定）——乱序会白废前缀缓存。
+
+### 6.8 测试上限：20s（可改）
+
+`POST /api/mcp/test` 最坏 = 排队等并发槽 + 握手 60s（`CLIENT_INFO_HANDSHAKE_TIMEOUT_MS`）⇒ 界面上「测试中…」能钉一分钟。
+
+定 **20s**（与 `readyTimeoutMs` 同量级）：超时**如实**回「还在连，稍后再点」；**不取消**在飞的那次连接（单飞会继续跑完，这是对的，只是这次不等它了）。
+
+### 6.9 补一条测试缺口：guidelines 的悬空引用
+
+`lib/tools/index.test.ts` 那条「规矩里提到的工具名必须真注册」用的是 `createToolRegistry()`，**只含内置 14 把** —— MCP 工具不在覆盖内。所以 `mcp_connect.guidelines` 里写 `` `mcp_status` `` 这句**没有任何东西会红**。
+
+⇒ `lib/mcp/connect/index.test.ts` 里补一条同形状断言（反引号里的工具名必须是真注册了的），否则将来改名/删除会留下悬空指令而无人察觉。
+
+### 6.10 验收增补（§四 保持原样，这里追加）
+
+1. **假 ready**：注入一条"连着但不再响应"的连接 → 不带 `force` 报"本来连着" → 带 `force` 能重连成功（`connectCalls` = 2、旧连接 `close` 被调用）。
+2. **探针不落库**：测一台 `enabled: false` 的 → 连接被 close、`manager.snapshot()` 里**没有**这台。
+3. **两条腿都要**：本轮（`onActivate` 被调用）**且** 下一轮（结果文本带 `[activated: …]`，重放后工具仍在）。
+4. **0 台也注册**：配置为空时 `definitions()` 里仍有 `mcp_connect`。
+5. **20s 上限**：假连接永不返回 → `POST /api/mcp/test` 在 20s 后返回"还在连"，且**不**重复起进程。
+6. **guidelines 悬空引用**（6.9）。
+
+---
+
+## 七、施工切片（4 刀，每刀独立可验）
+
+| 刀 | 落点 | 验收 |
+|---|---|---|
+| **1** | `manager.forceConnect`（六态 + `force`） | 6.0 的三态各一条 + 6.1 的假 ready + 6.10-1 |
+| **2** | 错误三段：`stdio` 补「卡在哪一步 + 那条命令」；`http` 补「哪个地址 + HTTP 状态码」 | §四-3 + 6.10 的 http 那条 |
+| **3** | `lib/mcp/connect`（工具 + `[activated:]` 标记 + guidelines）+ `runtime.activateToolsOf` | §四-2/4 + 6.10-3/4/6 |
+| **4** | `POST /api/mcp/test`（20s、薄路由）+ 配置页每行「测试」按钮（在飞禁用、成功后 `load()`、`enabled:false` 也可点） | §四-5 + 6.10-2/5 + 真机 1–3 |
+
+每刀的**具体用例、夹具做法、真机步骤**见 **§八 测试流程**。
+
+红线：本项**不碰** `lib/agent/index.ts`（验收最后一条仍是「红线文件零改动」）。
+
+---
+
+## 八、测试流程（怎么跑、按什么顺序、判据是什么）
+
+### 8.0 三层测试，各抓什么
+
+| 层 | 怎么搭 | 能抓住 | 抓不住 |
+|---|---|---|---|
+| **单测** | 注入假 `connect`（零进程、零网络，与现有 manager 单测同源） | 状态机的每一种前置状态、错误文本、两条腿、注册 | 真进程起不起得来、真协议对不对 |
+| **run 级用例** | 抄 C86 的三条（假 model + 真 registry） | "同一轮就能调"与"下一轮还在" | 同一个 run 之外的东西 |
+| **真机** | `pnpm dev` + 真 MCP（或 `fixture-server.mjs`） | 用户真会撞的路径（3s 抢跑、退避、测试按钮、界面） | 偶发时序；所以真机只跑固定脚本，不追求覆盖率 |
+
+### 8.1 单测清单（按施工刀）
+
+**刀 1 · `forceConnect` 七态**（`lib/mcp/manager/index.test.ts`）
+
+| 情形 | 断言 | 夹具为什么"真的会发生" |
+|---|---|---|
+| 不存在 | 报「没有叫「x」的 server」 | 配置文件拼错/删掉了 |
+| `enabled: false` | 走**探针**：`connect` 1 次、`listTools` 1 次、`close` 1 次；`snapshot()` 里**没有**它 | 用户点了"关闭"，但想测一下通不通 |
+| `ready` + `force: false` | `connectCalls` 不变；文本带「本来连着」 | 模型不知道该不该重连，先问一下 |
+| `ready` + `force: true` | 旧连接 `close` 1 次；`connectCalls` = 2 | 网络切换后"假 ready"（见 6.0 表） |
+| `connecting` | 两次**并发** `forceConnect` ⇒ `connectCalls` 仍 = 1 | 连点两下测试按钮 / 模型与用户同时触发 |
+| `backoff` | 不推进假时钟就能连上（退避定时器被清） | 退避窗口还剩 8/16/30s 时人急着用 |
+| `idle` | 直接连 | 冷启动第一次 |
+
+**刀 2 · 错误三段**（`stdio` / `http` 各自的 `index.test.ts`）
+
+- 起进程失败（`ENOENT` 注入）→ 带「**起进程**」+ `command args` 原文 + stderr 尾
+- 握手超时 → 带「**握手**」+ 那条命令
+- HTTP 401 → 带「**连接 <url>**」+ 401（**不是**"那条命令"）
+- 现有那条 `/连不上 MCP server「fixture」/` 的断言只**放宽**、不改行为
+
+**刀 3 · 工具 + 两条腿 + guidelines**（`lib/mcp/connect/index.test.ts`）
+
+- 成功：文本含工具名 + 「现在就能调用」
+- 失败：三段证据齐
+- `ready`（不带 force）：「本来连着（N 把工具）」
+- `enabled: false`：**拒绝** + 指路（"开关只能由用户在配置界面打开"）
+- **本轮**：`onActivate` 被调用，且 `registry.definitions()` 里多出这 N 把
+- **下一轮**：结果文本含 `[activated: <公开名>…]`，喂给 `collectActivatedNames` + `pickActivated` 能挑回来
+- **0 台也注册**：空配置下 `definitions()` 里仍有 `mcp_connect`
+- **guidelines 悬空引用**（6.9）：反引号里的工具名必须真注册
+
+**刀 4 · 路由与超时**（`app/api/mcp/test` 的测试 / `lib/mcp/connect`）
+
+- 成功 / 失败 / `enabled: false` 也能测（薄路由，逻辑已被刀 1 覆盖）
+- **20s 上限**：注入一个永不返回的假连接 ⇒ 返回「还在连」，且 `connectCalls` 仍 = 1（**不重复起进程**）
+
+⚠️ **实现要求**：上限必须**参数注入**（默认 20s），测试传 10ms。**不许在测试里真等 20 秒**——一条 20 秒的用例会让整个回归变成几十分钟。
+
+### 8.2 夹具规则（每条都要能说出"这个状态为什么真的会发生"）
+
+- **假 ready**：注入的 `connection.callTool` **永不 resolve**。真实原因：网络切换后 TCP 半开 / HTTP 长连没断，`onclose` 不来（6.0 表第三行）。
+- **`backoff`**：注入 `schedule` 捕获回调，**不真等**；`backoffDelay(5) === 30_000` 单独断言（纯函数）。
+- **`connecting` 复用**：必须**两次并发**调用，只算一次 `connect`。
+- **探针**：假 `connect` 记录 `close`，断言"用完就关"。
+- **0 台**：`configPath` 指向临时空文件（不碰用户真配置）。
+- **单测零进程零网络**：全部走注入的假 connection，与现有 manager 单测同源。
+
+### 8.3 真机验收流程（按顺序跑，一步一判据）
+
+**准备**：`<数据根>/mcp.json` 里放 weather + 一台指向 `lib/mcp/manager/stdio/fixture-server.mjs` 的 hello-world；`pnpm dev` 起来（⚠️ 沙箱起不了常驻 dev server —— 用户自己起，或 AI 申请 `danger-full-access`）。
+
+| 步 | 怎么做 | 判据（过 = 什么） |
+|---|---|---|
+| **1 · 冷启动抢跑** | 刷新页面，**3 秒内**立刻发「查一下今天天气」 | 模型要么直接用 weather 工具、要么 `mcp_connect` 一次后直接用；**不得**答"用不了"然后去 `web_fetch` |
+| **2 · 退避** | 把 weather 的 `command` 改成 `npxx`（写错）保存 → 宿主重建 → 让它"用 weather 查天气" | 错误里**先**说「卡在起进程」、**再**给那条命令 + `ENOENT`；**不**退回联网 |
+| **3 · 假 ready**（最贵，可单独手工验收） | 临时加一台指向新夹具 `fixture-stall-server.mjs`（`initialize`/`listTools` 正常、`tools/call` 不回）；调一次它的工具等 60s 超时；再让它 `mcp_connect` | 不带 `force` ⇒「本来连着」；带 `force: true` ⇒ 重连成功（轨迹里能看到第二次 `connected`） |
+| **4 · 配置页测试** | 三台各点一次：正常 / `command` 写错 / `enabled: false` | 「测试中…」期间该行按钮禁用；成功显示「已连上 · N 把工具 · Xs」；失败能展开看三段；关着的那台能测且标"当前是关闭的" |
+| **5 · 回归** | 见 8.4 | tsc 0 · eslint 0 · 全量单测绿 · 红线文件零改动 · `check-plan` 0 |
+
+> ⚠️ **第 3 步要新增一个夹具**（`lib/mcp/manager/stdio/fixture-stall-server.mjs`）：现有的 `fixture-server.mjs` 会正常回 `tools/call`、`fixture-bad-server.mjs` 是"回畸形结果"，都不是"不回"。**为什么它必须单独一个文件**：照 `fixture-bad-server.mjs` 文件头的先例——正常夹具被若干条用例断言"工具清单恰好是 echo/whoami/fail"，加行为会让那些断言变糊，而且"这条用例为什么红"会变难查。
+
+### 8.4 回归命令（照抄；沙箱有坑）
+
+```bash
+node node_modules/typescript/bin/tsc --noEmit
+& 'C:\Users\25082\AppData\Local\pnpm\pnpm.CMD' test
+& 'C:\Users\25082\AppData\Local\pnpm\pnpm.CMD' lint
+node scripts/check-plan.mjs
+```
+
+- ⚠️ **受限沙箱下全量单测会假红**（vitest 加载配置时 `exec("net use")` → `EPERM`，看着像"代码坏了"）⇒ 要 `danger-full-access` 再判。
+- ⚠️ **`node … | Select-Object` 会撞命名管道限制**（PowerShell 里原生程序输出经管道）—— 单独跑、别接管道。
+- ⚠️ **`pnpm <script>` 可能报 `runDepsStatusCheck`**：那是 DSH 自带的 pnpm 11 与本仓库 pnpm 10 store 不兼容 ⇒ 用上面那个完整路径的 pnpm。
+
+### 8.5 闸门：什么时候算这刀过
+
+- **刀 1**：七态单测全绿（含假 ready 的 force 重连）
+- **刀 2**：`stdio` 三条 + `http` 两条各一条用例
+- **刀 3**：两条腿（本轮 registry + 下一轮文本）+ 0 台注册 + 悬空引用
+- **刀 4**：三台真机点测试（8.3 第 4 步）+ 20s 超时的**小值注入**用例
+- **整体**：8.3 的 1–5 全过，且第 5 步五项全绿
+
+---
+
+## 附录 A · 文案草案（并入代码前先看）
+
+1. **`mcp_connect.description`（它是什么）**
+   > 对**某一台** MCP server 强制连接一次，并如实报告结果（卡在哪一步、试的那条命令、原始报错）。连上之后它的工具**当场可以调用**。`/reload` 会断开所有 server，这里只连这一台。
+
+2. **`mcp_connect.guidelines`（什么时候该用）**
+   > `mcp_status` 显示某台连不上、或工具清单里缺了它时，先调本工具试一次；不要因为工具暂时不可用就退回联网 —— MCP 往往**没有平替**。它已经连着但调不通时（网络切换过），再调一次并带 `force: true`。它现在是关着的（`enabled: false`）时本工具会拒绝 —— 开关只能由用户在配置界面打开。
+
+3. **`lib/mcp/status` 的输出末端（`MCP_USAGE`，`lib/mcp/status/index.ts:71-72`）**
+   > 现在：`用法：/mcp（只看状态）。要它重新连 / 重读配置，敲 /reload。`
+   > 补一句：`要它单独再试一台：让 AI 调 mcp_connect（比 /reload 精准，只连那一台）。`
+   > ⚠️ 这句话会同时出现在用户的 `/mcp` 卡片里（两处共用一份文字）——要写成两种读者都通顺。
