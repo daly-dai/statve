@@ -8,13 +8,8 @@
 //   2. 派生展示数据（groups / turns / workspaceName 三个纯函数或 useMemo）
 //   3. 组合组件并把值传下去
 //
-// ⚠️ 2026-11-19 拆过一刀（AGENTS 11.9：单文件 ≤ 500 行）。这一页从 727 行
-// 降到下面这些组件的**组装**，四块从它身上搬走，各自独立成组件：
-//   <EmptyHero>       app/components/empty-hero/    空会话的品牌行
-//   <StageTabs>       app/components/stage-tabs/    「对话 / 轨迹」切换条
-//   <Composer>        app/components/composer/      指令台（卡片 + 工具栏 + 底栏读数）
-//   <TranscriptPane>  app/components/transcript-pane/ 转录稿那一格 + 吸底跟随
-// 每一块为什么单独存在、以及拆的时候不能破的约束，都写在各自的文件头注释里。
+// ⚠️ 2026-11-19 拆过一刀（AGENTS 11.9：单文件 ≤ 500 行）：这一页只做组装。
+// 每块为什么单独存在、拆的时候不能破什么，都写在各自组件的文件头注释里。
 //
 // 样式：组件样式跟组件走（components/<组件>/index.module.css）；
 // 页面自己的布局（三列骨架里的左右两栏 + 舞台栅格 + 决策区 + 错误横幅）
@@ -35,9 +30,7 @@
 //   useCommandMenu() app/lib/use-command-menu.ts（C13）
 //                   输入值 / 命令快照 / 过滤 / 键盘导航 / 提交。
 //                   **整份返回值原样交给 <Composer>**（页面不拆开用）。
-//   useTraces()     app/lib/use-traces.ts（A3）
-//                   拉某个会话的轨迹文件（列表 → 按同序逐个 run）→ foldTrace
-//                   折叠 → buildTraceView 排层次，交给 <TraceViewer> 渲染。
+//   useTraces()     app/lib/use-traces.ts（A3）：列表 → 逐个 run → foldTrace → <TraceViewer>
 //   <Nameplate>     app/components/nameplate/ —— 左栏品牌行
 //   <SessionList>   app/components/session-list/ —— 左侧会话栏
 //                   （分组 / 新建 / 行内重命名 / 删除 / 工作空间菜单）
@@ -56,6 +49,8 @@ import { Composer } from "./components/composer";
 import { EmptyHero } from "./components/empty-hero";
 import { NoSessionHint } from "./components/no-session-hint";
 import { StageTabs, type StageTab } from "./components/stage-tabs";
+import { StageBody } from "./components/stage-body";
+import { RequestPane } from "./components/request-pane";
 import { TranscriptPane } from "./components/transcript-pane";
 import { buildTranscript } from "./lib/transcript";
 import { TraceViewer } from "./components/trace-viewer";
@@ -371,33 +366,37 @@ export default function Home() {
                 label={labelOfSession(sessions, currentId)}
                 model={model}
               />
-              {/* A3 顶部 tab：对话 / 轨迹。指令台在 .stage 的最后一行，两个 tab
-              共用它——切到轨迹也照样能发消息（B17④ 的常驻输入框）。
+              {/* A3 顶部 tab：对话 / 轨迹 / 请求（C87）。指令台在 .stage 的最后一行，
+              三个 tab 共用它——切走也照样能发消息（B17④ 的常驻输入框）。
               ⚠️ 新会话不显示 tab（没有对话也没有轨迹可看，显示切换器只是噪音）。 */}
               <StageTabs value={tab} onChange={setTab} hidden={!showTabs} />
 
-              {/* 两个 tab 共用同一个 1fr 槽位——所以这里必须二选一。
-              代价：切走再回来，转录稿的滚动位置会丢（组件卸载了）。
-              一期先接受；要保住就得两个都挂着用 visibility 藏，不值当。 */}
-              {tab === "chat" ? (
-                <TranscriptPane
-                  turns={turns}
-                  streaming={loading}
-                  toolOutputs={toolOutputs}
-                  liveSince={liveSince}
-                  compacting={compacting}
-                  command={{
-                    running: commandRunning,
-                    feedback: commandFeedback,
-                  }}
-                />
-              ) : (
-                <TraceViewer
-                  fold={traces.fold}
-                  runs={traces.runs}
-                  loading={traces.loading}
-                />
-              )}
+              {/* 三个 tab 共用 1fr 槽位 ⇒ 必须三选一；切走再回来滚动位置会丢，一期接受。
+              C87：三选一收进 <StageBody>（页面正好 500 行，见 11.9）。 */}
+              <StageBody
+                tab={tab}
+                chat={
+                  <TranscriptPane
+                    turns={turns}
+                    streaming={loading}
+                    toolOutputs={toolOutputs}
+                    liveSince={liveSince}
+                    compacting={compacting}
+                    command={{
+                      running: commandRunning,
+                      feedback: commandFeedback,
+                    }}
+                  />
+                }
+                trace={
+                  <TraceViewer
+                    fold={traces.fold}
+                    runs={traces.runs}
+                    loading={traces.loading}
+                  />
+                }
+                request={<RequestPane key={currentId} sessionId={currentId} />}
+              />
 
               {/* 任务面板（Phase 5）：钉在输入台上方，与输入框同列宽（830 居中）。
               只读展示（todo 唯一写者是模型）；头部常驻显示进度，展开看明细；

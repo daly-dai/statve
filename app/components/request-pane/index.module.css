@@ -1,0 +1,569 @@
+/* ============================================================
+   request-pane/index.module.css —— 「请求」观察页（C87）
+   ============================================================
+   token 全部取自 app/globals.css，本文件不新增色值 / 字号 / 圆角。
+   形态基准：workspace/prototype-c87-request-inspector.html（已确认的静态原型）。
+   与原型的一处结构差异：这里嵌在 `.stage` 的 1fr 槽位里，自己就是滚动容器，
+   列宽用 `--col`（定义在 page.module.css 的 .stage 上）与转录稿同轴。
+   ============================================================ */
+
+/* ---------- 滚动容器 + 阅读列 ---------- */
+.pane {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 28px 0 40px;
+  /* 滚动条两侧都预留：否则滚动条一出现，这一列会横向抖 9px（同转录稿） */
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  font-size: 13px;
+}
+
+.pane::-webkit-scrollbar {
+  width: 9px;
+}
+
+.pane::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
+}
+
+.pane > * {
+  width: var(--col);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 32px;
+  color: var(--ink-faint);
+}
+
+/* ---------- 头行 ---------- */
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 14px;
+}
+
+.title {
+  margin: 0 0 5px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.lede {
+  margin: 0;
+  max-width: 560px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-mid);
+}
+
+.lede b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.headActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.fetched {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--plate);
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--ink-faint);
+}
+
+.button:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.smallButton {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--plate);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-mid);
+  cursor: pointer;
+}
+
+.smallButton:hover {
+  color: var(--ink);
+  border-color: var(--ink-faint);
+}
+
+.smallButton[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.linkButton {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.linkButton:hover {
+  color: var(--ink);
+}
+
+/* ---------- 读数条 ---------- */
+.readouts {
+  display: grid;
+  grid-template-columns: 1.05fr 0.7fr 1.35fr 0.9fr 0.5fr 1.6fr;
+  /* ⚠️ 必须写成 `0 auto`：`.pane > *` 用 margin:auto 把每块收进 --col 阅读列，
+     这里如果写成 `margin: 0 0 14px`，会把左右 auto 覆盖掉 ⇒ 读数条贴到舞台左边、
+     和标题/提示词卡错位（2026-12-09 真机发现）。 */
+  margin: 0 auto 14px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.readout {
+  padding: 0 12px;
+  min-width: 0;
+  border-left: 1px solid var(--line-soft);
+}
+
+.readout:first-child {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.readout dt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  color: var(--ink-faint);
+}
+
+.readout dd {
+  margin: 3px 0 0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.flash {
+  /* 同 .readouts：`0 auto` 保住 `.pane > *` 的居中（写成 `0 0 12px` 会贴左边） */
+  margin: 0 auto 12px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--ink);
+  background: var(--line-soft);
+  font-size: 12px;
+  color: var(--ink-mid);
+}
+
+.errorText {
+  color: var(--pen-error);
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+
+/* ---------- 卡片（靠横线分节，不用投影） ---------- */
+.card {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.cardHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--ink-mid);
+}
+
+.cardMeta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.cardActions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+/* ---------- 提示词块 ---------- */
+.blocks {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.block {
+  padding: 2px 0 2px 14px;
+  margin: 0 0 14px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.block[data-origin="injected"] {
+  border-left-style: dashed;
+  border-left-color: var(--ink-faint);
+}
+
+.block[data-origin="generated"] {
+  border-left-style: dotted;
+  border-left-color: var(--ink-faint);
+}
+
+.blockHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.index {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.blockTitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-mid);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 5px;
+  line-height: 15px;
+}
+
+.chars,
+.source {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.source {
+  margin-left: auto;
+}
+
+/* ⚠️ 提示词与 schema 都走这一个类：等宽 + 原样换行，**不做任何美化** */
+.promptText {
+  margin: 7px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  color: #2b2f36;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- 工具 ---------- */
+.tools {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.tool {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.tool:last-child {
+  border-bottom: 0;
+}
+
+.toolHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  width: 100%;
+}
+
+.toolName {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.toolToggle {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.toolDesc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-mid);
+}
+
+.guidelines {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--ink-mid);
+}
+
+.schema {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--recorder);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+/* ---------- 上下文 ---------- */
+.context {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.msg {
+  display: grid;
+  grid-template-columns: 26px 62px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.msg:last-child {
+  border-bottom: 0;
+}
+
+.msg[data-sent] {
+  opacity: 0.62;
+}
+
+.msgIndex {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.role {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-mid);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1px 4px;
+  text-align: center;
+}
+
+.msgBody {
+  min-width: 0;
+}
+
+.msgPreview {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msgSource {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+  margin-right: 6px;
+}
+
+.msgMeta {
+  margin: 2px 0 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.summary {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--ink-mid);
+  background: var(--recorder);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  padding: 8px 10px;
+}
+
+/* ---------- MCP ---------- */
+.servers {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.server {
+  display: grid;
+  grid-template-columns: 110px 110px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.server:last-child {
+  border-bottom: 0;
+}
+
+.serverState {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-mid);
+}
+
+.serverWhat {
+  font-size: 12px;
+  color: var(--ink-mid);
+}
+
+/* ---------- 技能 / 记忆 ---------- */
+.resources {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  margin-top: 12px;
+}
+
+.resTitle {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.resText {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-mid);
+  word-break: break-word;
+}
+
+/* ---------- 窄窗 ---------- */
+@media (max-width: 900px) {
+  .pane {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .pane > * {
+    width: 100%;
+  }
+
+  .readouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 10px;
+  }
+
+  .readout {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .head {
+    flex-direction: column;
+  }
+
+  .headActions {
+    margin-left: 0;
+  }
+
+  .resources {
+    grid-template-columns: 1fr;
+  }
+
+  .server {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .source {
+    margin-left: 0;
+  }
+
+  .msg {
+    grid-template-columns: 26px 58px 1fr;
+  }
+}

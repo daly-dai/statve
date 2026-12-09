@@ -18,12 +18,14 @@
 
 import styles from "./index.module.css";
 
-export type StageTab = "chat" | "trace";
+export type StageTab = "chat" | "trace" | "request";
 
 /** tab 的清单与文案（顺序即显示顺序） */
 const TABS: readonly { id: StageTab; label: string }[] = [
   { id: "chat", label: "对话" },
   { id: "trace", label: "轨迹" },
+  // C87：与「轨迹」并列的第三块 —— 看"下一次请求会发出去什么"
+  { id: "request", label: "请求" },
 ];
 
 type StageTabsProps = {
