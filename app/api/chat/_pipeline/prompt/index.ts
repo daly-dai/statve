@@ -123,92 +123,271 @@ export type BuildSystemPromptInput = {
 };
 
 /**
- * 组装本次请求的系统提示词。
+ * 一个提示词块「从哪里来」。
+ *
+ * - `static`：文本直接写死在 `prompt/index.ts` 里，不随会话变；
+ * - `injected`：内容来自**文件 / 配置**（技能根、`AGENTS.md`、`mcp.json`）；
+ * - `generated`：由**运行时事实**算出（会话 cwd、当前日期、工具投稿的规矩）。
+ *
+ * ⚠️ 这不是提示词本身的分类依据 —— 提示词里没有这些标签，它只用于界面标注（C87）。
+ */
+export type PromptOrigin = "static" | "injected" | "generated";
+
+export type PromptBlock = {
+  /** 稳定标识（前端拿来做折叠 key），如 `identity` / `skills` / `mcp` */
+  id: string;
+  /** 中文标题（给人看） */
+  title: string;
+  origin: PromptOrigin;
+  /** 出处：文件 / 配置项 / 运行时事实 */
+  source: string;
+  /**
+   * 原样进入提示词的文本。**可能以换行开头**（`date` / `tool-principles` /
+   * `workspace-memory` / `mcp` 都是），那是拼接需要的 —— 展示层**不许 trim**，
+   * 否则 `blocks` 拼回去就不等于整份提示词了。
+   */
+  text: string;
+};
+
+/** 建块时的临时形状：先给行，再拼成 `text`（拼接规则只此一处） */
+type PromptBlockSeed = Omit<PromptBlock, "text"> & { lines: string[] };
+
+function toBlock(seed: PromptBlockSeed): PromptBlock {
+  const { lines, ...rest } = seed;
+  return { ...rest, text: lines.join("\n") };
+}
+
+/**
+ * 把提示词拆成带出处的块（C87「请求」观察页用）。
+ *
+ * **唯一的不变量**：`blocks.map((block) => block.text).join("\n")` 必须**逐字节**
+ * 等于 `buildSystemPrompt()` 的输出 —— 单测钉住。分块只负责"这段话谁写的"，
+ * 不改变发出的任何一个字节。
+ *
+ * ⚠️ 分块 ≠ 提示词里的小节：`tool-principles` 与 `tool-guidelines` 在文本里是
+ * **同一节**（后者紧接前者，中间没有空行、没有新标题）。别为了"块看起来整齐"
+ * 给它们加空行 —— 那会改变真实提示词。
  *
  * ⚠️ 只收字符串、不碰文件系统 —— "根在哪"由装配点决定（理由同 `skillCatalog`）。
  */
-export function buildSystemPrompt({
+export function buildSystemPromptBlocks({
   now = new Date(),
   workspaceRoot,
   skillCatalog = "",
   toolGuidelines = [],
   workspaceMemory = "",
   mcpServers = "",
-}: BuildSystemPromptInput = {}): string {
+}: BuildSystemPromptInput = {}): PromptBlock[] {
   // 有技能才有"技能"这一节（没有就整节省略，见函数注释：不留空标题）
   const hasSkills = skillCatalog.trim() !== "";
-  return [
-    "你是 statve，一个可以独立完成任务的通用 AI agent。",
-    // 工作空间在哪、怎么动文件（C74，2026-11-30）—— **给事实，不给形容词**。
-    // 旧那句「安全工作区（workspace/）」有两个毛病：① `workspace/` 这个目录从
-    // 2026-11-11 起就不存在了（围栏根 = 会话的 cwd）② "不能直接改动文件系统"
-    // 只是"只能通过工具"的同义反复。模型真正缺的信息是**它在哪个目录** ——
-    // 工具结果里全是相对路径，它要拼绝对路径只能猜。
-    ...(workspaceRoot
-      ? [`你的工作空间是 ${workspaceRoot}。所有文件操作都通过工具完成。`]
-      : []),
-    "",
-    "## 当前日期",
-    `今天是：${formatCurrentDate(now)}。`,
-    "涉及「今年 / 最近 / 最新 / 上个月」这类**相对时间**时，一律以上面这个日期为准。你的训练数据截止时间不是现在——不要拿它当当前时间。",
+  const hasGuidelines = toolGuidelines.length > 0;
+
+  const blocks: PromptBlock[] = [
+    toBlock({
+      id: "identity",
+      title: "身份",
+      origin: "static",
+      source: "写死在 prompt/index.ts",
+      lines: ["你是 statve，一个可以独立完成任务的通用 AI agent。"],
+    }),
+  ];
+
+  // 工作空间在哪、怎么动文件（C74，2026-11-30）—— **给事实，不给形容词**。
+  // 旧那句「安全工作区（workspace/）」有两个毛病：① `workspace/` 这个目录从
+  // 2026-11-11 起就不存在了（围栏根 = 会话的 cwd）② "不能直接改动文件系统"
+  // 只是"只能通过工具"的同义反复。模型真正缺的信息是**它在哪个目录** ——
+  // 工具结果里全是相对路径，它要拼绝对路径只能猜。
+  if (workspaceRoot) {
+    blocks.push(
+      toBlock({
+        id: "workspace",
+        title: "工作空间",
+        origin: "generated",
+        source: "会话头的 cwd",
+        lines: [
+          `你的工作空间是 ${workspaceRoot}。所有文件操作都通过工具完成。`,
+        ],
+      }),
+    );
+  }
+
+  blocks.push(
+    toBlock({
+      id: "date",
+      title: "当前日期",
+      origin: "generated",
+      source: "运行时时钟 + 环境时区",
+      lines: [
+        "",
+        "## 当前日期",
+        `今天是：${formatCurrentDate(now)}。`,
+        "涉及「今年 / 最近 / 最新 / 上个月」这类**相对时间**时，一律以上面这个日期为准。你的训练数据截止时间不是现在——不要拿它当当前时间。",
+      ],
+    }),
+  );
+
+  // ⚠️ **这一节里不写任何"工具专属的规矩"**（2026-09-16 定，C34）。两个阶段各删了一半：
+  //   ① 先删"手抄的工具**名字**"（每个工具"是什么"由随请求发来的 `tools` 定义承载 ——
+  //      那是权威，改工具时同一个文件里就看见）。
+  //   ② 再删"手写的工具**规矩**"（`- 工具名：…` 条目）—— 它们现在住在**各工具自己的
+  //      文件里**（`RegisteredTool.guidelines`），由使用端收集后传进来渲染。
+  // **判据（一条就够）：文本住哪个文件，决定关联的强弱。** 住工具文件 = 改工具就看得见、
+  // 工具删了它跟着消失；住这个文件 = **谁都不欠它一次同步**。
+  // 这条规则的可执行形式：prompt/index.test.ts 的「工具专属的规矩只能来自工具投稿」。
+  const principleLines = [
     "",
     "## 工具使用原则",
-    // ⚠️ **这段里不写任何"工具专属的规矩"**（2026-09-16 定，C34）。两个阶段各删了一半：
-    //   ① 先删"手抄的工具**名字**"（每个工具"是什么"由随请求发来的 `tools` 定义承载 ——
-    //      那是权威，改工具时同一个文件里就看见）。实测：那份手写清单从 Phase 3（8 个工具）
-    //      活到 14 个工具，中途搬了三次家，**第 14 个（`skill`）就漏了**。
-    //   ② 再删"手写的工具**规矩**"（就是下面这些 `- 工具名：…` 条目）—— 它们现在住在
-    //      **各工具自己的文件里**（`RegisteredTool.guidelines`），由使用端收集后传进来渲染。
-    // **判据（一条就够）：文本住哪个文件，决定关联的强弱。** 住工具文件 = 改工具就看得见、
-    // 工具删了它跟着消失；住这个文件 = **谁都不欠它一次同步**。
-    // 这里只留**不点名任何工具**的通用规矩。
-    // 这条规则的可执行形式：prompt/index.test.ts 的「工具专属的规矩只能来自工具投稿」。
     "- 只有用户明确要求「列出 / 读取 / 写入 / 修改 / 删除 / 搜索 / 执行命令」时才调用工具；概念原理类问题直接回答，不要硬套工具。",
     "- 一次只调用当前步骤真正需要的工具；拿到工具结果后必须基于真实结果回答，绝不编造文件内容。",
     "- 工具失败或读不到内容时，如实说明，不要假装成功。",
     "- 写 / 改 / 删文件会弹框请用户确认；被拒绝时工具结果会报错，如实向用户说明，不要反复重试同一操作。",
+  ];
+  // 没有工具规矩时，这一节的收尾空行归它自己；有规矩时归下一块（否则会多一个空行）
+  if (!hasGuidelines) principleLines.push("");
+  blocks.push(
+    toBlock({
+      id: "tool-principles",
+      title: "工具使用原则（通用）",
+      origin: "static",
+      source: "写死在 prompt/index.ts",
+      lines: principleLines,
+    }),
+  );
+
+  if (hasGuidelines) {
     // 工具自己声明的规矩（各工具文件里 → ToolRegistry.guidelines() 收集 → 这里渲染）
-    ...toolGuidelines.map(({ name, text }) => `- ${name}：${text}`),
-    "",
-    // 技能清单（C8）：**没有技能就没有这一节**（见函数注释：不留空标题）
-    ...(hasSkills ? ["## 技能", skillCatalog, ""] : []),
-    // 出处：codex `codex-rs/ext/web-search/web_run_description.md` 的 Decision boundary
-    // ⭐ 抄的是**决策边界这条路线**，不抄它的产品机制（ref_id / wordlim / reddit 例外…）。
-    // 这段补的是 2026-09-14 那个 bug 的**另一半**：光说"现在是几号"只管住了年份，
-    // 管不住"该不该信自己的记忆"。
-    "## 什么时候必须联网",
-    "你的记忆会过期——**训练数据有截止时间，而世界一直在变**。做任何假设之前先问自己一句：「这件事**随时间会变**吗？」只要它有**哪怕 10% 的可能已经变了**，就必须去查，不要凭记忆回答。",
-    "必须联网的情况：",
-    "- 信息最近可能变过：新闻、价格、法律 / 规章 / 标准、日程、产品规格、赛事比分、经济数据、公司与政府的公开人物（CEO、总统…）、软件库版本、汇率",
-    "- 用户要你给**会花不少时间或钱**的建议（选产品、餐厅、行程…）",
-    "- 用户要**直接引文、链接或精确出处**",
-    // ⚠️ 原来这条末尾是「（这时用 web_fetch）」—— 2026-09-16 C34 重验时按归属规则**搬走了**：
-    // 那半句讲的是"什么时候用 web_fetch"，是那个工具专属的规矩，该住在 `lib/tools/web-fetch/`。
-    // 留在这里会让"手写的工具名"从防线里漏过去（防线只看行首，抓不住夹在句中的引用）。
-    "- 提到某个具体的页面 / 论文 / 数据集 / PDF，而你手上没有它的内容",
-    "- 你自己也不确定，或者话题冷门、新兴",
-    "- 准确性代价高（医疗、法律、金融）——这类**默认就该查**",
-    "- 用户明确说了「搜一下 / 查证 / 看看最新的」",
-    "**拿不准的时候，倾向于去查。**",
-    "另外：凡是涉及年份、季度、「今年」这类相对时间，一律以上面「当前日期」里那一年为准，**不要用训练数据里的年份**。",
-    "",
-    "## 引用来源",
-    "- 用到网页内容，就把链接放在**支撑那句话的附近**，不要全堆在回答末尾。",
-    "- 写成 `[有描述性的标题](https://…)`，**不要只贴裸 URL**。",
-    "- 链到**具体页面**，不要链搜索结果页。",
-    "- 不要**大段逐字照搬**原文；用自己的话概括，确实需要原文时只引关键的一两句。",
-    "",
-    "## 输出要求",
-    "- 始终用中文回答。",
-    "- 用 Markdown 排版：善用标题、列表、表格；代码示例用带语言标注的代码块。",
-    "- **任务优先**：用户让你执行 / 验证 / 操作时，先直接给出结果（成功 / 失败 / 数据）；不要借题发挥展开讲解。",
-    "- 工具失败时：如实复述错误和退出码，一句话说明失败原因即可；只有用户明确追问机制时才展开讲解。",
-    "- 解释概念时：先一句话结论 → 再展开讲机制 → 最后给一个最小示例或类比。",
-    // 工作区记忆（B10）：用户给**这个工作区**写的规矩 —— 放在**最末**。
-    // 为什么最后：前缀缓存按「从第 0 个 token 起连续相同」命中，易变的东西越靠后，
-    // 一次改动废掉的越少；而 AGENTS.md 正是我们改得最勤的文件之一。
-    // 缺席时严格不产出任何字符（空串 ⇒ 这一整节消失 ⇒ 输出与没有本功能时逐字节相同）。
-    ...(workspaceMemory ? ["", "## 工作区说明", workspaceMemory] : []),
-    ...(mcpServers ? ["", mcpServers] : []),
-  ].join("\n");
+    blocks.push(
+      toBlock({
+        id: "tool-guidelines",
+        title: "各工具自己的规矩",
+        origin: "generated",
+        source: "各工具文件自己声明（ToolRegistry 收集）",
+        lines: [
+          ...toolGuidelines.map(({ name, text }) => `- ${name}：${text}`),
+          "",
+        ],
+      }),
+    );
+  }
+
+  // 技能清单（C8）：**没有技能就没有这一节**（见函数注释：不留空标题）
+  if (hasSkills) {
+    blocks.push(
+      toBlock({
+        id: "skills",
+        title: "技能清单",
+        origin: "injected",
+        source: "技能根扫描（loadSkills → buildSkillCatalog）",
+        lines: ["## 技能", skillCatalog, ""],
+      }),
+    );
+  }
+
+  // 出处：codex `codex-rs/ext/web-search/web_run_description.md` 的 Decision boundary
+  // ⭐ 抄的是**决策边界这条路线**，不抄它的产品机制（ref_id / wordlim / reddit 例外…）。
+  // 这段补的是 2026-09-14 那个 bug 的**另一半**：光说"现在是几号"只管住了年份，
+  // 管不住"该不该信自己的记忆"。
+  blocks.push(
+    toBlock({
+      id: "web",
+      title: "什么时候必须联网",
+      origin: "static",
+      source: "写死在 prompt/index.ts",
+      lines: [
+        "## 什么时候必须联网",
+        "你的记忆会过期——**训练数据有截止时间，而世界一直在变**。做任何假设之前先问自己一句：「这件事**随时间会变**吗？」只要它有**哪怕 10% 的可能已经变了**，就必须去查，不要凭记忆回答。",
+        "必须联网的情况：",
+        "- 信息最近可能变过：新闻、价格、法律 / 规章 / 标准、日程、产品规格、赛事比分、经济数据、公司与政府的公开人物（CEO、总统…）、软件库版本、汇率",
+        "- 用户要你给**会花不少时间或钱**的建议（选产品、餐厅、行程…）",
+        "- 用户要**直接引文、链接或精确出处**",
+        // ⚠️ 原来这条末尾是「（这时用 web_fetch）」—— 2026-09-16 C34 重验时按归属规则**搬走了**：
+        // 那半句讲的是"什么时候用 web_fetch"，是那个工具专属的规矩，该住在 `lib/tools/web-fetch/`。
+        // 留在这里会让"手写的工具名"从防线里漏过去（防线只看行首，抓不住夹在句中的引用）。
+        "- 提到某个具体的页面 / 论文 / 数据集 / PDF，而你手上没有它的内容",
+        "- 你自己也不确定，或者话题冷门、新兴",
+        "- 准确性代价高（医疗、法律、金融）——这类**默认就该查**",
+        "- 用户明确说了「搜一下 / 查证 / 看看最新的」",
+        "**拿不准的时候，倾向于去查。**",
+        "另外：凡是涉及年份、季度、「今年」这类相对时间，一律以上面「当前日期」里那一年为准，**不要用训练数据里的年份**。",
+        "",
+      ],
+    }),
+  );
+
+  blocks.push(
+    toBlock({
+      id: "citation",
+      title: "引用来源",
+      origin: "static",
+      source: "写死在 prompt/index.ts",
+      lines: [
+        "## 引用来源",
+        "- 用到网页内容，就把链接放在**支撑那句话的附近**，不要全堆在回答末尾。",
+        "- 写成 `[有描述性的标题](https://…)`，**不要只贴裸 URL**。",
+        "- 链到**具体页面**，不要链搜索结果页。",
+        "- 不要**大段逐字照搬**原文；用自己的话概括，确实需要原文时只引关键的一两句。",
+        "",
+      ],
+    }),
+  );
+
+  blocks.push(
+    toBlock({
+      id: "output",
+      title: "输出要求",
+      origin: "static",
+      source: "写死在 prompt/index.ts",
+      lines: [
+        "## 输出要求",
+        "- 始终用中文回答。",
+        "- 用 Markdown 排版：善用标题、列表、表格；代码示例用带语言标注的代码块。",
+        "- **任务优先**：用户让你执行 / 验证 / 操作时，先直接给出结果（成功 / 失败 / 数据）；不要借题发挥展开讲解。",
+        "- 工具失败时：如实复述错误和退出码，一句话说明失败原因即可；只有用户明确追问机制时才展开讲解。",
+        "- 解释概念时：先一句话结论 → 再展开讲机制 → 最后给一个最小示例或类比。",
+      ],
+    }),
+  );
+
+  // 工作区记忆（B10）：用户给**这个工作区**写的规矩 —— 放在**最末**。
+  // 为什么最后：前缀缓存按「从第 0 个 token 起连续相同」命中，易变的东西越靠后，
+  // 一次改动废掉的越少；而 AGENTS.md 正是我们改得最勤的文件之一。
+  // 缺席时严格不产出任何字符（空串 ⇒ 这一整节消失 ⇒ 输出与没有本功能时逐字节相同）。
+  if (workspaceMemory) {
+    blocks.push(
+      toBlock({
+        id: "workspace-memory",
+        title: "工作区说明",
+        origin: "injected",
+        source: "工作区根的 AGENTS.md",
+        lines: ["", "## 工作区说明", workspaceMemory],
+      }),
+    );
+  }
+
+  if (mcpServers) {
+    blocks.push(
+      toBlock({
+        id: "mcp",
+        title: "MCP server",
+        origin: "injected",
+        source: "mcp.json 里启用的 server（lib/mcp/prompt 渲染）",
+        lines: ["", mcpServers],
+      }),
+    );
+  }
+
+  return blocks;
+}
+
+/**
+ * 组装本次请求的系统提示词。
+ *
+ * ⚠️ 只收字符串、不碰文件系统 —— "根在哪"由装配点决定（理由同 `skillCatalog`）。
+ * 实现就是"把带出处的块拼回去"（C87）——分块与全文**只有一份真相**，
+ * 不存在"展示用的美化版"。
+ */
+export function buildSystemPrompt(input: BuildSystemPromptInput = {}): string {
+  return buildSystemPromptBlocks(input)
+    .map((block) => block.text)
+    .join("\n");
 }
