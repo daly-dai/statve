@@ -442,6 +442,76 @@
   text-decoration: underline dotted var(--line-strong);
 }
 
+/* ---------------- C94：测试连接 ---------------- */
+/* 右侧两个动作：测试按钮 + 开关（同一条基线，试与开互不遮挡） */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.testButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink-mid);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+
+.testButton:hover {
+  background: var(--feed-hover);
+  border-color: var(--line-strong);
+}
+
+.testButton:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* 在飞 / 禁用：颜色退一档，但**不禁别的行**（只有本行的按钮 disabled） */
+.testButton[disabled] {
+  color: var(--ink-faint);
+  background: var(--recorder);
+  cursor: default;
+}
+
+.testButton[data-loading="true"] {
+  color: var(--ink-mid);
+  background: var(--recorder);
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--ink-mid);
+  animation: spinner-spin 0.7s linear infinite;
+}
+
+@keyframes spinner-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 /* ---------------- 开关 ---------------- */
 
 .sw {

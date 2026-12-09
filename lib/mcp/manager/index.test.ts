@@ -788,3 +788,169 @@ describe("P0-2：dispose 之后不许假装「一台都没配」", () => {
     }
   });
 });
+
+// ------------------------------------------------------------
+// forceConnect —— 异常态的那条出路（C94）
+// ------------------------------------------------------------
+// 这条 API 只对**异常态**有用（详案 6.0）：还没连 / 退避窗口里 / 假 ready。
+// 所以这里一个"正常态"的用例都没有 —— 正常连上就该什么都不发生。
+//
+// ⚠️ 超时一律**注入小值**（10ms）：真等 20 秒的用例会让回归多花几十秒。
+describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）", () => {
+  /** 建一台 manager + 一口气连接器（多数用例只需要这一句） */
+  function setup() {
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+    });
+    return { connector, manager };
+  }
+
+  it("不存在：说清「没有这一台」，一次连接都不起", async () => {
+    // 真实原因：配置里拼错名字 / 刚被删掉 / 传了别名之外的东西。
+    const { connector, manager } = setup();
+
+    const result = await manager.forceConnect("nope");
+
+    expect(result).toMatchObject({ ok: false, name: "nope" });
+    expect(result.error).toContain("没有叫「nope」");
+    expect(connector.connectCalls).toHaveLength(0);
+  });
+
+  it("idle：直接连，落定后 ok 并带工具", async () => {
+    // 真实原因：冷启动第一条消息（`waitForConnected` 3s 没等到）。
+    const { connector, manager } = setup();
+    connector.next([tool("t1")]);
+
+    const result = await manager.forceConnect("a");
+
+    expect(result.ok).toBe(true);
+    expect(result.state).toBe("ready");
+    expect(result.tools.map((item) => item.name)).toEqual(["t1"]);
+    expect(connector.connectCalls).toHaveLength(1);
+  });
+
+  it("ready 不带 force：不重连，如实说「本来就是连着的」", async () => {
+    // 真实原因：模型不确定该不该重连，先问一下 —— 打断一条好好的连接是浪费。
+    const { connector, manager } = setup();
+    connector.next([tool("t1")]);
+    manager.snapshot();
+    await flush();
+
+    const result = await manager.forceConnect("a");
+
+    expect(result).toMatchObject({ ok: true, state: "ready", reused: "ready" });
+    expect(connector.connectCalls).toHaveLength(1);
+    expect(connector.connections[0].closedCount).toBe(0);
+  });
+
+  it("ready + force：先关旧连接再重连（假 ready 的出路）", async () => {
+    // 真实原因：网络切换后 TCP 半开 / HTTP 长连没断 ⇒ 状态还是 ready，
+    // 但调用要挂满 60s 才失败（`callTool` 不改状态、不排重连）。
+    // ⇒ 不 force 就只有"/reload"这一条用户的路。
+    const { connector, manager } = setup();
+    connector.next([tool("t1")]);
+    manager.snapshot();
+    await flush();
+    connector.next([tool("t2")]);
+
+    const result = await manager.forceConnect("a", { force: true });
+
+    expect(result.ok).toBe(true);
+    expect(result.tools.map((item) => item.name)).toEqual(["t2"]);
+    expect(connector.connectCalls).toHaveLength(2);
+    expect(connector.connections[0].closedCount).toBe(1);
+  });
+
+  it("connecting：两次并发复用同一次尝试（单飞，不另起进程）", async () => {
+    // 真实原因：配置页连点两下「测试」，或模型与用户同时触发。
+    const { connector, manager } = setup();
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next([tool("t1")]);
+
+    const first = manager.forceConnect("a");
+    const second = manager.forceConnect("a");
+    gate.resolve();
+    connector.openGate();
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    expect(b.reused).toBe("connecting");
+    expect(connector.connectCalls).toHaveLength(1);
+  });
+
+  it("backoff：取消退避定时器、立刻连（不等窗口到点）", async () => {
+    // 真实原因：失败过一次、退避已经排到 8/16/30s 之后 —— 而网络刚好切回来了，
+    // 模型/用户此刻就要用。
+    const connector = createConnector();
+    const scheduler = fakeScheduler();
+    connector.next(new Error("第一次失败"));
+    connector.next([tool("t1")]);
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+      schedule: scheduler.schedule,
+    });
+    manager.snapshot();
+    await flush();
+    expect(manager.snapshot()[0].state).toBe("backoff");
+    expect(scheduler.pendingCount()).toBe(1);
+
+    const result = await manager.forceConnect("a");
+
+    expect(result.ok).toBe(true);
+    expect(result.tools.map((item) => item.name)).toEqual(["t1"]);
+    expect(connector.connectCalls).toHaveLength(2);
+    // 退避定时器在 connectOnce 开头就被清掉：不会再多一次窗口
+    expect(scheduler.pendingCount()).toBe(0);
+  });
+
+  it("超时：如实说「还在连」，且不重复起进程（在飞那次继续跑）", async () => {
+    // 真实原因：`npx -y <包>` 冷启动要下包，几十秒是常态。
+    const { connector, manager } = setup();
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next([tool("t1")]);
+
+    const result = await manager.forceConnect("a", { timeoutMs: 10 });
+
+    expect(result.ok).toBe(false);
+    expect(result.state).toBe("connecting");
+    expect(result.error).toContain("还在连");
+    expect(connector.connectCalls).toHaveLength(1);
+
+    // 收尾：放开卡住的那次连接，确认它自己跑完了（超时只是"这次不等"）
+    gate.resolve();
+    connector.openGate();
+    await flush();
+    expect(manager.snapshot()[0].state).toBe("ready");
+  });
+
+  it("连不上：ok=false，lastError 原样带上来（我们只报观察，不判案）", async () => {
+    const { connector, manager } = setup();
+    connector.next(new Error("spawn npx ENOENT"));
+
+    const result = await manager.forceConnect("a", { timeoutMs: 1_000 });
+
+    expect(result.ok).toBe(false);
+    expect(result.state).toBe("backoff");
+    expect(result.error).toContain("没连上");
+    expect(result.lastError).toContain("ENOENT");
+  });
+
+  it("宿主已重载：说清「宿主重载了」，不许报成「没有这一台」（P0-2 同款）", async () => {
+    // 真实原因：`/reload` 或改 `mcp.json` ⇒ 宿主重建 ⇒ 手里这份 manager 已 dispose。
+    // 报"没有这一台"会把用户指向"我配置写错了？"——而配置里明明有。
+    const { manager } = setup();
+    await manager.dispose();
+
+    const result = await manager.forceConnect("a");
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("宿主已经重载");
+    expect(result.error).not.toContain("没有叫");
+  });
+});

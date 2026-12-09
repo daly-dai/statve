@@ -43,7 +43,11 @@
 
 > ⚠️ 表里 `stopped` / `ready` 两行**已被 §六 修订**（6.1 加 `force`；6.2 关闭态两个入口分叉、走探针）。以 §六 为准。
 
-### 3.2 工具：`lib/mcp/connect/`（新模块，纯函数拼文本 + 注入 manager 能力）
+### 3.2 工具：`lib/tools/mcp-connect/`（**2026-12-09 改落点**：工具定义一律住 `lib/tools`；能力住 manager）
+
+> ⚠️ 原写 `lib/mcp/connect/`。用户 2026-12-09 定：**`mcp_connect` 肯定要放在 tools 里面**。
+> 于是定义（name / description / guidelines / parameters / execute 转手）住 `lib/tools/mcp-connect/`，
+> 实现能力的 `forceConnect` 住 `lib/mcp/manager/force-connect/`，装配在 `lib/mcp/runtime`（见 §6.11）。
 
 | 项 | 值 |
 |---|---|
@@ -88,6 +92,18 @@
 返回 `{ ok, state, toolCount, durationMs, error? }`；薄路由，逻辑全在 lib。**上限 20s 见 6.8。**
 
 ### 3.5 界面：配置弹框 MCP 每行一个「测试」按钮
+
+> ⚠️ **2026-12-09 用户改判（v2）**：行里**不再显示状态标签**（「已连接 / 连不上 / 已关闭」）
+> 也不再显示工具数 —— 通不通由**这次测试**回答，而不是一份可能过期的缓存读数。
+> 最终形态：一个「测试连接」按钮 → 按钮自己变 loading（转圈 + 测试中…，**只禁本行**）
+> → 本行出现一行 message（成功 `已连上 · N 把工具 · 1.2s` / 失败一行 + 可展开三段证据）。
+> 原型：`workspace/prototype-mcp-test-button.html`（v2，用户 2026-12-09 确认）。
+>
+> ⚠️ **同日再改（v3，用户选方案 C）**：结果**不再留在行里**，改成**视口顶部 toast**
+> （antd `message` 形状）——成功 2.5s 自动消失；失败 8s，**悬停或展开「看三段证据」时暂停计时**，
+> 移开/收起后按**剩余时间**继续；✕ 可随时关；同屏最多 3 条。
+> 另：宿主单例加**形状版本**（`HOST_SHAPE_VERSION`）——加/删 `McpHost` 方法就 +1，
+> 否则旧代码建的宿主会让新路由 500（2026-12-09 真机：三台测试全 500，而 `/mcp` 正常）。
 
 - 点击 ⇒ 行内显示「测试中…」→ 结果（成功：`已连上 · N 把工具 · 1.2s`；失败：红字，**能展开看 3.3 那三段证据**）
 - **在飞时禁用**（防连点起两个进程）
@@ -297,6 +313,17 @@
 5. **20s 上限**：假连接永不返回 → `POST /api/mcp/test` 在 20s 后返回"还在连"，且**不**重复起进程。
 6. **guidelines 悬空引用**（6.9）。
 
+### 6.11 施工中的两处改判（2026-12-09）
+
+1. **工具落点改到 `lib/tools/mcp-connect/`**（用户原话：「`mcp_connect` 肯定是要放在 tools 里面的」）。
+   能力（状态机）仍然住 manager —— 依据是"两个入口、一个能力"（6.2），配置页不可能去调一个模型工具。
+2. **`forceConnect` 从 `manager/index.ts` 拆出到子目录** `lib/mcp/manager/force-connect/`：
+   加完那 210 行之后 `index.ts` 到 **821 行**（用户：「这个页面都特喵的 800 多行了」）。
+   拆法是**依赖注入**（`createForceConnect({ getRuntime, ensureConnected, … })`），不是把状态机搬走 ——
+   拆完 `index.ts` 回 **661 行**，单飞 / 退避取消 / 并发槽都还在原地。
+   ⚠️ **既有那 600 多行不再继续拆**（用户：640 行暂时不用拆）；「内核 `.ts` 没有体量预算」这个洞
+   仍在（`max-lines` 只作用 `app/**/*.tsx`），留给收尾时决定要不要加一条池子行。
+
 ---
 
 ## 七、施工切片（4 刀，每刀独立可验）
@@ -305,7 +332,7 @@
 |---|---|---|
 | **1** | `manager.forceConnect`（六态 + `force`） | 6.0 的三态各一条 + 6.1 的假 ready + 6.10-1 |
 | **2** | 错误三段：`stdio` 补「卡在哪一步 + 那条命令」；`http` 补「哪个地址 + HTTP 状态码」 | §四-3 + 6.10 的 http 那条 |
-| **3** | `lib/mcp/connect`（工具 + `[activated:]` 标记 + guidelines）+ `runtime.activateToolsOf` | §四-2/4 + 6.10-3/4/6 |
+| **3** | `lib/tools/mcp-connect`（工具定义）+ `lib/mcp/runtime`（`activateToolsOf` + 注册）+ `[activated:]` 标记 + guidelines | §四-2/4 + 6.10-3/4/6 |
 | **4** | `POST /api/mcp/test`（20s、薄路由）+ 配置页每行「测试」按钮（在飞禁用、成功后 `load()`、`enabled:false` 也可点） | §四-5 + 6.10-2/5 + 真机 1–3 |
 
 每刀的**具体用例、夹具做法、真机步骤**见 **§八 测试流程**。

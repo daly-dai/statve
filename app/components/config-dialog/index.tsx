@@ -22,15 +22,19 @@ import { useCallback, useEffect, useState } from "react";
 import styles from "./config-dialog.module.css";
 // 技能一页与开关在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
 import { SkillsPane, Switch } from "./panes";
+// toast 也单独一个文件（2026-12-09，C94）：计时 / 暂停 / 堆叠不该塞进这一页
+import { ToastStack, useToasts, type ToastInput } from "./toast";
 import {
   getConfig,
   setMcpServerEnabled,
   setSkillEnabled,
+  testMcpServer,
 } from "@/app/services/config";
 import type {
   ConfigData,
   ConfigMcpServer,
   ConfigSkill,
+  McpTestResult,
 } from "@/app/services/config/types";
 
 type Tab = "mcp" | "skills";
@@ -118,6 +122,15 @@ export function ConfigDialog({
   const [busy, setBusy] = useState<string | null>(null);
   /** 行内错误：key 与 busy 同构 */
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+  /**
+   * 每行的「测试连接」**在飞标记**（C94）。
+   *
+   * 为什么独立于上面的 `busy`：测一台的时候别的行**不该**被禁 —— «测试»和«开关»
+   * 是两件事，共用一把锁会让"想顺手关掉那台"变成点不动。
+   */
+  const [testing, setTesting] = useState<Record<string, boolean>>({});
+  /** 结果走 toast（不留在行里）：见 `toast.tsx` 文件头 */
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -164,6 +177,32 @@ export function ConfigDialog({
     [load],
   );
 
+  /**
+   * 测一台（C94）：只连一下，**不改开关**。
+   *
+   * 结果通过 toast 说（用户 2026-12-09 定的形态）：成功 2.5s、失败 8s（悬停 / 展开证据时暂停）。
+   * 失败也不替用户下结论 —— 服务端那句（含三段证据）原样放进去（详案 3.3）。
+   */
+  const testMcp = useCallback(
+    async (server: ConfigMcpServer) => {
+      setTesting((previous) => ({ ...previous, [server.name]: true }));
+      try {
+        const result = await testMcpServer({ name: server.name });
+        pushToast(toastForResult(server, result));
+      } catch (error) {
+        // 路由那边已经把意外包成了人话（`{error}`）；这里兜网络层
+        pushToast({
+          kind: "bad",
+          title: `「${server.name}」测试失败`,
+          detail: messageOf(error),
+        });
+      } finally {
+        setTesting((previous) => ({ ...previous, [server.name]: false }));
+      }
+    },
+    [pushToast],
+  );
+
   const toggleSkill = useCallback(
     async (skill: ConfigSkill) => {
       const key = `skill:${skill.name}`;
@@ -196,6 +235,9 @@ export function ConfigDialog({
         aria-modal="true"
         aria-label="配置"
       >
+        {/* toast 层（fixed 定位，不受弹框裁切）；结果不留在行里 */}
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
         <header className={styles.head}>
           <div>
             <h1 className={styles.title}>配置</h1>
@@ -244,7 +286,9 @@ export function ConfigDialog({
                 data={data}
                 busy={busy}
                 rowErrors={rowErrors}
+                testing={testing}
                 onToggle={toggleMcp}
+                onTest={testMcp}
               />
             ) : (
               <SkillsPane
@@ -268,9 +312,12 @@ function McpPane(input: {
   data: ConfigData | null;
   busy: string | null;
   rowErrors: Record<string, string>;
+  /** 哪几行正在测（只禁本行的按钮） */
+  testing: Record<string, boolean>;
   onToggle: (server: ConfigMcpServer) => void;
+  onTest: (server: ConfigMcpServer) => void;
 }) {
-  const { data, busy, rowErrors, onToggle } = input;
+  const { data, busy, rowErrors, testing, onToggle, onTest } = input;
   return (
     <section className={styles.pane} aria-label="MCP server">
       <div className={styles.paneHead}>
@@ -279,7 +326,8 @@ function McpPane(input: {
           <div className={styles.hint}>
             全局配置（<code>{data?.mcp.configPath ?? "…"}</code>）。
             关掉一台，它就不再出现在模型手里 —— 不连、不进工具、不进提示词；
-            <b>不删配置</b>，下次要用手打开就行。
+            <b>不删配置</b>
+            ，下次要用手打开就行。点「测试连接」只连一下、不改开关，测完就断开。
           </div>
         </div>
       </div>
@@ -321,6 +369,7 @@ function McpPane(input: {
         {data?.mcp.servers.map((server) => {
           const key = `mcp:${server.name}`;
           const error = rowErrors[key];
+          const loading = testing[server.name] === true;
           return (
             <div
               key={server.name}
@@ -330,13 +379,11 @@ function McpPane(input: {
               <div className={styles.rowMain}>
                 <div className={styles.name}>
                   <span className={styles.label}>{server.name}</span>
-                  <span className={styles.tag}>{mcpStateLabel(server)}</span>
                 </div>
                 {server.description ? (
                   <div className={styles.desc}>{server.description}</div>
                 ) : null}
                 <div className={styles.meta}>
-                  <span>{server.toolCount} 把工具</span>
                   <span>
                     {server.exposure === "direct"
                       ? "direct · 直接进工具列表"
@@ -346,32 +393,80 @@ function McpPane(input: {
                 </div>
                 {error ? <div className={styles.rowError}>{error}</div> : null}
               </div>
-              <Switch
-                checked={server.enabled}
-                disabled={busy !== null}
-                label={`启用 ${server.name}`}
-                onToggle={() => onToggle(server)}
-              />
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className={styles.testButton}
+                  disabled={loading}
+                  data-loading={loading ? "true" : "false"}
+                  onClick={() => onTest(server)}
+                >
+                  {loading ? (
+                    <>
+                      <span className={styles.spinner} aria-hidden="true" />
+                      测试中…
+                    </>
+                  ) : (
+                    "测试连接"
+                  )}
+                </button>
+                <Switch
+                  checked={server.enabled}
+                  disabled={busy !== null}
+                  label={`启用 ${server.name}`}
+                  onToggle={() => onToggle(server)}
+                />
+              </div>
             </div>
           );
         })}
       </div>
 
       <div className={styles.foot}>
+        测试 <b>≠ 启用</b>：它只连一下、不改配置；关着的那台连完立刻断开。
         关闭只是停用，<b>不删配置</b>；改动在<b>下一次请求</b>生效。
       </div>
     </section>
   );
 }
 
-/** 一行标签：关掉的先判（关着的时候说"未连接"没有意义） */
-function mcpStateLabel(server: ConfigMcpServer): string {
-  if (!server.enabled) return "已关闭";
-  if (server.state === "ready") return "已连接";
-  if (server.state === "connecting") return "连接中";
-  if (server.state === "backoff") return "连不上";
-  if (server.state === "stopped") return "已停止";
-  return "未连接";
+/**
+ * 测试结果 → toast（C94）。
+ *
+ * 三种形态，措辞都只说**发生了什么**：
+ *   · 成功：`「weather」已连上` / `6 把工具 · 1.2s`
+ *   · 关着的那台：标题加「（这台当前是关闭的）」，副行加「测完已断开」（探针，`probed`）
+ *   · 失败：标题一句结论 + 副行我们的话 + **三段证据**（详案 3.3）放 `<details>` 里
+ *
+ * ⚠️ 状态标签已经删掉（用户 2026-12-09：「已连接未连接的状态就不需要了」）——
+ * 通不通由**这次测试**回答，而不是由一份可能过期的缓存读数回答。
+ */
+function toastForResult(
+  server: ConfigMcpServer,
+  result: McpTestResult,
+): ToastInput {
+  if (result.ok) {
+    return {
+      kind: "ok",
+      title: result.probed
+        ? `「${server.name}」已连上（这台当前是关闭的）`
+        : `「${server.name}」已连上`,
+      detail: `${result.toolCount} 把工具 · ${formatDuration(result.durationMs)}${
+        result.probed ? " · 测完已断开" : ""
+      }`,
+    };
+  }
+  return {
+    kind: "bad",
+    title: `「${server.name}」连接失败`,
+    ...(result.error ? { detail: result.error } : {}),
+    ...(result.lastError ? { evidence: result.lastError } : {}),
+  };
+}
+
+/** 耗时的人话（1.2s / 850ms）—— 与 `lib/tools/mcp-connect` 同一套口径 */
+function formatDuration(ms: number): string {
+  return ms >= 1_000 ? `${(ms / 1_000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 
 // ---------------- 工具 ----------------

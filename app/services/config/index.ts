@@ -7,7 +7,7 @@
 // ============================================================
 
 import { api } from "@/plugins/http";
-import type { ConfigData } from "./types";
+import type { ConfigData, McpTestResult } from "./types";
 
 /** GET /api/config —— 一次拿齐两页（MCP + 技能）。**每次打开都重取，绝不缓存** */
 export function getConfig(opts?: {
@@ -16,8 +16,7 @@ export function getConfig(opts?: {
   return api("/api/config", { signal: opts?.signal });
 }
 
-/** PATCH /api/config/mcp —— 打开 / 关掉一台 server（写 `mcp.json` 的 `enabled`） */
-export function setMcpServerEnabled(params: {
+/** PATCH /api/config/mcp —— 打开 / 关掉一台 server（写 `mcp.json` 的 `enabled`） */ export function setMcpServerEnabled(params: {
   name: string;
   enabled: boolean;
 }): Promise<{ ok: true }> {
@@ -36,4 +35,16 @@ export function setSkillEnabled(params: {
   enabled: boolean;
 }): Promise<{ ok: true; name: string; enabled: boolean; changed: boolean }> {
   return api("/api/config/skills", { method: "PATCH", body: params });
+}
+
+/**
+ * POST /api/mcp/test —— 测一台能不能连上（C94 配置页每行的「测试」）。
+ *
+ * ⚠️ 它**不改配置、不改开关**：测试 ≠ 启用。关着的那台会走探针（连完就关），
+ * 返回里 `probed: true` 就是那件事的回执。
+ */
+export function testMcpServer(params: {
+  name: string;
+}): Promise<McpTestResult> {
+  return api("/api/mcp/test", { method: "POST", body: params });
 }

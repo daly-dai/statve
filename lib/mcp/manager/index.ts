@@ -53,12 +53,22 @@
 // ④ **只重试"建立连接"，不重放调用**：`tools/call` 失败就把错误交回模型。
 //    重放可能重复写一次，而模型看得懂"这次没成、要不要再来一次"。
 //
+// ⑤ **手动强制连接**（C94，2026-12-09）：`forceConnect` 给模型（`mcp_connect`）和
+//    配置页「测试连接」**同一只手**。它只对**异常态**有用 —— 还没连 / 退避窗口里 /
+//    "假 ready"（网络切换后连接死了但状态还写着 ready）。正常 `ready` 时**默认不重连**，
+//    要那条出路得显式 `force: true`。语义与取舍见 `doc/plan/c94-mcp-connect.md` §六。
+//
 // ⚠️ 第一版**不订阅 `listChanged`** ⇒ 长连期间 server 换了工具我们看不到，
 // 要等下一次重连（掉线/重启）才发现。这是"不做 listChanged 订阅"的直接后果。
 // ============================================================
 
 import type { ToolAnnotations } from "../../tools/types";
 import type { McpServerConfig } from "../config";
+import { createForceConnect } from "./force-connect";
+import type { ForceConnectOptions, ForceConnectResult } from "./force-connect";
+
+// 对外仍然从 manager 拿这两个类型（tool / runtime / 路由都不该知道它住在子目录里）
+export type { ForceConnectOptions, ForceConnectResult } from "./force-connect";
 
 /** 一台 server 在状态机里的位置 */
 export type McpServerState =
@@ -163,6 +173,25 @@ export type McpManager = {
    *    剩下的让模型自己 `mcp_connect`（C94）。这条是"每条消息垫 20 秒"的解法。
    */
   waitForConnected(timeoutMs: number): Promise<void>;
+  /**
+   * 对**某一台**发起一次强制连接，并如实报告结果（C94 的"两个入口、一个能力"）。
+   *
+   * 各前置状态的行为（详案 6.1 / 6.2）：
+   *   · 不存在 → `ok: false`，`error` 说"没有这一台"
+   *   · `idle` → 直接连
+   *   · `backoff` → **取消退避定时器**、立刻再连（网络刚切过来时，窗口可能还差 30s）
+   *   · `connecting` → 复用**在飞的那一次**（单飞；不另起进程）
+   *   · `ready` → 不重连，除非 `force: true`（先 `close` 再连，对付"假 ready"）
+   *   · `stopped` / 宿主已 dispose → `ok: false`，说清原因
+   *
+   * ⚠️ 超时只影响**这一次等待**，不取消在飞的那次连接（单飞会继续跑完 —— 这是对的，
+   * 只是这次不等它了）。`enabled: false` 的那批**不在 manager 里**（宿主就过滤掉了），
+   * 它们的"测试"走 `lib/mcp/runtime` 的探针，见详案 6.2。
+   */
+  forceConnect(
+    serverName: string,
+    options?: ForceConnectOptions,
+  ): Promise<ForceConnectResult>;
   /** 调一次远端工具（找不到 server / 已停用 / 连不上都给 `ok: false`） */
   callTool(
     serverName: string,
@@ -420,6 +449,23 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     }
   }
 
+  /**
+   * 强制连接一台（C94）：**实现住在 `./force-connect`**，这里只负责接线。
+   *
+   * 为什么拆出去：本文件已经 600+ 行（状态机 + 连接 + 调用），再加 200 行就成了
+   * "什么都往这儿放"。而它真正需要的只有六样东西 —— 全部以参数注入，见
+   * `createForceConnect` 的 `ForceConnectDeps`。单飞 / 退避取消 / 并发槽仍然留在
+   * 本文件的 `ensureConnected` 里（那是唯一知道它们的地方）。
+   */
+  const forceConnect = createForceConnect<Runtime>({
+    now,
+    isDisposed: () => disposed,
+    getRuntime: (serverName) => runtimes.get(serverName),
+    ensureConnected,
+    closeConnection: closeQuietly,
+    describeState,
+  });
+
   async function callTool(
     serverName: string,
     rawName: string,
@@ -514,6 +560,7 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
   return {
     snapshot,
     callTool,
+    forceConnect,
     waitForConnected,
     dispose,
     isDisposed: () => disposed,
