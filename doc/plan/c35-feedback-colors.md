@@ -85,7 +85,7 @@
 |---|---|---|
 | **悬停用「墨的透明档」** | `command-menu:44/53`（`.03`/`.07`）、`message-row:135` `.compactionHead:hover`（`.03`）、`skill-card:38` `.head:hover`（`.03`）、`repos/page:129` `.repoItem:hover`（`.06`）| 全库**已经有 5 处在跑这个手法**、值只有 `.03/.06/.07` 三种 ⇒ 本项不是发明新手法，是把**多数派的做法**收成 token + 判据，让剩下 9 处跟上 |
 | **幽灵按钮"不靠描边、靠底色差"表达可点性** | `doc/plan/ui-design.md:57`（2026-08-26 抄 DSH 会话列表，用户拍板的） | 机制本身是对的（保留），坏的是"底色"用了**面**的 token |
-| **当前项 = 面 + 结构标记**（不是更深的色） | 原型 `prototype-statve-shell.html:137` `.sess.on{background:var(--plate);box-shadow:inset 0 0 0 1px var(--line)}`；`repos:133` `.repoItemActive{--plate + inset 2px 琥珀条}`；`session-list:85` `.is-current{--plate + border}` | 三处独立先例同一个写法 ⇒ 进清单第 13 行判"合法"的依据 |
+| **当前项 = 面 + 结构标记**（不是更深的色） | 原型的 `.sess.on{background:var(--plate);box-shadow:inset 0 0 0 1px var(--line)}`；`.repoItemActive{--plate + inset 2px 琥珀条}`；`.is-current{--plate + border}`（原型文件已于 2026-12-10 清理，行号无从复核） | 三处独立先例同一个写法 ⇒ 进清单第 13 行判"合法"的依据 |
 | **外壳安静、色相留给通道** | `globals.css:24-39`（第五次调整的判据原文）＋五支笔色只代表事件类型 | ⇒ **反馈永远不用色相**，只用墨的透明档（这条正好挡住了"给 hover 加个蓝色"的诱惑） |
 | 键盘焦点有全局兜底 | `globals.css:127` `:focus-visible{outline:2px solid var(--pen-user)}` | ⚠️ 但**只兜 DOM 焦点**——见六.4 的关键约束 |
 

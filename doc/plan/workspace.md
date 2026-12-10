@@ -606,7 +606,7 @@ export async function bootstrapWorkspaces(home: string, sessionCwds: string[]): 
 
 ## 七、⚠️ 还差什么才能开工
 
-- [ ] **视觉细节**：分组标题的样式、目录浏览器的形态 —— 按 `AGENTS.md` 第 11.8 条，动手前必须先 `skill(frontend-design)` + 读 `workspace/prototype-*.html` 与 `app/globals.css` 的 token 表，产出「继承 / 改动」两栏提案后由用户拍板
+- [ ] **视觉细节**：分组标题的样式、目录浏览器的形态 —— 按 `AGENTS.md` 第 11.8 条，动手前必须先 `skill(frontend-design)` + 读 `app/globals.css` 的 token 表与已落地的同族组件（历史原型文件已于 2026-12-10 清理，别去找），产出「继承 / 改动」两栏提案后由用户拍板
 - [ ] 用户对本文「三、决策清单」10 条与本「五、验收」的范围确认
 
 ---

@@ -1,7 +1,7 @@
 /* ============================================================
    config-dialog.module.css —— 配置弹框（C77 MCP + C80 技能）
    归属：app/components/config-dialog/index.tsx
-   形态来源：workspace/prototype-config-dialog-v3.html（用户逐条确认过）
+   形态来源：已逐条确认过的原型（文件已于 2026-12-10 清理）
 
    ⚠️ 只用 globals.css 的令牌，不自创色值/字号（AGENTS 11.8）。
    ⚠️ 行悬停底色靠「padding + 负 margin」外扩 10px：文字仍与面板标题对齐，

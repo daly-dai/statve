@@ -481,7 +481,7 @@ endedSeq > readSeq                           → failed ? error : done
 | 点和标题贴着 | 点是 `position: absolute; left: 8px`（宽 6px ⇒ 占 8–14），而行 `padding-left: 14px` ⇒ 标题正好从 14 开始，**间隔 = 0** |
 | 高亮像一块带边的小卡片 | 三层叠加：`.sessionList` 左右各 6px 内边距 + `workspace-group > .body` 左缩进 12px ⇒ 色的左沿在侧栏 18px 处；行自己还有 `border: 1px solid transparent` + `border-radius` ⇒ 看着是"药丸" |
 
-**继承 / 改动**（§11.8 那两栏；原型 `workspace/prototype-workspace.html` 是基准）：
+**继承 / 改动**（§11.8 那两栏；原型是基准，文件已于 2026-12-10 清理）：
 
 | | 内容 |
 |---|---|
@@ -505,7 +505,7 @@ endedSeq > readSeq                           → failed ? error : done
 | | |
 |---|---|
 | 用户原话 | 「高亮不够明显 推荐将高亮的颜色变深 先写个 demo」 |
-| Demo | `workspace/prototype-sidebar-highlight-v5.html` —— 六档浓度（现状 / 6% / 9% / 12% / 16% / 左墨条+6%），每档现算"该底色 vs 侧栏底色"的对比度，点卡片可标记所选 |
+| Demo | 六档浓度（现状 / 6% / 9% / 12% / 16% / 左墨条+6%；原型文件已于 2026-12-10 清理），每档现算"该底色 vs 侧栏底色"的对比度，点卡片可标记所选 |
 | 病根 | 选中用的是 `--plate` —— 一块**「面」**（`#ffffff`），而侧栏底色是 `--recorder`（`#fafafa`）⇒ 对比只有 **1.04 : 1**，等于"白底画白"。这正好撞上 `globals.css` 里早就写着的那条「**反馈不许复用「面」的 token**」 |
 | 结论 | 用户选 **9%** ⇒ 新增令牌 `--feed-selected: rgba(29, 33, 39, 0.09)`（呈现 ≈ `#e6e6e7`，对侧栏 **1.19 : 1**），`.sessionItem.is-current` 指过去 |
 | 为什么不借现成的 `--feed-active`（7%） | 那支的语义是"键盘走到这里"；选中行要一眼认出"就是它"，所以同一支墨再深两格、**语义与值各管各的**（借来用会让两支永远绑死） |
@@ -545,7 +545,7 @@ endedSeq > readSeq                           → failed ? error : done
 | 列表还在加载那一瞬（约 100ms） | **什么都不画**，避免提示闪一下 |
 | 4.5 那套要不要留 | 不留 —— 连带把"按会话禁用"这条链删掉 |
 
-形态：`workspace/prototype-no-session-pane.html`（改前 / 改后并排 + B / C 两态对照 + 一个「模拟首次加载」按钮，用户已确认）。
+形态：已确认（改前 / 改后并排 + B / C 两态对照 + 一个「模拟首次加载」按钮；原型文件已于 2026-12-10 清理）。
 
 ### 9.2 为什么原形态不够（两个真实存在的坑，不是审美）
 

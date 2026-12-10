@@ -260,7 +260,7 @@ export type RequestView = {
   5. **上下文**：条数 / 字符 / 占用 + `history`（会话累计轮次，让人知道"400 轮里真正发出去多少条"）；列表每行 role + `source`（有则标）+ 80 字预览；默认只显示**首 2 条 + 尾 3 条**，「展开中间」每次只渲染 **100 条**；`compactionSummary` 默认展开全文；`notice` 标「不发给模型」。
   6. **MCP**：每台 state / 工具数 / 是否启用 / 最后错误；`problems` 与 `stale` 各一条提示。
   7. **技能与工作区记忆**：技能数 / 名字（带 root）/ 诊断；`AGENTS.md` 路径 / 字节 / 是否截断 / 注入字符数。
-- **视觉约束**：只用 `app/globals.css` 已有令牌（`:23` 起）；**出处徽章不用五支笔色**（那五色在轨迹里各代表一类事件，借来标"默认/注入"会串语义），用墨色文字 + `--line` 细框。具体形态先出 `workspace/prototype-c87-request-inspector.html` 给用户看。
+- **视觉约束**：只用 `app/globals.css` 已有令牌（`:23` 起）；**出处徽章不用五支笔色**（那五色在轨迹里各代表一类事件，借来标"默认/注入"会串语义），用墨色文字 + `--line` 细框。具体形态先出静态原型给用户看（该原型已于 2026-12-10 清理）。
 - **保真**：提示词 / 工具 schema 一律用 `<pre>` + HTML 转义**原样输出**（等宽、`pre-wrap`）；**不经过 markdown 渲染、不做语法高亮、不 trim、不截断**。唯一允许截断的是"上下文摘要的 preview"（80 字，末尾 `…`，同时给真实 `chars`），且界面上必须标出来（§4.12 第 3 条、§4.13）。
 - **复用**：审批模式的三个中文标签目前写死在 `app/components/approval-mode-menu/index.tsx:26-46`。抽到 `app/lib/approval-modes.ts`，菜单与观察页共用一份（不复制标签，避免"两处文案漂"）。
 
@@ -298,7 +298,7 @@ export type RequestView = {
 - `app/components/request-pane/index.tsx` + `index.module.css`
 - `app/components/stage-body/index.tsx`
 - `app/lib/approval-modes.ts`
-- `workspace/prototype-c87-request-inspector.html`（demo，`workspace/` 不进 git）
+- 静态 demo（`workspace/` 不进 git；文件已于 2026-12-10 清理）
 
 **修改**
 
@@ -443,7 +443,7 @@ export type RequestView = {
 
 ## 六、开工前缺口（2026-12-09 已全部处置）
 
-1. ✅ **静态 demo**：已出并确认 —— `workspace/prototype-c87-request-inspector.html`；用户 2026-12-09 回「开工」。
+1. ✅ **静态 demo**：已出并确认（文件已于 2026-12-10 清理）；用户 2026-12-09 回「开工」。
 2. ✅ **§4.2 的结构改动**：已确认并落地 —— pipeline / `/api/tools` / `/api/request` 三处同源，靠 §五 第 2 条（逐字节相等）证明行为未变。
 3. **C71 仍待定**（不影响本项）：本项只解决"请求时刻"；多版本/回放的材料在 `doc/plan/prompt-replay.md`。
 

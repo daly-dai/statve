@@ -50,7 +50,7 @@ parsePromptText(text: string): PromptEntry[]
 rebuildPromptText(entries): string   // 单测用：必须 === 原输入
 ```
 
-规则（与原型 `prototype-prompt-block-entries-v2.html` 同源）：
+规则（与当时确认的原型同源；原型文件已于 2026-12-10 清理）：
 
 1. 逐行切（`\n`）；空行 → `gap`（**一一保留**，不做折叠）；
 2. `- ` 开头且匹配 `^- \`([^`]+)\`: ?(.*)$` → `item`（名字 / 描述 / raw 原文行）；
@@ -95,7 +95,7 @@ rebuildPromptText(entries): string   // 单测用：必须 === 原输入
 
 ## 六、⚠️ 缺什么才能定案
 
-无 —— 需求（用户原话 + 明确"不改提示词"）、依据（现场数字 + 原型）、设计、验收四格齐；两份原型（`prototype-prompt-block-entries-v2.html` / `prototype-request-skills.html`）用户 2026-12-10 已拍板。
+无 —— 需求（用户原话 + 明确"不改提示词"）、依据（现场数字 + 原型）、设计、验收四格齐；两份原型用户 2026-12-10 已拍板（文件当天清理）。
 
 ## 七、实施补记（2026-12-10）
 

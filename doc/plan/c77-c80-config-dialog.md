@@ -140,7 +140,7 @@ disable-model-invocation: true
 - 生效方式：MCP 靠内容指纹（已有）⇒ 下一次请求；技能本来就每次请求重读（`lib/skill` 无缓存）⇒ 立即；
   界面写完后**重新 GET 一次**（`C87` 的约束：视图不缓存，永远重取）。
 
-### 4.5 UI（照 `workspace/prototype-config-dialog-v3.html`，已用户确认）
+### 4.5 UI（照用户已确认的 v3 原型形态；原型文件已于 2026-12-10 清理）
 
 - 入口：左侧栏**最底部固定**「⚙ 配置」（`app/components/session-list/` 的页脚之后，不随列表滚动）；
 - 弹框：宽 `min(880px, 100%)`、高 `min(620px, calc(100vh - 64px))`（超出滚动）、左 tab 右内容（`176px | 1fr`）；

@@ -33,7 +33,7 @@ stopReason = toolUse
 - **甲（本项）**：只换渲染路径。不改 `answerStartOf` ⇒ 所有会话的「过程 / 回答」划分一个字不动。
 - **乙**：把「提问前的正文」提升为回答。要动 `answerStartOf`，影响面是所有会话，且要回答「提问前的分析到底算不算答案」这个语义问题。
 
-用户 2026-12-09 先看原型（`workspace/prototype-c97-process-markdown.html`）、拍板**甲**。乙要改就单独立项。
+用户 2026-12-09 先看原型（文件已于 2026-12-10 清理）、拍板**甲**。乙要改就单独立项。
 
 ### 2.4 先例（同一个文件里已经有答案）
 
@@ -84,7 +84,7 @@ stopReason = toolUse
 
 组件层测试基建（B8「前端单元测试」，未开始）还没有：仓库里没有 jsdom + Testing Library 的配置，为一处渲染改动去搭一套基建是本末倒置。
 
-可测的纯逻辑（`buildTranscript` 的切分规则）本项**一个字没动** ⇒ 由既有 `app/lib/transcript/index.test.ts` 保证没有回归；渲染是否正确由**真机 + 原型对照**（`workspace/prototype-c97-process-markdown.html`）保证。这条缺口记在池子 **B8** 名下。
+可测的纯逻辑（`buildTranscript` 的切分规则）本项**一个字没动** ⇒ 由既有 `app/lib/transcript/index.test.ts` 保证没有回归；渲染是否正确由**真机对照**保证（原计划的原型对照随原型文件 2026-12-10 清理而失效）。这条缺口记在池子 **B8** 名下。
 
 ## 五、⚠️ 缺什么才能定案
 
