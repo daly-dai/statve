@@ -974,6 +974,30 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     }
   });
 
+  it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许再发事件**", async () => {
+    // 真实时序：`/reload`（或改 mcp.json）⇒ `resetMcpHost()` ⇒ 旧宿主 dispose；
+    // 与此同时它还有一次连接在飞。那次连接失败后如果照旧 emit，就会写进**新宿主的**事件流水。
+    const events: Array<{ kind: string; server: string }> = [];
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+      onEvent: (event) => events.push(event),
+    });
+
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next(new Error("宿主已经关了，这次连接必然失败"));
+    void manager.forceConnect("a", { timeoutMs: 50 }).catch(() => undefined);
+    await manager.dispose();
+
+    gate.resolve();
+    connector.openGate();
+    await flush();
+
+    expect(events.filter((event) => event.kind === "failed")).toHaveLength(0);
+  });
+
   it("宿主已重载：说清「宿主重载了」，不许报成「没有这一台」（P0-2 同款）", async () => {
     // 真实原因：`/reload` 或改 `mcp.json` ⇒ 宿主重建 ⇒ 手里这份 manager 已 dispose。
     // 报"没有这一台"会把用户指向"我配置写错了？"——而配置里明明有。

@@ -135,6 +135,8 @@
 - **因此判据必须是真路径，不是人为 emit**：用例驱动成 —— 让一台 server 的 connect 悬着（现成夹具 `fixture-stall-server.mjs`：`initialize` 不回）→ `dispose()` → 让它失败/超时 → **断言事件文件里没有那行 `failed`**。
 - **修法**：与同文件既有写法对齐 —— 在 `:357` 的 `catch` 里加 `disposed` 判断（不发明新机制）。**⚠️ 这与 C99⑤ 相邻但不重叠**：⑤ 要拍的是"dispose 到底等不等在飞的连接做完"（生命周期契约，归 C99）；本条只要"dispose 之后不许再写"，一行守卫，不需要先拍 ⑤。
 - **量级**：小-中（写侧三行；存侧一个新模块 + 滚动；看侧一节 UI + 一条只读路由；外加这一行守卫）。
+- **✅ 写侧 + 存侧已落（2026-12-10）**：`lib/mcp/event-log/`（追加一行 JSONL + 超 **200 条**滚掉最老的 + 坏行跳过 + 原子重写），`runtime` 的 `onEvent` 里 `console.log` 之后落盘（**落盘失败只打日志，不许让连接失败**）。**disposed 守卫**加在 `manager` 的 `connectOnce` catch —— 用例证明：守卫去掉则红（已按红→绿验证）。
+- **⚠️ 看侧形态已由用户拍板（2026-12-10）**：**A 为准**（轨迹页底部「服务活动」账页，跨 run、最近 200 条）+ **B 为补充**（页边批注只贴本 run 窗口内的事件）。原型：`workspace/prototype-c95-service-activity.html`（已确认的形态基准，**UI 要精良还原它**）。
 - **⚠️ 看侧那一步受 `AGENTS.md` 11.8 约束**：轨迹页现有 `app/components/trace-viewer/index.tsx` **270 行** + `index.module.css` **434 行**，加一节"服务活动"是**页面/组件/样式改动** ⇒ **必须先出 `workspace/prototype-*.html` 静态原型给用户看形态、点头才动 `app/` 代码**，且要按 11.8 读已有设计输入（`globals.css` 的 token、`transcript-pane` / `trace-rail` 同族组件、`stage-tabs` 的既有 tab 决策）。
 
 ### 3.2 C99 · 第二批（①②⑤⑧）
@@ -159,7 +161,7 @@
 | ① | 四条各写一条红用例（不改实现） | ④ **✅ 已红**（孙进程存活，修前实测）· ⑥ 造不出输入 ⇒ **豁免**（JSON 层已合并）· ⑦ 出口是 **3 个** ⇒ 已据此改设计 · ⑨ 泄漏点已定位（`manager:357` 的 catch 缺 `disposed` 判断），红用例随落地一起写 |
 | ② | ④ + ⑥ | ④ **✅ 已修复**（`PidRememberingTransport` 记 pid + 真进程用例绿；初稿的一行修法被打红）· ⑥ **✅ 已收缩交付**（代码 0 行：`doc/使用-MCP接入.md` 已知问题第 7 条 + 本文件 3.1；护栏转 `C92`，池子那格收尾补一句） |
 | ③ | ⑦ sanitizer + 两处赋值点接线 | **✅ 已落**（`lib/mcp/error-sanitize` + `manager` 的两处赋值；三出口一条用例；sanitizer 单测 5 条） |
-| ④ | ⑨ 落地（写侧 `onEvent` / 存侧 `mcp-events.jsonl` / 看侧路由 + 轨迹页一节） | 待；**看侧先出 `workspace/prototype-*.html`，用户点头后才动 `app/`**（11.8 硬规则） |
+| ④ | ⑨ 落地（写侧 `onEvent` / 存侧 `mcp-events.jsonl` / 看侧路由 + 轨迹页一节） | **写侧 + 存侧 ✅**（`lib/mcp/event-log` + `runtime` 落盘 + `disposed` 守卫，红→绿验过）· **看侧待**：只读路由 + 轨迹页「服务活动」（**A 为准 + B 补充**，按 `workspace/prototype-c95-service-activity.html` 精良还原） |
 | ⑤ | 双轴 code-review + 全量闸门 | 待（基线 **1294 通过 / 2 平台跳过**） |
 | ⑥ | 沉淀 + commit（本文件补记实测 / 池子改 `已交付` / W50 过程日志带 hash） | 待 |
 

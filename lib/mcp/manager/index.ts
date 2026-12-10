@@ -360,6 +360,10 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       // ⚠️ 洗在**产生点**（C95 ⑦）：这个字段会出现在三个模型可见出口 + 事件流水里，
       // 一处收口比"每个出口记得洗"可靠 —— 那套会随出口数增加而失控。
       runtime.lastError = sanitizeMcpError(messageOf(error));
+      // ⚠️ C95 ⑨：宿主被 dispose（`/reload` 改配置重建）之后，**在飞的这次失败不许再发事件** ——
+      // 否则旧宿主的回调会把"旧配置的失败"写进新宿主的流水（内容还是已删掉的 server 名，会把人带偏）。
+      // 同文件另两条都判了：`connected` 在成功分支判 `disposed`、`handleClosed` 在开头判 —— 唯独这里漏。
+      if (disposed) return;
       emit({
         kind: "failed",
         server: runtime.config.name,
