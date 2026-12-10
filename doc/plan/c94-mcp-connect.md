@@ -407,7 +407,7 @@
 |---|---|---|
 | **1 · 冷启动抢跑** | 刷新页面，**3 秒内**立刻发「查一下今天天气」 | 模型要么直接用 weather 工具、要么 `mcp_connect` 一次后直接用；**不得**答"用不了"然后去 `web_fetch` |
 | **2 · 退避** | 把 weather 的 `command` 改成 `npxx`（写错）保存 → 宿主重建 → 让它"用 weather 查天气" | 错误里**先**说「卡在起进程」、**再**给那条命令 + `ENOENT`；**不**退回联网 |
-| **3 · 假 ready**（最贵，可单独手工验收） | 临时加一台指向新夹具 `fixture-stall-server.mjs`（`initialize`/`listTools` 正常、`tools/call` 不回）；调一次它的工具等 60s 超时；再让它 `mcp_connect` | 不带 `force` ⇒「本来连着」；带 `force: true` ⇒ 重连成功（轨迹里能看到第二次 `connected`） |
+| **3 · 假 ready**（最贵，可单独手工验收） | 临时加一台指向新夹具 `fixture-stall-server.mjs`（`initialize`/`listTools` 正常、`tools/call` 不回）；调一次它的工具等 60s 超时；再让它 `mcp_connect` | 不带 `force` ⇒「本来连着」；带 `force: true` ⇒ 重连成功（⚠️ 2026-12-10 实测更正：MCP 连接事件只 `console.log`、**不进轨迹**（C95 ⑨）⇒ 证据看 dev server 日志里第二次 `[mcp] connected <name>`） |
 | **4 · 配置页测试** | 三台各点一次：正常 / `command` 写错 / `enabled: false` | 「测试中…」期间该行按钮禁用；成功显示「已连上 · N 把工具 · Xs」；失败能展开看三段；关着的那台能测且标"当前是关闭的" |
 | **5 · 回归** | 见 8.4 | tsc 0 · eslint 0 · 全量单测绿 · 红线文件零改动 · `check-plan` 0 |
 
@@ -433,6 +433,29 @@ node scripts/check-plan.mjs
 - **刀 3**：两条腿（本轮 registry + 下一轮文本）+ 0 台注册 + 悬空引用
 - **刀 4**：三台真机点测试（8.3 第 4 步）+ 20s 超时的**小值注入**用例
 - **整体**：8.3 的 1–5 全过，且第 5 步五项全绿
+
+## 九、真机验收记录（2026-12-10，I5 收尾）
+
+**环境**：`feat/c94-mcp-connect`（`bea4b4a`）；重启 dev server 走冷启；数据根里临时加三个夹具（`hello` = `fixture-server.mjs`、`broken` = command `npxx`、`stall` = 本次新增的 `fixture-stall-server.mjs`）。跑完 `mcp.json` 已**原样恢复**、临时会话已删。
+
+| 8.3 步 | 实测什么 | 判据 |
+|---|---|---|
+| 1 冷启动抢跑 | 首条消息（进程冷启后**第一个**触达 MCP 的请求）：模型 `mcp_status` → `mcp_connect(weather)`（在飞复用：「刚才那次连接还在进行…用上了（6 把工具）」）→ 直接 `mcp__weather__get_weather_summary` 拿到北京天气；**没有**退回 `web_fetch`。整条 36.7s（含 npx 首次拉包） | ✅ |
+| 2 起进程失败 | `broken` → 「卡在：起进程 / 试的命令：`npxx -y nope` / 原因：`spawn npxx ENOENT` + stderr 尾」；模型原样转述、不判案、不联网。3.2s | ✅ |
+| 3 假 ready | `stall`：`echo` **60,000ms 超时**（`isError: true`）→ `mcp_connect` 不带 force：「本来就是连着的（1 把工具）—— 没有重连」→ 带 `force:true`：「已连上（202ms），1 把工具」；dev server 日志出现**第二次** `[mcp] connected stall 1 把工具` | ✅ |
+| 4 配置页三台 | `hello`：「已连上 · 3 把工具 · 0ms」；`broken`：toast「连接失败」+ 「看三段证据」展开后三段齐；`libgen`（`enabled:false`）：「已连上（这台当前是关闭的）· 4 把工具 · 3.3s · 测完已断开」，点击瞬间按钮「测试中…」+ `disabled` | ✅ |
+| 5 回归 | `tsc` 0 · `eslint` 0 · 全量 **1270 通过 / 2 跳过** · `check-plan` 0 · 红线零改动 | ✅ |
+
+**三处偏离（如实记）**：
+
+1. 第 1 步用 **API `POST /api/chat`** 发消息，不是"页面刷新后 3 秒内" —— 同一时序（进程冷启后第一个触达 MCP 的请求），只是省掉浏览器；第 4 步走的是**真 UI**。
+2. 第 2 步用一个独立的 `broken`（command 写错），不是把 `weather` 的 command 改成 `npxx` —— 同一条 stdio 起进程失败路径，但不用动真实配置。
+3. §8.3 第 3 步原写「轨迹里能看到第二次 `connected`」**不成立**：MCP 四类连接事件目前只 `console.log`（`lib/mcp/runtime/index.ts:563`），不进轨迹 —— 正是 **C95 ⑨** 记的那条。本次证据改用 dev server 日志（`[mcp] connected stall` 出现两次）。已在 8.3 就地更正。
+
+**真机撞出来的两个新问题**（本项没修，记下来）：
+
+1. **Windows 中文控制台的 stderr 是 GBK，被按 UTF-8 解码 ⇒ 工具结果里是乱码**：`'npxx' 不是内部或外部命令` 变成 `'npxx' �����ڲ�...`。模型自己按内容猜出来了，但**用户看到的是乱码**。C36 处理过 CLIXML 的错误流，没管这种"裸 stderr 字节" ⇒ 建议单独入池。
+2. **失败的 server 每次请求都会重新 spawn 一次**：`broken` 在十几分钟内被重试十几次（日志刷屏，每次都起一个必失败的进程）。属"无限退避"设计的副作用，但"每次请求都试一次"是否合理值得复看（可与 C95 ⑧ 一起）。
 
 ---
 
