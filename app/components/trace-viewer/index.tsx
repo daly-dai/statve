@@ -27,6 +27,7 @@ import type {
 } from "@/app/lib/trace-steps";
 import { formatClock, formatMs, formatTokens } from "@/app/lib/format";
 import { useStickyScroll } from "@/app/lib/use-sticky-scroll";
+import { ServiceActivity } from "../service-activity";
 import styles from "./index.module.css";
 
 type TraceViewerProps = {
@@ -100,6 +101,9 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
           ) : (
             <p className={styles.empty}>{emptyText(loading, onlyErrors)}</p>
           )}
+          {/* C95 ⑨：宿主级事件流水（跨 run 的连上/掉线/重试）——
+              它不属于任何一轮，所以是**并列的一节**，不是记录表里的一行 */}
+          <ServiceActivity />
         </div>
       </div>
     </div>

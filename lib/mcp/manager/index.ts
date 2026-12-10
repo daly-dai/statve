@@ -64,6 +64,7 @@
 
 import type { ToolAnnotations } from "../../tools/types";
 import type { McpServerConfig } from "../config";
+import { sanitizeMcpError } from "../error-sanitize";
 import { createForceConnect } from "./force-connect";
 import type { ForceConnectOptions, ForceConnectResult } from "./force-connect";
 
@@ -356,7 +357,13 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     } catch (error) {
       // 起了半个进程的情况也要收拾干净，不然会留孤儿
       if (connection) await closeQuietly(connection);
-      runtime.lastError = messageOf(error);
+      // ⚠️ 洗在**产生点**（C95 ⑦）：这个字段会出现在三个模型可见出口 + 事件流水里，
+      // 一处收口比"每个出口记得洗"可靠 —— 那套会随出口数增加而失控。
+      runtime.lastError = sanitizeMcpError(messageOf(error));
+      // ⚠️ C95 ⑨：宿主被 dispose（`/reload` 改配置重建）之后，**在飞的这次失败不许再发事件** ——
+      // 否则旧宿主的回调会把"旧配置的失败"写进新宿主的流水（内容还是已删掉的 server 名，会把人带偏）。
+      // 同文件另两条都判了：`connected` 在成功分支判 `disposed`、`handleClosed` 在开头判 —— 唯独这里漏。
+      if (disposed) return;
       emit({
         kind: "failed",
         server: runtime.config.name,
@@ -370,7 +377,8 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
   function handleClosed(runtime: Runtime, reason: string): void {
     if (runtime.state === "stopped" || disposed) return;
     runtime.connection = undefined;
-    runtime.lastError = reason;
+    // 与上面那条同源：断线原因（可能是 server 报的原文）也走同一个洗法
+    runtime.lastError = sanitizeMcpError(reason);
     emit({ kind: "disconnected", server: runtime.config.name, detail: reason });
     scheduleRetry(runtime);
   }

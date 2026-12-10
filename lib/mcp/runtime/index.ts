@@ -22,6 +22,7 @@ import { createToolSearchTool } from "../../tools/tool-search";
 import { createMcpConnectTool } from "../../tools/mcp-connect";
 import { config } from "../../config";
 import { collectActivatedNames, pickActivated } from "../activation";
+import { appendMcpEvent } from "../event-log";
 import {
   loadMcpConfig,
   type McpConfigProblem,
@@ -102,6 +103,16 @@ export type McpHost = {
 /** 默认配置文件的位置：`<数据根>/mcp.json`（数据根规则住在 `lib/config`） */
 export function defaultMcpConfigPath(): string {
   return join(config.paths.home, "mcp.json");
+}
+
+/**
+ * 宿主级事件流水的落点：`<数据根>/mcp-events.jsonl`（C95 ⑨）。
+ *
+ * 为什么跟 `mcp.json` 同一侧：MCP 配置本来就是全局的，事件又经常**不属于任何一次 run**
+ * （预热 / 退避重试 / `/reload`），所以流水也住全局，**不进会话目录**。
+ */
+export function defaultMcpEventsPath(): string {
+  return join(config.paths.home, "mcp-events.jsonl");
 }
 
 /** 配置页「测试连接」的上限：20s（详案 6.8 —— 握手本身的上限是 60s，人不会等那么久） */
@@ -558,9 +569,16 @@ export function getMcpHost(options?: { configPath?: string }): McpHost {
 
   const host = createMcpHost({
     configPath,
-    // 日志一行一条：读数面板还没做（第 6 步），先让它能在 dev 终端里被看见
-    onEvent: (event) =>
-      console.log(`[mcp] ${event.kind} ${event.server} ${event.detail ?? ""}`),
+    onEvent: (event) => {
+      // dev 终端一行：人肉排障仍在用（D14）
+      console.log(`[mcp] ${event.kind} ${event.server} ${event.detail ?? ""}`);
+      // ⚠️ 落盘**不许影响连接**：磁盘满 / 权限 / 盘符拔了 —— 那都不该让一次握手失败
+      try {
+        appendMcpEvent({ filePath: defaultMcpEventsPath(), event });
+      } catch (error) {
+        console.error("[mcp] 事件流水落盘失败（连接不受影响）", error);
+      }
+    },
   });
   holder[GLOBAL_KEY] = {
     host,

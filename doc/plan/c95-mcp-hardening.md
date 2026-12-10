@@ -69,9 +69,11 @@
 
 - **✅ 已证实为真缺陷（2026-12-10 复核，非误报）**：超时那条路**有**清理 —— `connectWithTimeout` 的第三个参数就是清理回调，里面 `await killProcessTree(transport.pid)`（`stdio/index.ts:150-159`，注释还专门写着"否则宿主上会留一个起来了但没人管的孤儿进程"）；而 **`catch` 那条只 `client.close()`、没有 `killProcessTree`**（`:161-175`，注释写着"握手失败也要把进程收干净"，**但代码没收到**）。⇒ "握手报错留孤儿"成立。
 - **⚠️ 判据要改（原方案错了）**：本文件初稿写"注入假 `killTree` 计数"。但 `killProcessTree` 是**模块内直接调用的导出函数，现在没有任何能塞替身进去的边界**（seam = 能让测试塞进替身的那个边界）。**硬造一个只为测试存在的注入点，正是 `AGENTS.md` §10.8 判过的那种"一个 adapter = 假设的 seam"** —— 为了测试给产品加一层没有真实消费者的抽象，不划算。
-- **改判据**：同文件已有的 `killProcessTree` 用例**就是走真进程**的，④ 同理 —— 用现成的 `fixture-bad-server.mjs` 跑一次真握手失败，**断言那个子进程 pid 已消失**（`win32` 判据；非 win32 用 `it.skipIf` 跳过，与 `stdio/index.test.ts:132/303` 同形）。
-- **落点**：`lib/mcp/manager/stdio/index.ts` 的 `catch`（`:161`）里补一次 `killProcessTree(transport.pid)`，与超时路径共用同一个收尾。
-- **量级**：很小（一行收尾 + 一条真进程用例）。
+- **改判据（实现时又改了一次，原因见下）**：同文件已有的 `killProcessTree` 用例**就是走真进程**的，④ 同理。但**现成夹具都不对这个场景**：`fixture-bad-server.mjs` 的 `initialize` 是**正常回**的（它只在 `tools/call` 返回畸形结果），`fixture-stall-server.mjs` 走的是**超时**那条（本来就有清理）⇒ 新造 `fixture-handshake-error.mjs`：**起得来 + 先 spawn 一个孙进程 + 对 `initialize` 回 JSON-RPC error**。
+- **断言看孙进程、不看直接子进程**：官方 `close()` 会对直接子进程 `SIGTERM`/`SIGKILL`（`stdio.mjs:181-205`）—— 修不修它都会死，那种断言**在修之前也是绿的**，测不出这个 bug；而 `npx` 链漏的正是**后代**。孙进程 pid 从**失败文本第三段**（server stderr）里取，走真实管道（11.5 ② 夹具纪律）。
+- **⚠️ 落点（初稿写的"补一行 `killProcessTree`"是错的，已实测）**：握手**报错**时官方 `Client` 会先在 `_legacyHandshake` 的 catch 里 `this.close()`、再把错误抛出来（`client/dist/public-*.mjs:2998-3000`），而 `close()` 第一步就把 `_process` 置空 ⇒ 到我们的 `catch` 时 `transport.pid` 已是 `null`，`killProcessTree(null)` 直接 `return false`。**按初稿修（catch 里补一行）当场被新用例打红** —— 用例救了一次假修复。
+- **真落点**：新增 `PidRememberingTransport extends StdioClientTransport`，在 `start()` 落定（子进程已 spawn）时把 pid 抄进 `lastPid`；`catch` 与 `connectWithTimeout` 的超时回调都改用 `killProcessTree(transport.lastPid)`。
+- **量级（改判）**：**小**（一个 12 行子类 + 两处调用 + 一条真进程用例 + 一个夹具），不是初稿的"很小，一行" —— 初稿漏了"**SDK 会抢在失败前关掉传输层**"这条事实。
 
 #### ⑥ 重名 server 静默丢一台
 
@@ -81,6 +83,8 @@
   - **真入口已核**：配置页的添加表单（**C92 未开始**）；现成的写入路径 `lib/mcp/config-write/` 只改 `enabled` 键、**不新建条目** ⇒ 目前没有任何一条路能造出重名。
 - **本条收缩为两件事（不写"修复"，写清楚为什么没有代码）**：
   1. **记一条已知限制**：手写 `mcp.json` 时两个同名 = JSON 静默丢一台、**我们不可检测**。落在本文件 + `doc/使用-MCP接入.md`（用户向文档）各一行。
+     - **已落（2026-12-10）**：`doc/使用-MCP接入.md` 的「已知问题」第 7 条写明"JSON 重复键在解析时合并、看不见被丢的那台"，并注明"重名真会发生的地方是 `C92` 表单"。
+     - ⚠️ **欠一笔（收尾时做）**：池子 `C92` 那格加一句"重名要提示"（`PLAN.md` 在 `main` 上改，不混进本分支的功能 commit）。
   2. **护栏交给 C92 的写入路径**：表单那侧"名字已占用就提示"，那才是重名真能发生的地方。
 - **验收里如实写**：`审计原描述的入口不可达`（对齐 7.8 P0-1 那次"误报也记进文档"的先例 —— **销号不等于修好**）。
 - **量级**：**代码 0 行**（两条文档 + 一行池子引用）。
@@ -106,6 +110,9 @@
 - **sanitizer 三件事**：① 长度上限（数值放 `lib/config/`，与既有超时常量同处）② URL 里的凭据段替换（basic auth `user:pass@`、query 里的 `key=` / `token=`）③ 多行压成 N 行。
 - **夹具纪律（`AGENTS.md` 11.5 ②）**：脱敏用例的输入**必须是真错误串的形状**，不许手拼"我以为的报错"。来源优先级：c1-mcp 7.7 审计当时的日志 → 没有就用真 server 现造一次（故意填错 key 连 HTTP 传输 / 故意配一个不存在的 `command` 拿 ENOENT），并把这条来源写进用例注释。
 - **量级**：小-中（比乙**更小**：一个 sanitizer + 两处赋值点调用；大头仍在脱敏形态枚举与夹具真实性）。
+- **✅ 已落（2026-12-10）**：新增 `lib/mcp/error-sanitize/`（实现与单测同目录）—— 上限 **800 字符 / 6 行**（保头弃尾）、URL 凭据段 / query 凭据 / `Authorization:` 三类替换、**幂等**（出口再洗一遍不变形）。两处赋值点（`manager/index.ts` 的 `connectOnce` catch 与 `handleClosed`）都过它 ⇒ **三个模型出口自动受益**，不需要"出口清单"。
+  - ⚠️ **与初稿的一处偏离**：长度上限**没放 `lib/config`**。那里是"会话 / 数据根"这一层的配置；而这个数是 **MCP 错误文本的形态参数**，和 `callTimeoutMs`（manager）、握手超时（stdio）同族 —— 都住在用它的模块里，改它们的人看得见彼此。
+  - 用例：`error-sanitize/index.test.ts` **5 条**（每个样本的来源写在文件头：真 `execFile` 失败串 / 本机真 HTTP **401 响应体** / 我们自己产出的三段失败文本）+ `manager/index.test.ts` 的「⑦ 三个出口都拿不到凭据」**1 条**（同一字段喂三处，出口③ = 未连上时调工具）。
 
 #### ⑨ MCP 四类连接事件进轨迹
 
@@ -128,7 +135,9 @@
 - **因此判据必须是真路径，不是人为 emit**：用例驱动成 —— 让一台 server 的 connect 悬着（现成夹具 `fixture-stall-server.mjs`：`initialize` 不回）→ `dispose()` → 让它失败/超时 → **断言事件文件里没有那行 `failed`**。
 - **修法**：与同文件既有写法对齐 —— 在 `:357` 的 `catch` 里加 `disposed` 判断（不发明新机制）。**⚠️ 这与 C99⑤ 相邻但不重叠**：⑤ 要拍的是"dispose 到底等不等在飞的连接做完"（生命周期契约，归 C99）；本条只要"dispose 之后不许再写"，一行守卫，不需要先拍 ⑤。
 - **量级**：小-中（写侧三行；存侧一个新模块 + 滚动；看侧一节 UI + 一条只读路由；外加这一行守卫）。
-- **⚠️ 看侧那一步受 `AGENTS.md` 11.8 约束**：轨迹页现有 `app/components/trace-viewer/index.tsx` **270 行** + `index.module.css` **434 行**，加一节"服务活动"是**页面/组件/样式改动** ⇒ **必须先出 `workspace/prototype-*.html` 静态原型给用户看形态、点头才动 `app/` 代码**，且要按 11.8 读已有设计输入（`globals.css` 的 token、`transcript-pane` / `trace-rail` 同族组件、`stage-tabs` 的既有 tab 决策）。
+- **✅ 写侧 + 存侧已落（2026-12-10）**：`lib/mcp/event-log/`（追加一行 JSONL + 超 **200 条**滚掉最老的 + 坏行跳过 + 原子重写），`runtime` 的 `onEvent` 里 `console.log` 之后落盘（**落盘失败只打日志，不许让连接失败**）。**disposed 守卫**加在 `manager` 的 `connectOnce` catch —— 用例证明：守卫去掉则红（已按红→绿验证）。
+- **⚠️ 看侧形态已由用户拍板（2026-12-10）**：**A 为准**（轨迹页底部「服务活动」账页，跨 run、最近 200 条）+ **B 为补充**（页边批注只贴本 run 窗口内的事件）。原型：`workspace/prototype-c95-service-activity.html`（已确认的形态基准，**UI 要精良还原它**）。
+- **⚠️ 看侧那一步受 `AGENTS.md` 11.8 约束**（**已按它走完**，2026-12-10）：原型先出（`workspace/prototype-c95-service-activity.html`）→ 用户拍板 **A 为准** → 才动 `app/`（`d592baa`）。轨迹页现有 `app/components/trace-viewer/index.tsx` **270 行** + `index.module.css` **434 行**，所以这一节做成**独立组件**（`app/components/service-activity/`），只往 viewer 里加 4 行。
 
 ### 3.2 C99 · 第二批（①②⑤⑧）
 
@@ -144,6 +153,66 @@
 - 设计已有：**D8**（`detached: true` 拿进程组 + `process.kill(-pid)`）。
 - 挪出理由：**开发机是 Windows**（`win32`），POSIX 那条路**写完无法自证** —— 而 `AGENTS.md` 第 0 条的判据是"别人能跑通"，一条不能验收的修复等于一条新债。
 - 归期：随跨平台阶段（与 C26 交互式 TTY、C2 沙箱同一批，都撞 `taskkill` 这个假设）。
+
+### 3.4 施工顺序与销号（**本项自己带** —— 迭代退役后，进度与终态归详案）
+
+| 刀 | 做什么 | 状态 |
+|---|---|---|
+| ① | 四条各写一条红用例（不改实现） | ④ **✅ 已红转绿**（孙进程存活 → 守卫生效后消失）· ⑥ **豁免**（重名在 `JSON.parse` 层就合并，造不出输入）· ⑦ **改判**（出口是 **3 个**不是 2 个）· ⑨ **✅ 守卫红→绿验过**（去掉 `disposed` 判断则红） |
+| ② | ④ + ⑥ | ④ **✅ `f217709`**（`PidRememberingTransport` + 真进程用例；初稿的一行修法被打红）· ⑥ **✅ `a23342b`**（代码 0 行；`doc/使用-MCP接入.md` 已知问题第 7 条） |
+| ③ | ⑦ sanitizer + 两处赋值点接线 | **✅ `dfa328d`**（`lib/mcp/error-sanitize` + `manager` 两处赋值；三出口一条用例；单测 5 条） |
+| ④ | ⑨ 落地（写侧 / 存侧 / 看侧） | **✅ 写侧 + 存侧 `2413e8e`**（`lib/mcp/event-log` + 落盘 + `disposed` 守卫）· **✅ 看侧 A `d592baa`**（只读路由 + 「服务活动」账页，照原型还原）· **B 明确遗留**（见 3.5） |
+| ⑤ | 双轴 code-review + 全量闸门 | **✅** `tsc` 0 · `eslint` 0 · `prettier --check` 0 · 全量 **1312 通过 / 2 平台跳过** · `check-plan` 0 · 红线零改动 |
+| ⑥ | 沉淀 + commit | **✅** 本文件补记 + 池子改 `已交付` + `C92` 补一句 + W50 过程日志带 hash |
+
+### 3.5 收尾记录（实测发现 + 明确不做）
+
+**三次"用例/复核救场"**（这是本项最值得留的部分，四条里有三条不是照着初稿写的）：
+
+1. **④ 的初稿修法被打红**：握手报错时官方 `Client` 先 `close()` 再抛错 ⇒ `transport.pid` 已是 `null`，"catch 里补一行 `killProcessTree`"等于没修。真修法要**记住 pid**（`start()` 落定时抄一份）。初稿还错估了量级（"很小，一行"）。
+2. **⑦ 的出口数是 3 不是 2**：漏了 `callTool` 未连上那条（日常最常触发）。而且"洗在出口"与 ⑨ 落盘**冲突**（事件 `detail` 会把原文写进文件）⇒ 改"洗在产生点"。
+3. **⑥ 根本不可修**：重复键在 `JSON.parse` 那一刻就合并（实测带 reviver 也只能看到幸存值）⇒ 从"加护栏"收缩成"已知限制"，护栏转 `C92`。
+
+**明确不做（留档，别当遗漏）**：
+
+- **⑨ 的 B（页边批注）**：需要给 `TraceRecord` 加 `ts`（现在折叠时把时间丢了），而 A 已覆盖"看不见"这个根因（B 只是"更贴手"）。要做得单开一行入池，不塞回本项。
+- **⑥ 的"解析后自检" / "扫原文找重复键"**：前者永远不响，后者是跟 JSON 解析器抢活（成本"中"，收益仅一条用户手写错误的提示）。
+
+**已知代价（明写的，不是 bug）**：
+
+- ⑦ 洗在产生点 ⇒ **人看到的 `/mcp` 也是洗过的文本**，原始 stderr 尾不再保留（换"任何新出口都自动安全"）。
+- ⑨ 的事件流水是**全局**的（不进会话目录）⇒ 删会话不会删它的那部分痕迹；滚动只按 200 条，不按会话。
+
+**后续**：C99（①②⑤⑧，各含一个要拍板的语义）· C100（③ 非 Windows 进程树，要非 win32 机器验收）。
+
+### 3.6 真机补验（2026-12-10 16:2x，开发机 win32，dev server 现跑）
+
+**① `mcp.json` 改坏一个字符（末尾多一个 `x`）⇒ 还剩几台在线**
+
+- 改坏后：`servers: []`，`problems` 一条 file 级 —— `不是合法的 JSON：Unexpected non-whitespace character after JSON at position 815`；`visibleTools` 仍含 `mcp_status` / `mcp_connect`（这两把是**无条件注册**的，所以模型还能自己说清"配置坏了"）。
+- ⇒ **结论：一台都不在线**（整份解析失败 = 全掉线）。**"坏一台不拖累其余"是 C99⑧ 的设计题**，本项只记现象。
+- 恢复：`Copy-Item` 回原字节（987 bytes 校验一致），`servers` 立刻回到 4 台（3 台 enabled 的回到 `idle` → 懒连接）。
+
+**② 接一台会失败的 server，看 `lastError` 是否已截断 + 无凭据**
+
+- 探针配置：`{ command: "statve-c95-no-such-cmd", args: ["--url=https://user:s3cret@nope.example/x?token=abc123"] }`（凭据放在 args 里 —— 失败文本的"试的命令"段就是 `command + args` 拼的，所以这条会**真的**把凭据带进 `lastError`）。
+- 实测 `lastError`（`state: backoff`，233 字符）：
+
+```
+连不上 MCP server「c95-probe」，卡在：起进程
+试的命令：statve-c95-no-such-cmd --url=https://***@nope.example/x?token=***
+原因：spawn statve-c95-no-such-cmd ENOENT
+--- server stderr ---
+...
+```
+
+- 判据全中：**凭据变 `***`**（`s3cret` / `abc123` 在整份响应里都搜不到）、**三段结构完整**（卡在哪 / 试的命令 / 原因）、**长度 233 ≪ 800**（没触到截断）。`/mcp` 与 `mcp_status` 读的是同一个字段（`renderMcpStatus`），所以两个出口同源。
+- 恢复：配置回原字节，4 台 server 照旧。
+
+**③ 顺带抓到一个新缺陷（不属本项，已入池 `C101`）**
+
+上面那条 `lastError` 的 stderr 尾巴**整段乱码**（`'statve-c95-no-such-cmd' 不是内部或外部命令` 变成一串 `锟斤拷` 样的字符）——
+`createStderrTail` 直接 `setEncoding("utf8")`，而 Windows 上 `cmd.exe` / 原生 exe 输出的是 **GBK**。C36 已经处理过 bash 输出解码（`lib/process-output/`），MCP 这条 stderr 没接上。
 
 ## 四、原状态格原文存档
 
@@ -170,13 +239,13 @@
 | # | 判据 |
 |---|---|
 | 1 | 四条**每条有销号格**（通过 / 误报 / 不可达 / 已修复+commit hash），零 `—` |
-| 2 | ④ 有**真进程用例**：`fixture-bad-server.mjs` 跑一次握手报错 → 断言子进程 pid 消失（`win32` 判据，非 win32 `it.skipIf` 跳过）。**不许为测试新造注入点**（§10.8"假设的 seam"） |
+| 2 | ④ 有**真进程用例**：`fixture-handshake-error.mjs`（起得来 + 有孙进程 + 握手报错）→ 断言**孙进程** pid 消失（`win32` 判据，非 win32 `it.skipIf` 跳过）。**不许为测试新造注入点**（§10.8"假设的 seam"）；**断言不许看直接子进程**（官方 `close()` 会杀它，修不修都绿）。**红 → 修 → 绿要留证据**（本项已留：初稿修法被打红 → 改 `PidRememberingTransport` 才绿） |
 | 3 | ⑥ 按收缩后的形态交付：**代码 0 行**，改为「已知限制」写进本文件 + `doc/使用-MCP接入.md` + 护栏转给 C92；验收格如实写 `审计原描述的入口不可达（JSON.parse 层已合并）` |
 | 4 | ⑦ 洗在**产生点**（`manager/index.ts:359` / `:373` 两处赋值），一处 sanitizer 管住 **3 个模型出口 + 事件 detail + 落盘行**；三个出口各有一条用例（第 3 个 = `callTool` 未 ready 那条，最常被漏）；脱敏输入串**注明真实来源**（11.5 ②） |
-| 5 | ⑨ 三处齐：写侧接上 / `<数据根>/mcp-events.jsonl` 落盘（含滚动上限）/ 轨迹页「服务活动」一节；**用例走真路径**（stall 夹具 + `dispose()` 后让它失败 ⇒ 文件里没有那行 `failed`），不是人为 emit |
+| 5 | ⑨ 三处齐：写侧接上 / `<数据根>/mcp-events.jsonl` 落盘（含滚动上限）/ 轨迹页「服务活动」一节；**用例走真路径**（stall 夹具 + `dispose()` 后让它失败 ⇒ 文件里没有那行 `failed`），不是人为 emit。**✅ 已按真文件落地**：用例把 `onEvent` 接成真的 `appendMcpEvent`（临时文件），断言 **文件里没有 `failed` 那行**；去掉守卫则红、恢复则绿（两次验证都留了记录） |
 | 6 | ⑨ 的 UI 一节：**先出 `workspace/prototype-*.html` 原型并经用户点头**（11.8 硬规则），提案里逐条标「继承 / 改动」 |
 | 7 | `tsc --noEmit` 0 · `eslint` 0 · `prettier --check` 0 · 全量单测绿（基线 **1294 通过 / 2 平台跳过**）· `check-plan` 0 |
-| 8 | 真机两条：①`mcp.json` 改坏一个字符 ⇒ 看还剩几台在线（结论若判给 C99⑧ 也要记在这里）②接一台真 server，`/mcp` 与 `mcp_status` 里的报错已截断 + 无凭据 |
+| 8 | 真机两条：①`mcp.json` 改坏一个字符 ⇒ 看还剩几台在线（结论若判给 C99⑧ 也要记在这里）②接一台真 server，`/mcp` 与 `mcp_status` 里的报错已截断 + 无凭据。**✅ 两条都跑了（2026-12-10 16:2x，见 3.6）**：① ⇒ **0 台在线**（整份解析失败）、恢复后回 4 台；② ⇒ 凭据变 `***`、三段完整、233 字符（远低于 800）、`s3cret`/`abc123` 在响应里搜不到 |
 | 9 | 收尾三件套（`AGENTS.md` 10 条④）：本文件补记实测发现 + 每条三格销号 → 池子行改 `已交付`（**ID 保留**） |
 
 **C99 / C100**：⛔ **未定案**（各自那个决定没拍），验收格保持 `—`。

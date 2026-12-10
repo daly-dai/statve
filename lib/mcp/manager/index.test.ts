@@ -6,8 +6,12 @@
 // 定时器同样注入（`schedule`）—— 否则测退避要真等 30 秒。
 // ============================================================
 
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { McpServerConfig } from "../config";
+import { appendMcpEvent, readMcpEvents } from "../event-log";
 import {
   backoffDelay,
   createMcpManager,
@@ -939,6 +943,69 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     expect(result.state).toBe("backoff");
     expect(result.error).toContain("没连上");
     expect(result.lastError).toContain("ENOENT");
+  });
+
+  it("C95 ⑦：`lastError` 洗在产生点 —— 三个模型出口都拿不到凭据", async () => {
+    // 真实原因：HTTP MCP server 的 401 响应体常带一条"去哪查配置"的 URL，
+    // 而这段文字原先会被原样拼进 `mcp_status` / `mcp_connect` / `callTool` 三处给模型看。
+    const { connector, manager } = setup();
+    const dirty = new Error(
+      "连不上 https://user:s3cret@mcp.example.com/x?token=abc123 返回 401",
+    );
+    // 两次：forceConnect 一次；随后 callTool 会再踢一次连接，别让它拿到"没编程的"连接
+    connector.next(dirty);
+    connector.next(dirty);
+
+    const failed = await manager.forceConnect("a", { timeoutMs: 1_000 });
+    expect(failed.ok).toBe(false);
+
+    // 出口② `mcp_connect` 的「server 那边报的」
+    expect(failed.lastError).not.toContain("s3cret");
+    expect(failed.lastError).toContain("https://***@mcp.example.com");
+
+    // 出口① `mcp_status` 与 `/mcp` 共用的那份读数（同一个字段，不是另洗一份）
+    const snapshot = manager.snapshot();
+    expect(snapshot[0].lastError).not.toContain("s3cret");
+    expect(snapshot[0].lastError).not.toContain("abc123");
+
+    // 出口③ 调用一把没连上的工具 —— 日常最常触发的那条
+    const call = await manager.callTool("a", "x", {});
+    expect(call.ok).toBe(false);
+    if (!call.ok) {
+      expect(call.error).not.toContain("s3cret");
+      expect(call.error).not.toContain("abc123");
+      expect(call.error).toContain("***");
+    }
+  });
+
+  it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许写进事件流水**（真文件）", async () => {
+    // 真实时序：`/reload`（或改 mcp.json）⇒ `resetMcpHost()` ⇒ 旧宿主 dispose；
+    // 与此同时它还有一次连接在飞。那次连接失败后如果照旧 emit，就会写进**新宿主的**事件流水。
+    // ⚠️ 判据写在**文件**上（不是"内存里没收到回调"）：流水是唯一会被下一个人看见的东西。
+    const filePath = join(
+      mkdtempSync(join(tmpdir(), "statve-c95-guard-")),
+      "mcp-events.jsonl",
+    );
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: connector.connect,
+      // 这里就是生产里 `runtime` 的装配方式：收到事件 → 落盘
+      onEvent: (event) => appendMcpEvent({ filePath, event }),
+    });
+
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next(new Error("宿主已经关了，这次连接必然失败"));
+    void manager.forceConnect("a", { timeoutMs: 50 }).catch(() => undefined);
+    await manager.dispose();
+
+    gate.resolve();
+    connector.openGate();
+    await flush();
+
+    const lines = readMcpEvents({ filePath });
+    expect(lines.filter((event) => event.kind === "failed")).toHaveLength(0);
   });
 
   it("宿主已重载：说清「宿主重载了」，不许报成「没有这一台」（P0-2 同款）", async () => {
