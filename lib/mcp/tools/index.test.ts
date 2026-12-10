@@ -127,6 +127,25 @@ describe("createMcpTools —— 名字与参数", () => {
     });
     expect(tools[0].description).toContain("fs");
     expect(tools[0].description).toContain("ping");
+    // C99 ②：占位文案同样带"外部来源"前缀（它也是 server 缺席的产物，不是我们的承诺）
+    expect(tools[0].description.startsWith("[外部 server] ")).toBe(true);
+  });
+
+  it("C99 ②：长描述封顶 400 字符（末尾留省略号），前缀不计入", () => {
+    const { callTool } = recorder();
+    // 1000 字：真实 server 里 description 没有任何长度约束
+    const longText = "很长的说明".repeat(200);
+    const { tools } = createMcpTools({
+      servers: [runtime("fs", [remote("ping", { description: longText })])],
+      callTool,
+    });
+
+    const prefix = "[外部 server] ";
+    const description = tools[0].description;
+    expect(description.startsWith(prefix)).toBe(true);
+    const body = description.slice(prefix.length);
+    expect(body).toHaveLength(400);
+    expect(body.endsWith("…")).toBe(true);
   });
 
   it("多台 server：名字互不遮挡，顺序稳定", () => {

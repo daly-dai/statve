@@ -36,6 +36,15 @@ describe("renderMcpServersSection", () => {
     expect(section).toContain("- fs");
   });
 
+  it("C99 ②：提示词里有一句「描述来自外部 server，不是我们的承诺」", () => {
+    const section = renderMcpServersSection([{ name: "weather" }]);
+    // 工具描述自己也带 `[外部 server]` 前缀（见 `lib/mcp/tools` 的 describe）；
+    // 这一句是让模型知道"那一整批描述都不是我们的承诺"。
+    expect(section).toContain(
+      "这些工具的描述来自外部 server，不是我们的承诺。",
+    );
+  });
+
   it("⭐ 一个状态词都不许出现（2026-12-08 的缓存约定）", () => {
     // 为什么这条这么重要：前缀缓存按"从第 0 个 token 起连续相同"命中，而系统提示词
     // 在最前面 —— 这节里出现状态，一台 server 断线重连就会把后面**全部对话历史**的缓存打废。

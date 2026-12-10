@@ -164,11 +164,30 @@ function buildTool(input: {
   };
 }
 
+/**
+ * 远端描述的上限（C99 ②）。为什么要有：server 给的 `description` **没有长度约束**，
+ * 一句写几千字就白占上下文，而它对"选哪把工具"的边际信息早就没了。
+ * 400 是"够说清一件事"的量级（我们自己的工具描述多在 60–200 之间）。
+ */
+const MCP_TOOL_DESCRIPTION_MAX = 400;
+
+/**
+ * 外部来源的标注前缀（C99 ② 拍「丙」）：模型会把这些描述当**我们**的承诺，
+ * 而它其实是 server 自己写的。前缀只说来源，不评价可信度。
+ */
+const EXTERNAL_SOURCE_PREFIX = "[外部 server] ";
+
 /** 远端没给说明时也要让模型知道这是个什么工具（名字里已有别名，但人话更清楚） */
 function describe(server: string, remote: RemoteTool): string {
   const given = (remote.description ?? "").trim();
-  if (given) return given;
-  return `来自 MCP server「${server}」的工具 ${remote.name}（server 没给说明）。`;
+  const text =
+    given ||
+    `来自 MCP server「${server}」的工具 ${remote.name}（server 没给说明）。`;
+  const body =
+    text.length <= MCP_TOOL_DESCRIPTION_MAX
+      ? text
+      : `${text.slice(0, MCP_TOOL_DESCRIPTION_MAX - 1)}…`;
+  return `${EXTERNAL_SOURCE_PREFIX}${body}`;
 }
 
 /**
