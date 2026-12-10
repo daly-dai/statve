@@ -24,7 +24,12 @@ import { truncate } from "../../tools/shared";
 import { text } from "../../message";
 import type { RegisteredTool } from "../../tools/types";
 import type { ToolResult } from "../../types";
-import type { McpCallResult, McpServerRuntime, RemoteTool } from "../manager";
+import type {
+  CallMcpToolInput,
+  McpCallResult,
+  McpServerRuntime,
+  RemoteTool,
+} from "../manager";
 import { publicToolName } from "../naming";
 
 /**
@@ -53,12 +58,8 @@ export type McpToolProblem = {
 export type CreateMcpToolsInput = {
   /** manager 的快照（`ready` 和 `backoff` 的 server 都算 —— 断线不删工具） */
   servers: McpServerRuntime[];
-  /** 真正调远端（生产 = `manager.callTool`） */
-  callTool: (
-    serverName: string,
-    rawName: string,
-    args: Record<string, unknown>,
-  ) => Promise<McpCallResult>;
+  /** 真正调远端（生产 = `manager.callTool`）。入参带 `signal`（C99 ① 取消） */
+  callTool: (input: CallMcpToolInput) => Promise<McpCallResult>;
 };
 
 export type McpToolset = {
@@ -145,8 +146,18 @@ function buildTool(input: {
     // 不在这一层替它编一个默认值。
     ...(remote.annotations ? { annotations: remote.annotations } : {}),
 
-    async execute(args: Record<string, unknown>): Promise<ToolResult> {
-      const result = await callTool(server, remote.name, args);
+    async execute(
+      args: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
+    ): Promise<ToolResult> {
+      // C99 ①：把 run 级取消信号带下去（引擎 → 工具 → manager → SDK）。
+      // 没信号时**不带这个键**，保持与旧调用完全同形（假连接 / 测试不用关心它）。
+      const result = await callTool({
+        server,
+        tool: remote.name,
+        args,
+        ...(options?.signal ? { signal: options.signal } : {}),
+      });
 
       if (!result.ok) {
         // 抛错 ⇒ 引擎包成 isError 的 toolResult 回给模型；带上前缀方便在轨迹里定位

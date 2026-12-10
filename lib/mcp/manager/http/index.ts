@@ -115,8 +115,13 @@ export async function createHttpConnection(
     async callTool(
       rawName: string,
       args: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
     ): Promise<McpCallResult> {
-      const result = await client.callTool({ name: rawName, arguments: args });
+      // C99 ①：同上 —— SDK 的 `RequestOptions.signal`；HTTP 传输还会顺带取消那次 POST。
+      const result = await client.callTool(
+        { name: rawName, arguments: args },
+        options?.signal ? { signal: options.signal } : undefined,
+      );
       if (result.isError) {
         return {
           ok: false,

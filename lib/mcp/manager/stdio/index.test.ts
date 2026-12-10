@@ -306,8 +306,10 @@ describe("createStdioConnection —— 起真进程", () => {
       );
 
       expect(manager.snapshot()[0].tools).toHaveLength(3);
-      const result = await manager.callTool("fixture", "echo", {
-        text: "via manager",
+      const result = await manager.callTool({
+        server: "fixture",
+        tool: "echo",
+        args: { text: "via manager" },
       });
       expect(JSON.stringify(result)).toContain("via manager");
     } finally {

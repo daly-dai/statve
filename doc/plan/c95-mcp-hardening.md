@@ -155,6 +155,9 @@
   2. 用例：进入时已 aborted ⇒ **一次都不调用**底层 `callTool`（假连接计数 = 0）。
   3. 用例：未取消、未超时 ⇒ 与现在一致（回归）。
   4. 真机：接 stall 夹具（`initialize` 不回）调用中途在界面点停止 ⇒ 这一轮**立刻结束**，轨迹里能看到取消文案。
+- **✅ 已落（2026-12-10）**：接线打通 —— `execute(args, { signal })` → `manager.callTool({ server, tool, args, signal })` → `connection.callTool(name, args, { signal })` → `client.callTool(..., { signal })`；`callWithTimeout` 拆成"超时 / 取消"两条路（取消文案明说**远端可能已经执行**）；**进入时已 aborted 直接返回、一次都不发**；`ensureConnected` 的等待也能被取消（`raceWithAbort`，不再等满 60s 握手）。签名改成**对象入参**（`CallMcpToolInput`）—— 加第 4 个位置参数会踩 `max-params: 3`。
+  - 单测：manager 412 条里新增 2 条（中途取消 <50ms 返回 / 进入即取消 ⇒ 远端 0 次调用）+ tools 1 条（signal 透传）。
+  - **4（真机点停止）待做**：需要一个卡住的 server + 界面操作。
 
 #### ② `description` 上限 + 外部标注 —— **拍「丙 · 前缀 + 通则」，上限 400 字符**
 
@@ -180,8 +183,19 @@
   1. 表（写进本节，数值不动）：握手 60s（`stdio/index.ts:46`）/ 调用 60s（`manager/index.ts:252`）/ SDK 每请求默认 60s（`client` 的 `DEFAULT_REQUEST_TIMEOUT_MSEC`，我们未覆盖）/ 重连退避 1→30s 无限（`backoffDelay`）。
   2. 明确"谁兜谁"：未连上时 `callTool` = 握手（≤60s）+ 调用（≤60s）≈ **120s**；SDK 那层与我们的调用上限**竞争**，不叠加。
 - **验收**：
-  1. 用例（manager 级、假时钟）：连接永不 resolve ⇒ `callTool` 的等待上限是"握手上限 + callTimeout"，断言 ≤ 120s 量级且**不是** 180s。
+  1. ~~用例（假时钟）：连接永不 resolve ⇒ 断言 ≤120s~~ → **改判（2026-12-10）**：`callTool` 在**等连接**这一步**没有自己的上限**（上限来自适配层的握手上限）—— 用注入的假连接去测"120s"只会测出"它一直在等"，而跨模块（manager + stdio）的合成假时钟既脆又不诚实。**改为**：表 + 两段已存在的实证（`F2`：握手 60s 到点失败；`callTool` 超时：`callTimeoutMs` 到点返回），算术由这两个上限直接得出。
   2. 文档：本节那张表每一行都有常量出处（file:line）；**不修改任何超时数值**（改数值要单独立项）。
+
+**⑧ 的表（每一行都有出处，数值均未改）**
+
+| 阶段 | 上限 | 出处 | 超时后模型看到什么 |
+|---|---|---|---|
+| 握手（stdio `initialize`） | 60s | `lib/mcp/manager/stdio/index.ts:46` `CLIENT_INFO_HANDSHAKE_TIMEOUT_MS` | 「连不上…卡在：握手」三段文本 |
+| 调用（tools/call） | 60s | `lib/mcp/manager/index.ts:252` `callTimeoutMs` | 「超过 60000ms 没回来（server 可能卡住了）」 |
+| SDK 每请求默认 | 60s | `client` 的 `DEFAULT_REQUEST_TIMEOUT_MSEC`（我们**没显式覆盖**） | `SdkError RequestTimeout`（与上面那层**竞争**，不叠加） |
+| 重连退避 | 1→30s 翻倍封顶，**无限重试** | `lib/mcp/manager/index.ts` 的 `backoffDelay` | 无（后台） |
+
+**结论**：未连上时一次 `callTool` 的最坏等待 ≈ **握手 60s + 调用 60s = 120s**（原详案写的 180s 把"重连一遍"重复计了一次）；`manager` 自己**没有**"等连接"的上限，这是刻意留的（连接失败由握手超时兜）。
 
 ### 3.2b 预研结论（2026-12-10，**只读代码 / 官方类型，未改一行行为**）
 
