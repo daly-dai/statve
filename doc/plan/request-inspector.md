@@ -308,7 +308,7 @@ export type RequestView = {
 - `app/components/stage-tabs/index.tsx`：加第三个 tab
 - `app/components/approval-mode-menu/index.tsx`：改用 `app/lib/approval-modes.ts`
 - `app/page.tsx`：三选一交给 `StageBody`，保持 ≤ 500 行
-- `PLAN.md` · `doc/iteration/i6.md` · `doc/weekly-review/2026-W50/00-过程日志.md`
+- `PLAN.md` · `doc/iteration-archive/i6.md` · `doc/weekly-review/2026-W50/00-过程日志.md`
 
 ### 4.11 施工切片（每步 `tsc --noEmit` 通过）
 
@@ -414,7 +414,7 @@ export type RequestView = {
 ## 五、验收
 
 1. **单测**：`prompt` 与 `request-view` 两处新增用例全绿；全量不低于现有 1270 条（新增只加不减）。
-2. **提示词逐字节不变**：固定 `now` + 固定五路输入，用旧实现生成全文 → 新实现生成全文 → `diff` 为空（证据贴 `doc/iteration/i6.md`）。
+2. **提示词逐字节不变**：固定 `now` + 固定五路输入，用旧实现生成全文 → 新实现生成全文 → `diff` 为空（证据贴 `doc/iteration-archive/i6.md`）。
 3. `tsc --noEmit --incremental false` 0；`pnpm lint` 0；`node scripts/check-plan.mjs` 一致。
 4. **`GET /api/tools` 回归**：响应字段名与形状与改动前一致（`tools` / `mcpServers` / `mcpProblems` / `workspaceRoot`），打开仍能列工具。
 5. **`GET /api/request` 基本**：200；响应头含 `no-store`；`prompt.text === blocks 拼接`；`tools.count === items.length`；`context.count === buildContext().length`。
@@ -472,7 +472,7 @@ export type RequestView = {
   - 三 tab、schema 展开、按原文看、重新抓取（`抓取于 19:19:07 → 19:20:10`）均通；
   - `/api/tools` 响应键与工具名、数量（17）与改前一致。
 - **commit**：`5a3befb` 分块 / `6953c3f` 装配点 / `118412b` 接口 / `cb4ecf3` UI。
-- **没跑**（见 `doc/iteration/i6.md` 终态表）：6②③（改 `AGENTS.md` 后不刷新 / 重启后现取；本机该会话工作区没有 `AGENTS.md`，需要用户挑一个带记忆的空间）、15/16（技能与 MCP 开关）、19（400 轮实测）、20（压缩摘要真机）。这五条当晚按「快速路线」补跑，结果见 7.5。
+- **没跑**（见 `doc/iteration-archive/i6.md` 终态表）：6②③（改 `AGENTS.md` 后不刷新 / 重启后现取；本机该会话工作区没有 `AGENTS.md`，需要用户挑一个带记忆的空间）、15/16（技能与 MCP 开关）、19（400 轮实测）、20（压缩摘要真机）。这五条当晚按「快速路线」补跑，结果见 7.5。
 
 ### 7.3 一个环境坑（会伪装成"代码没生效"）
 

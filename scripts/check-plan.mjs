@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 池子 ↔ 迭代 的一致性检查。
+ * 池子一致性检查。
  *
  * 为什么要有它：手写的状态列**必然漂**（2026-09-14 实测 10 处不一致）——
  * 这个脚本把「记得同步」换成「跑一下就报」。（需求池的 C28）
@@ -9,18 +9,24 @@
  *   node scripts/check-plan.mjs          检查；漂了 → 退出码 1
  *   node scripts/check-plan.mjs --list   顺便打印池子现状
  *
+ * ⚠️ **2026-12-10：迭代退役**（`doc/iteration/i<n>.md` 不再新建）。
+ *   理由不是"觉得麻烦"，是实测出来的：i1 = 4 项、i2 = 6 项（那才叫"一批"），
+ *   而 i3–i9 连续 **7 个迭代各只有 1 项**、38–54 行 —— 与详案的「施工顺序 / seam /
+ *   终态表」三处复述，重看一遍 i9 就抓出 **3 处与详案对不上**（终态值域少一个值 /
+ *   推进节奏与详案不一致 / 把"读代码复核"记成了"红用例已跑完"）。
+ *   现在：**「在做什么」= 池子里状态 `进行中` 的那几行**；**销号住详案**。
+ *   历史批次仍可查：`doc/iteration-archive/`（不参与下面任何检查）。
+ *
  * 约定（改文档时要跟着改的地方）：
  *   1. 池子行形如 `| C39 | … | 未开始 |` —— **格子数必须是 6**
  *      （ID / 做什么 / 依据 / 详细设计 / 验收 / 状态）
- *   2. **状态值域只有四个**（2026-09-18 用户定）：
- *      `未开始` · `已纳入 <迭代或另一项>`（`已纳入 I1` / `已纳入 C24`）· `进行中` · `已交付`
- *   3. 迭代文档头部有一行 `> **成员**：C36 · C35 · …`
- *   4. 迭代文档若含 `**例外**：`，跳过池子交叉检查
- *      —— 唯一的例外是 `doc/iteration/i0.md`（self-hosting：它正是来让池子存在的）
- *   5. 新建的 `doc/plan/<名>.md` **必须在 `PLAN.md` 里被提到**
+ *   2. **状态值域只有四个**（2026-09-18 定；2026-12-10 去掉 `已纳入 I<n>`）：
+ *      `未开始` · `进行中`（已开工、还没交付）· `已交付` · `已纳入 <另一项>`（`已纳入 C24`）
+ *   3. `doc/iteration/` **必须不存在**（退役后整目录搬去 `doc/iteration-archive/`）
+ *   4. 新建的 `doc/plan/<名>.md` **必须在 `PLAN.md` 里被提到**
  *      （池子行 /「横切文档」表 /「地基」小节都算）—— 没有入口的文件就是空壳，
  *      要么挂入口，要么搬 `doc/plan-archive/`（归档区不参与这条检查）
- *   6. `已纳入 <另一项>` 的**容器必须是活的** —— 不能指向 `已交付`（收工的容器 =
+ *   5. `已纳入 <另一项>` 的**容器必须是活的** —— 不能指向 `已交付`（收工的容器 =
  *      死指针），也不能指向另一个 `已纳入`（指针套指针）。2026-09-21 加。
  */
 
@@ -29,10 +35,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const ITERATION_DIR = join(ROOT, "doc", "iteration");
 const POOL_CELL_COUNT = 6;
-/** 状态值域（PLAN.md 需求池顶部那份口径就是它）。**没有例外** —— 全池子每一行都在这四个值里。 */
-const STATUS_RE = /^(未开始|进行中|已交付|已纳入\s+(I\d+|[A-Z]+\d+))$/;
+/** 状态值域（`PLAN.md` 需求池顶部那份口径就是它）。**没有例外** —— 全池子每一行都在这四个值里。 */
+const STATUS_RE = /^(未开始|进行中|已交付|已纳入\s+[A-Z]+\d+)$/;
 
 /** 取表格行最后一格的内容。行内的 `|` 不影响结果——从行尾往前找。 */
 function lastCell(line) {
@@ -72,116 +77,31 @@ function readPool() {
   return rows;
 }
 
-/** 迭代 = `doc/iteration/*.md`，成员来自头部那行 `> **成员**：…`。 */
-function readIterations() {
-  const found = [];
-  for (const name of readdirSync(ITERATION_DIR).filter((f) =>
-    f.endsWith(".md"),
-  )) {
-    const text = readFileSync(join(ITERATION_DIR, name), "utf8");
-    if (/\*\*例外\*\*：/.test(text)) {
-      found.push({ name, members: [], selfHosting: true });
-      continue;
-    }
-    const header = text.match(/^> \*\*成员\*\*：(.+)$/m);
-    const members = header
-      ? header[1]
-          .split("·")
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [];
-    found.push({ name, members, selfHosting: false });
-  }
-  return found;
-}
-
-/** 迭代文件名 `i1.md` → 状态里的代号 `I1`。 */
-function iterationCode(name) {
-  return "I" + name.replace(/^i/, "").replace(/\.md$/, "");
-}
-
-/** 状态 → 它指向的迭代代号（`已纳入 I1` → `I1`；别的都返回 null）。 */
-function statusIteration(status) {
-  const m = status.match(/^已纳入\s+(I\d+)$/);
+/** 状态 → 它吸收的那一项 ID（`已纳入 C24` → `C24`；别的都返回 null）。 */
+function statusAbsorbedBy(status) {
+  const m = status.match(/^已纳入\s+([A-Z]+\d+)$/);
   return m ? m[1] : null;
 }
 
-/** 状态 → 它指向的另一项 ID（`已纳入 C24` → `C24`；但 `I1` 不算 ID）。 */
-function statusAbsorbedBy(status) {
-  const m = status.match(/^已纳入\s+([A-Z]+\d+)$/);
-  if (!m) return null;
-  return /^I\d+$/.test(m[1]) ? null : m[1];
-}
-
 /**
- * 硬检查（漂了就失败）：
- *   ① 迭代列了某 ID，池子那一格却不是「已纳入 本迭代 / 进行中 / 已交付」
- *   ② 池子写「已纳入 I<n>」，却没有那个迭代文件、或那个迭代没列它
- *   ③ 池子写「已纳入 <另一项>」，而那一项不在池子里
+ * 状态必须在值域里（四个值）。**没有例外**。
+ * 单列一条 `已纳入 I<n>` 的提示：它曾经合法，退役后最容易被照旧写出来 ——
+ * 报一句"该写 进行中"比报"不在值域里"更能让人照着改。
  */
-function check(pool, iterations) {
-  const problems = [];
-  const byId = new Map(pool.map((row) => [row.id, row]));
-
-  for (const iteration of iterations) {
-    const expected = iteration.selfHosting
-      ? null
-      : iterationCode(iteration.name);
-    for (const id of iteration.members) {
-      const row = byId.get(id);
-      if (!row) {
-        problems.push(`${iteration.name} 列了 ${id}，但需求池里没有这一行`);
-        continue;
-      }
-      if (!expected) continue;
-      const ok =
-        statusIteration(row.status) === expected ||
-        row.status === "进行中" ||
-        row.status === "已交付";
-      if (!ok) {
-        problems.push(
-          `需求池 ${id}（PLAN.md:${row.line}）状态是「${row.status}」，但它已在 ${iteration.name} —— ` +
-            `应写成「已纳入 ${expected}」（或 进行中 / 已交付）`,
-        );
-      }
-    }
-  }
-
-  for (const row of pool) {
-    const code = statusIteration(row.status);
-    if (code) {
-      const owner = `${code.toLowerCase()}.md`;
-      const iteration = iterations.find((i) => i.name === owner);
-      if (!iteration) {
-        problems.push(
-          `需求池 ${row.id}（PLAN.md:${row.line}）写「${row.status}」，但没有 ${owner} 这个迭代文件`,
-        );
-      } else if (!iteration.members.includes(row.id)) {
-        problems.push(
-          `需求池 ${row.id} 写「${row.status}」，但 ${owner} 的成员行里没有它`,
-        );
-      }
-      continue;
-    }
-    const absorbed = statusAbsorbedBy(row.status);
-    if (absorbed && !byId.has(absorbed)) {
-      problems.push(
-        `需求池 ${row.id}（PLAN.md:${row.line}）写「${row.status}」，但池子里没有 ${absorbed} 这一项`,
-      );
-    }
-  }
-
-  return problems;
-}
-
-/** 状态必须在值域里（四个值）。**没有例外** —— C38 那一格 2026-09-20 搬进文件后也收编了。 */
 function checkStatusDomain(pool) {
   const problems = [];
   for (const row of pool) {
+    if (/^已纳入\s+I\d+$/.test(row.status)) {
+      problems.push(
+        `需求池 ${row.id}（PLAN.md:${row.line}）状态是「${row.status}」，但迭代已于 2026-12-10 退役` +
+          ` —— 改成「进行中」（开工）或「已交付」`,
+      );
+      continue;
+    }
     if (!STATUS_RE.test(row.status)) {
       problems.push(
         `需求池 ${row.id}（PLAN.md:${row.line}）状态是「${row.status}」，不在值域里` +
-          `（未开始 / 已纳入 <迭代或另一项> / 进行中 / 已交付）`,
+          `（未开始 / 进行中 / 已交付 / 已纳入 <另一项>）`,
       );
     }
   }
@@ -190,7 +110,7 @@ function checkStatusDomain(pool) {
 
 /**
  * 池子行的形状：必须 6 格。
- * 为什么值得单列一条：多出来的那格是**旧状态位没删**（`⏳ 排队` 后面又追一个 `已纳入 I1`）——
+ * 为什么值得单列一条：多出来的那格是**旧状态位没删**（`⏳ 排队` 后面又追一个 `已交付`）——
  * 它不影响 `lastCell` 取到正确状态，但**同一行里躺着两个状态**，正是底部那句
  * 「每个值只在一次动作里变一次 —— 所以它不会漂」要防的东西。
  * （2026-09-18 手工体检抓出 C36 / C24 两行，才补上这条检查。）
@@ -255,8 +175,7 @@ function checkOrphanPlanFiles() {
  * 为什么值得单列一条：前面几条只查"目标**存在**" —— 2026-09-21 实测，
  * C22 / C23 一直写着「已纳入 C24」，而 C24 已经是 `已交付`，脚本照样报 ✅。
  * **「一个事实几份」的漂移，正是从这种"被引用那一端没人管"里漏出来的。**
- * （合法容器：`未开始` / `进行中` / `已纳入 I<n>` —— 前两者是"还有活要干"，
- * 后者是"已经在跑、进度看那份迭代 md"。）
+ * （合法容器：`未开始` / `进行中` —— "还有活要干"。迭代退役后不再有 `已纳入 I<n>` 这一档。）
  */
 function checkAbsorbedTargetAlive(pool) {
   const problems = [];
@@ -265,7 +184,12 @@ function checkAbsorbedTargetAlive(pool) {
     const absorbed = statusAbsorbedBy(row.status);
     if (!absorbed) continue;
     const target = byId.get(absorbed);
-    if (!target) continue; // 目标不存在由 check() 报，别重复报同一个因
+    if (!target) {
+      problems.push(
+        `需求池 ${row.id}（PLAN.md:${row.line}）写「${row.status}」，但池子里没有 ${absorbed} 这一项`,
+      );
+      continue;
+    }
     const chained = statusAbsorbedBy(target.status);
     if (target.status === "已交付") {
       problems.push(
@@ -283,14 +207,27 @@ function checkAbsorbedTargetAlive(pool) {
 }
 
 /**
- * 「有文件」≠「能开工」：已进迭代（或已开工）的项，**验收格非 `—`** 才算定案。
- * 现在只当提示（I1 正在跑、按顺序补详案是既定计划）；等模型稳定后升为失败。
+ * 迭代退役的**机器兜底**：`doc/iteration/` 目录不该再存在。
+ * 为什么要有它：规则写着"退役"，而下个会话/下个我只会看到 `AGENTS.md` 的一段话 ——
+ * 目录还在，就会有人接着往里加文件，等于退役失败。这条一跑就报，不靠记性。
+ */
+function checkNoIterationDir() {
+  if (!existsSync(join(ROOT, "doc", "iteration"))) return [];
+  return [
+    "doc/iteration/ 仍然存在 —— 迭代已于 2026-12-10 退役，整目录应搬到 doc/iteration-archive/" +
+      "（新一批不再建迭代文件：状态改 `进行中` 就是「在做什么」）",
+  ];
+}
+
+/**
+ * 「有文件」≠「能开工」：**已开工**的项，**验收格非 `—`** 才算定案。
+ * 现在只当提示；等模型稳定后升为失败。
  * 为什么不查文件里的小标题：C33 的详案是 `c8-skills.md` 的 11.2 节，标题里没有「详细设计」四个字 ⇒ 猜就会误报。
  */
 function planReadinessHints(pool) {
   const hints = [];
   for (const row of pool) {
-    if (!statusIteration(row.status) && row.status !== "进行中") continue;
+    if (row.status !== "进行中") continue;
     if (row.acceptance === "—" || row.acceptance === "") {
       hints.push(`${row.id} 的「验收」格还是空的 ⇒ 没定案，不许开工`);
     }
@@ -299,81 +236,60 @@ function planReadinessHints(pool) {
 }
 
 /**
- * 「现在在跑哪个迭代」—— **由池子推导，不落成字段**（落了就会漂，C28 的老毛病）。
- * 判据：迭代成员里只要还有一行**没到 `已交付`**，这个迭代就还在跑；
- * 一个都没有 ⇒ 如实说"没有在跑的迭代"，并给出**起新一批**的三步（免得下个会话
- * 面对"入口是空的"发愣）。派生出来的读数不会漂，因为它没有第二份。
+ * 「现在在做哪些」—— **由池子推导，不落成字段**（落了就会漂，C28 的老毛病）。
+ * 判据：状态 = `进行中`。一行都没有 ⇒ 如实说"没有在做的东西"，并给出**开工**的三步
+ * （免得下个会话面对"入口是空的"发愣）。派生出来的读数不会漂，因为它没有第二份。
  */
-function reportCurrentIterations(iterations, pool) {
-  const byId = new Map(pool.map((row) => [row.id, row]));
-  const running = iterations
-    .filter((iteration) => !iteration.selfHosting)
-    .map((iteration) => ({
-      name: iteration.name,
-      total: iteration.members.length,
-      pending: iteration.members.filter(
-        (id) => byId.get(id)?.status !== "已交付",
-      ),
-    }))
-    .filter((iteration) => iteration.pending.length > 0);
-
-  if (running.length === 0) {
+function reportInFlight(pool) {
+  const inFlight = pool.filter((row) => row.status === "进行中");
+  if (inFlight.length === 0) {
     console.log(
-      "当前没有在跑的迭代（池子里没有「已纳入 I<n>」的行）—— 起新一批：从池子挑成员（三格齐）" +
-        " → 建 doc/iteration/i<n>.md（头部写「> **成员**：…」）→ 那几格标「已纳入 I<n>」",
+      "当前没有在做的东西 —— 开工：从池子挑一行**三格齐**的（依据 / 详细设计 / 验收 非 —）" +
+        " → 那格状态改「进行中」→ 拉分支 `feat/<池子ID>-<短语>`（`AGENTS.md` 9.5）",
     );
     return;
   }
-  for (const iteration of running) {
-    console.log(
-      `当前在跑：${iteration.name}（${iteration.pending.length}/${iteration.total} 未交付：${iteration.pending.join(" · ")}）`,
-    );
-  }
+  console.log(
+    `当前在做：${inFlight.map((row) => `${row.id}（PLAN.md:${row.line}）`).join(" · ")}`,
+  );
 }
 
 function main() {
   const pool = readPool();
-  const iterations = readIterations();
   const problems = [
-    ...check(pool, iterations),
     ...checkPlanFileRefs(pool),
     ...checkOrphanPlanFiles(),
     ...checkRowShape(pool),
     ...checkStatusDomain(pool),
     ...checkAbsorbedTargetAlive(pool),
+    ...checkNoIterationDir(),
   ];
   const hints = planReadinessHints(pool);
   const count = (re) => pool.filter((row) => re.test(row.status)).length;
 
   if (process.argv.includes("--list")) {
     const absorbed = pool.filter((row) => statusAbsorbedBy(row.status)).length;
-    const inIteration = pool.filter((row) =>
-      statusIteration(row.status),
-    ).length;
     console.log(
-      `池子 ${pool.length} 行：未开始 ${count(/^未开始$/)} / 已纳入 ${inIteration + absorbed}` +
-        `（迭代 ${inIteration} · 被并入 ${absorbed}）/ 进行中 ${count(/^进行中$/)} / 已交付 ${count(/^已交付$/)}`,
+      `池子 ${pool.length} 行：未开始 ${count(/^未开始$/)} / 进行中 ${count(/^进行中$/)}` +
+        ` / 已交付 ${count(/^已交付$/)} / 已纳入另一项 ${absorbed}`,
     );
-    for (const iteration of iterations) {
-      console.log(
-        `  ${iteration.name}：${iteration.selfHosting ? "（self-hosting 例外）" : iteration.members.join(" · ") || "（空）"}`,
-      );
+    for (const row of pool) {
+      console.log(`  ${row.id}  ${row.status}`);
     }
   }
 
-  reportCurrentIterations(iterations, pool);
+  reportInFlight(pool);
 
   if (hints.length > 0) {
-    // 提示，不是失败：I1 正在跑，成员按顺序补详案是既定计划。
-    console.log(`提示：${hints.length} 项已进迭代但还没定案 ——`);
+    console.log(`提示：${hints.length} 项已开工但还没定案 ——`);
     for (const hint of hints) console.log(`  · ${hint}`);
   }
 
   if (problems.length === 0) {
-    console.log("池子 ↔ 迭代：一致 ✅");
+    console.log("池子：一致 ✅");
     return;
   }
-  console.log(`池子 ↔ 迭代：${problems.length} 处不一致 ❌`);
+  console.log(`池子：${problems.length} 处不一致 ❌`);
   for (const problem of problems) console.log(`  - ${problem}`);
   process.exitCode = 1;
 }
