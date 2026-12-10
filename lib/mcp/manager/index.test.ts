@@ -941,6 +941,39 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     expect(result.lastError).toContain("ENOENT");
   });
 
+  it("C95 ⑦：`lastError` 洗在产生点 —— 三个模型出口都拿不到凭据", async () => {
+    // 真实原因：HTTP MCP server 的 401 响应体常带一条"去哪查配置"的 URL，
+    // 而这段文字原先会被原样拼进 `mcp_status` / `mcp_connect` / `callTool` 三处给模型看。
+    const { connector, manager } = setup();
+    const dirty = new Error(
+      "连不上 https://user:s3cret@mcp.example.com/x?token=abc123 返回 401",
+    );
+    // 两次：forceConnect 一次；随后 callTool 会再踢一次连接，别让它拿到"没编程的"连接
+    connector.next(dirty);
+    connector.next(dirty);
+
+    const failed = await manager.forceConnect("a", { timeoutMs: 1_000 });
+    expect(failed.ok).toBe(false);
+
+    // 出口② `mcp_connect` 的「server 那边报的」
+    expect(failed.lastError).not.toContain("s3cret");
+    expect(failed.lastError).toContain("https://***@mcp.example.com");
+
+    // 出口① `mcp_status` 与 `/mcp` 共用的那份读数（同一个字段，不是另洗一份）
+    const snapshot = manager.snapshot();
+    expect(snapshot[0].lastError).not.toContain("s3cret");
+    expect(snapshot[0].lastError).not.toContain("abc123");
+
+    // 出口③ 调用一把没连上的工具 —— 日常最常触发的那条
+    const call = await manager.callTool("a", "x", {});
+    expect(call.ok).toBe(false);
+    if (!call.ok) {
+      expect(call.error).not.toContain("s3cret");
+      expect(call.error).not.toContain("abc123");
+      expect(call.error).toContain("***");
+    }
+  });
+
   it("宿主已重载：说清「宿主重载了」，不许报成「没有这一台」（P0-2 同款）", async () => {
     // 真实原因：`/reload` 或改 `mcp.json` ⇒ 宿主重建 ⇒ 手里这份 manager 已 dispose。
     // 报"没有这一台"会把用户指向"我配置写错了？"——而配置里明明有。

@@ -64,6 +64,7 @@
 
 import type { ToolAnnotations } from "../../tools/types";
 import type { McpServerConfig } from "../config";
+import { sanitizeMcpError } from "../error-sanitize";
 import { createForceConnect } from "./force-connect";
 import type { ForceConnectOptions, ForceConnectResult } from "./force-connect";
 
@@ -356,7 +357,9 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     } catch (error) {
       // 起了半个进程的情况也要收拾干净，不然会留孤儿
       if (connection) await closeQuietly(connection);
-      runtime.lastError = messageOf(error);
+      // ⚠️ 洗在**产生点**（C95 ⑦）：这个字段会出现在三个模型可见出口 + 事件流水里，
+      // 一处收口比"每个出口记得洗"可靠 —— 那套会随出口数增加而失控。
+      runtime.lastError = sanitizeMcpError(messageOf(error));
       emit({
         kind: "failed",
         server: runtime.config.name,
@@ -370,7 +373,8 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
   function handleClosed(runtime: Runtime, reason: string): void {
     if (runtime.state === "stopped" || disposed) return;
     runtime.connection = undefined;
-    runtime.lastError = reason;
+    // 与上面那条同源：断线原因（可能是 server 报的原文）也走同一个洗法
+    runtime.lastError = sanitizeMcpError(reason);
     emit({ kind: "disconnected", server: runtime.config.name, detail: reason });
     scheduleRetry(runtime);
   }
