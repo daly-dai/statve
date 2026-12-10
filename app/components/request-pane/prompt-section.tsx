@@ -5,14 +5,16 @@
 // ============================================================
 // 保真优先：全文 = `view.prompt.text`（引擎真正拿到的那个字符串），
 // 分块只是它的**标注**。两种视图：
-//   · 按出处：块 + 来源线 + 徽章（默认长块折叠）
+//   · 按出处：块 + 来源线 + 徽章（默认长块折叠）；C98 起块体按条目化显示
 //   · 按原文：不分块，直接 `<pre>{text}</pre>`（验证"看到的就是全文"）
 //
 // 不渲染 markdown、不高亮、不 trim —— 任何一步"美化"都会让这屏开始撒谎。
+// 条目化只重排：切分与还原在 `app/lib/prompt-entries`，单测保证拼回去逐字节相等。
 // ============================================================
 
 import { useState } from "react";
 import type { RequestView } from "@/app/lib/request-view";
+import { PromptBlockText } from "./prompt-block";
 import styles from "./index.module.css";
 
 /** 出处 → 徽章文案（颜色由 CSS 的 `[data-origin]` 管） */
@@ -118,9 +120,7 @@ export function PromptSection({ view }: PromptSectionProps) {
                     {open ? "收起" : "展开"}
                   </button>
                 </div>
-                {open ? (
-                  <pre className={styles.promptText}>{block.text}</pre>
-                ) : null}
+                {open ? <PromptBlockText text={block.text} /> : null}
               </li>
             );
           })}
