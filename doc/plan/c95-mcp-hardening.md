@@ -185,6 +185,35 @@
 
 **后续**：C99（①②⑤⑧，各含一个要拍板的语义）· C100（③ 非 Windows 进程树，要非 win32 机器验收）。
 
+### 3.6 真机补验（2026-12-10 16:2x，开发机 win32，dev server 现跑）
+
+**① `mcp.json` 改坏一个字符（末尾多一个 `x`）⇒ 还剩几台在线**
+
+- 改坏后：`servers: []`，`problems` 一条 file 级 —— `不是合法的 JSON：Unexpected non-whitespace character after JSON at position 815`；`visibleTools` 仍含 `mcp_status` / `mcp_connect`（这两把是**无条件注册**的，所以模型还能自己说清"配置坏了"）。
+- ⇒ **结论：一台都不在线**（整份解析失败 = 全掉线）。**"坏一台不拖累其余"是 C99⑧ 的设计题**，本项只记现象。
+- 恢复：`Copy-Item` 回原字节（987 bytes 校验一致），`servers` 立刻回到 4 台（3 台 enabled 的回到 `idle` → 懒连接）。
+
+**② 接一台会失败的 server，看 `lastError` 是否已截断 + 无凭据**
+
+- 探针配置：`{ command: "statve-c95-no-such-cmd", args: ["--url=https://user:s3cret@nope.example/x?token=abc123"] }`（凭据放在 args 里 —— 失败文本的"试的命令"段就是 `command + args` 拼的，所以这条会**真的**把凭据带进 `lastError`）。
+- 实测 `lastError`（`state: backoff`，233 字符）：
+
+```
+连不上 MCP server「c95-probe」，卡在：起进程
+试的命令：statve-c95-no-such-cmd --url=https://***@nope.example/x?token=***
+原因：spawn statve-c95-no-such-cmd ENOENT
+--- server stderr ---
+...
+```
+
+- 判据全中：**凭据变 `***`**（`s3cret` / `abc123` 在整份响应里都搜不到）、**三段结构完整**（卡在哪 / 试的命令 / 原因）、**长度 233 ≪ 800**（没触到截断）。`/mcp` 与 `mcp_status` 读的是同一个字段（`renderMcpStatus`），所以两个出口同源。
+- 恢复：配置回原字节，4 台 server 照旧。
+
+**③ 顺带抓到一个新缺陷（不属本项，已入池 `C101`）**
+
+上面那条 `lastError` 的 stderr 尾巴**整段乱码**（`'statve-c95-no-such-cmd' 不是内部或外部命令` 变成一串 `锟斤拷` 样的字符）——
+`createStderrTail` 直接 `setEncoding("utf8")`，而 Windows 上 `cmd.exe` / 原生 exe 输出的是 **GBK**。C36 已经处理过 bash 输出解码（`lib/process-output/`），MCP 这条 stderr 没接上。
+
 ## 四、原状态格原文存档
 
 > 按 `AGENTS.md` 10 条②的骨架第 ③ 段，把搬走的状态位原文留在文件里（池子里已改窄）。
@@ -213,10 +242,10 @@
 | 2 | ④ 有**真进程用例**：`fixture-handshake-error.mjs`（起得来 + 有孙进程 + 握手报错）→ 断言**孙进程** pid 消失（`win32` 判据，非 win32 `it.skipIf` 跳过）。**不许为测试新造注入点**（§10.8"假设的 seam"）；**断言不许看直接子进程**（官方 `close()` 会杀它，修不修都绿）。**红 → 修 → 绿要留证据**（本项已留：初稿修法被打红 → 改 `PidRememberingTransport` 才绿） |
 | 3 | ⑥ 按收缩后的形态交付：**代码 0 行**，改为「已知限制」写进本文件 + `doc/使用-MCP接入.md` + 护栏转给 C92；验收格如实写 `审计原描述的入口不可达（JSON.parse 层已合并）` |
 | 4 | ⑦ 洗在**产生点**（`manager/index.ts:359` / `:373` 两处赋值），一处 sanitizer 管住 **3 个模型出口 + 事件 detail + 落盘行**；三个出口各有一条用例（第 3 个 = `callTool` 未 ready 那条，最常被漏）；脱敏输入串**注明真实来源**（11.5 ②） |
-| 5 | ⑨ 三处齐：写侧接上 / `<数据根>/mcp-events.jsonl` 落盘（含滚动上限）/ 轨迹页「服务活动」一节；**用例走真路径**（stall 夹具 + `dispose()` 后让它失败 ⇒ 文件里没有那行 `failed`），不是人为 emit |
+| 5 | ⑨ 三处齐：写侧接上 / `<数据根>/mcp-events.jsonl` 落盘（含滚动上限）/ 轨迹页「服务活动」一节；**用例走真路径**（stall 夹具 + `dispose()` 后让它失败 ⇒ 文件里没有那行 `failed`），不是人为 emit。**✅ 已按真文件落地**：用例把 `onEvent` 接成真的 `appendMcpEvent`（临时文件），断言 **文件里没有 `failed` 那行**；去掉守卫则红、恢复则绿（两次验证都留了记录） |
 | 6 | ⑨ 的 UI 一节：**先出 `workspace/prototype-*.html` 原型并经用户点头**（11.8 硬规则），提案里逐条标「继承 / 改动」 |
 | 7 | `tsc --noEmit` 0 · `eslint` 0 · `prettier --check` 0 · 全量单测绿（基线 **1294 通过 / 2 平台跳过**）· `check-plan` 0 |
-| 8 | 真机两条：①`mcp.json` 改坏一个字符 ⇒ 看还剩几台在线（结论若判给 C99⑧ 也要记在这里）②接一台真 server，`/mcp` 与 `mcp_status` 里的报错已截断 + 无凭据 |
+| 8 | 真机两条：①`mcp.json` 改坏一个字符 ⇒ 看还剩几台在线（结论若判给 C99⑧ 也要记在这里）②接一台真 server，`/mcp` 与 `mcp_status` 里的报错已截断 + 无凭据。**✅ 两条都跑了（2026-12-10 16:2x，见 3.6）**：① ⇒ **0 台在线**（整份解析失败）、恢复后回 4 台；② ⇒ 凭据变 `***`、三段完整、233 字符（远低于 800）、`s3cret`/`abc123` 在响应里搜不到 |
 | 9 | 收尾三件套（`AGENTS.md` 10 条④）：本文件补记实测发现 + 每条三格销号 → 池子行改 `已交付`（**ID 保留**） |
 
 **C99 / C100**：⛔ **未定案**（各自那个决定没拍），验收格保持 `—`。
