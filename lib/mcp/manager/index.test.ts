@@ -6,8 +6,12 @@
 // 定时器同样注入（`schedule`）—— 否则测退避要真等 30 秒。
 // ============================================================
 
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { McpServerConfig } from "../config";
+import { appendMcpEvent, readMcpEvents } from "../event-log";
 import {
   backoffDelay,
   createMcpManager,
@@ -974,15 +978,20 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     }
   });
 
-  it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许再发事件**", async () => {
+  it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许写进事件流水**（真文件）", async () => {
     // 真实时序：`/reload`（或改 mcp.json）⇒ `resetMcpHost()` ⇒ 旧宿主 dispose；
     // 与此同时它还有一次连接在飞。那次连接失败后如果照旧 emit，就会写进**新宿主的**事件流水。
-    const events: Array<{ kind: string; server: string }> = [];
+    // ⚠️ 判据写在**文件**上（不是"内存里没收到回调"）：流水是唯一会被下一个人看见的东西。
+    const filePath = join(
+      mkdtempSync(join(tmpdir(), "statve-c95-guard-")),
+      "mcp-events.jsonl",
+    );
     const connector = createConnector();
     const manager = createMcpManager({
       servers: [server("a")],
       connect: connector.connect,
-      onEvent: (event) => events.push(event),
+      // 这里就是生产里 `runtime` 的装配方式：收到事件 → 落盘
+      onEvent: (event) => appendMcpEvent({ filePath, event }),
     });
 
     const gate = deferred();
@@ -995,7 +1004,8 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     connector.openGate();
     await flush();
 
-    expect(events.filter((event) => event.kind === "failed")).toHaveLength(0);
+    const lines = readMcpEvents({ filePath });
+    expect(lines.filter((event) => event.kind === "failed")).toHaveLength(0);
   });
 
   it("宿主已重载：说清「宿主重载了」，不许报成「没有这一台」（P0-2 同款）", async () => {
