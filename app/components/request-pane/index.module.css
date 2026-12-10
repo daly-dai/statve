@@ -319,6 +319,105 @@
   word-break: break-word;
 }
 
+/* ---------- 提示词长块的条目化（C98） ---------- */
+/* 名称列 + 悬挂缩进：描述折行后停在描述列里，不会伪装成"下一条"。
+   行间细线只是次要提示 —— 分界靠结构（同条目化原型 v2）。 */
+/* ⚠️ 不做框内滚动（2026-12-10 用户实测反馈：滚动着就卡住）。
+   嵌套滚动区会先吃掉滚轮、滚到底才轮到页面 —— 手感像"卡死"，而且这一屏本来就
+   有「收起」可以关掉整块。所以长块展开后直接随页面滚，只保留条目化与筛选。 */
+.entries {
+  margin-top: 7px;
+  border-top: 1px solid var(--line-soft);
+}
+
+/* 框内筛选：跟着块走，不吸顶（没有内层滚动区，吸顶只会压住正文） */
+.entriesTools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.entriesFilter {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--recorder);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.entriesFilter::placeholder {
+  color: var(--ink-faint);
+}
+
+.entriesCount {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.entryList {
+  padding: 4px 0 6px;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  gap: 12px;
+  padding: 6px;
+  margin: 0 -6px;
+  border-radius: 4px;
+}
+
+.entry + .entry,
+.entryPlain + .entry,
+.entry + .entryPlain {
+  border-top: 1px solid var(--line-soft);
+}
+
+.entry:hover {
+  background: var(--feed-hover);
+}
+
+.entryName {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.entryDesc {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #2b2f36;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.entryPlain {
+  margin: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  color: #2b2f36;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.entryGap {
+  height: 10px;
+}
+
 /* ---------- 工具 ---------- */
 .tools {
   list-style: none;
@@ -501,17 +600,50 @@
 }
 
 /* ---------- 技能 / 记忆 ---------- */
-.resources {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-  margin-top: 12px;
-}
-
+/* C98：技能按「进不进提示词」分两组 chip —— 名字不再 join 成一串 */
 .resTitle {
-  margin: 0 0 4px;
+  margin: 12px 0 6px;
   font-size: 12.5px;
   font-weight: 600;
+}
+
+/* 标题右边的读数（"30 个 · 在系统提示词的清单里"）：是注释，不是标题 */
+.resCount {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--recorder);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+/* 只许手动：虚线边 + 浅字（"不生效"的视觉语汇，和禁用态同族） */
+.chip[data-manual] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-faint);
+}
+
+.divider {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  margin: 16px 0 10px;
 }
 
 .resText {
@@ -548,10 +680,6 @@
 
   .headActions {
     margin-left: 0;
-  }
-
-  .resources {
-    grid-template-columns: 1fr;
   }
 
   .server {
