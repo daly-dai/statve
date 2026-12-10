@@ -10,6 +10,7 @@
 // 从过程组里拿出来了 —— 否则过程组要同时管折叠状态和四种渲染。
 // ============================================================
 
+import { Markdown } from "../../markdown";
 import { SkillCard } from "../skill-card";
 import { ReasoningRow } from "./reasoning-row";
 import { ToolRow } from "./tool-row";
@@ -33,7 +34,14 @@ export function StepView({
     return <ReasoningRow step={step} running={running} />;
   }
   if (step.kind === "text") {
-    return <p className={styles.processText}>{step.text}</p>;
+    // 中途叙述走 Markdown（C97）：模型会在这里写整段分析（标题 / 列表 / 表格），
+    // 用 `<p>` 原样输出等于把结构标记当字面量。字号由 CSS 压在 13px —— 它是过程，
+    // 不是第二个回答区（15px 留给最终回答）。
+    return (
+      <div className={styles.processText}>
+        <Markdown>{step.text}</Markdown>
+      </div>
+    );
   }
   if (step.note === "skill" && step.name !== undefined) {
     return <SkillCard name={step.name} payload={step.text} />;

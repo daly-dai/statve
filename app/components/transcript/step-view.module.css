@@ -5,13 +5,41 @@
    中途叙述（正文段落）与非对话记录的一行标签。
    ============================================================ */
 
-/* 中途叙述：进过程，但按正文字号读（不压成 24px 行） */
+/* 中途叙述：进过程，但按正文字号读（不压成 24px 行）。
+   C97 起内容走 `<Markdown>`，字号靠下面的 :global 覆盖收回 13px ——
+   与 2026-11-19 思考行的做法同一个判据：过程不是第二个回答区。 */
 .processText {
   margin: 6px 0;
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.7;
   color: var(--ink);
+}
+
+/* ⚠️ 必须显式压住 `.markdown-body` 的 15px（同 reasoning-row 的理由） */
+.processText :global(.markdown-body) {
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 标题只加粗不放大：14px 的 h2 会让过程看起来像另一个回答区 */
+.processText :global(.markdown-body h1),
+.processText :global(.markdown-body h2),
+.processText :global(.markdown-body h3),
+.processText :global(.markdown-body h4) {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 1.1em 0 0.35em;
+}
+
+/* 表格让一档：`.markdown-body` 默认 14px，放进 13px 正文里会比正文还大 */
+.processText :global(.markdown-body table) {
+  font-size: 12.5px;
+}
+
+/* 代码块同理（默认 12.5px 是相对 15px 正文定的，这里再让一档） */
+.processText :global(.markdown-body pre code) {
+  font-size: 12px;
 }
 
 /* 非对话记录（压缩 / 技能注入）的一行标签 */
