@@ -308,6 +308,8 @@
 
 | C96 | **轨迹 tab 慢：串行 N+1 全量拉取 + 全量事件传输** —— 每个 run 一次 HTTP 且**顺序 await**；每次请求把整份 JSONL 解成 entries 传前端（其中 98% 是 `message_update` / `reasoning_update` 增量）；`live` 时每 2s 整份重取；`TraceViewer` 一次 `map` 全部记录、无虚拟列表 | 2026-12-09 用户原话：「现在的轨迹就算是 很少的对话 也要渲染好久」。当天实测一个 6 run 的会话：**4.87MB / 14,552 条事件**（7,476 `message_update` + 6,816 `reasoning_update`，解析 116ms），而折叠后只有约百条记录 ⇒ 传了 **~99% 的中间态**。三处代码：`app/lib/use-traces.ts:60-75` 串行 fetch、`app/api/traces/[runId]/route.ts:68` 全量 `readTrace`、`app/components/trace-viewer/index.tsx:99` 全量 `map`。对照：同一会话的 `session.jsonl` 只有 **0.16MB / 62 条消息**（C87 的成本基线） | — | — | 未开始 |
 
+| C97 | **过程里的中途叙述改走 Markdown**：模型在工具调用之前写下的正文（如「分析完再提问」那一整段）现在按纯文本输出 —— `**`、`##`、表格管道符全是字面量，换行还被折叠；改为走 `<Markdown>`，字号仍 13px、标题只加粗不放大、表格压到 12.5px（**只修渲染，不改「算过程还是算回答」**） | 2026-12-09 现场：sdesign 会话第 14 条助手消息 = `reasoning 3,144` + **`text 1,964`** + `ask_user_question`，整段被判 `kind:"text"`、由 `step-view.tsx:35` 的 `<p>` 原样输出；用户原话「为什么这段内容没有进行md的渲染」。切法依据见 C57（`chat-surface-dsh-alignment.md:441`：最后一个非文本块之后才是回答），先例是思考行（`reasoning-row.module.css:76-91` 已用 CSS 把 `.markdown-body` 压回过程字号） | `doc/plan/c97-process-markdown.md`（需求 / 依据 / 设计 / 验收 已齐） | 见该文件 四 | 已交付 |
+
 #### 7.3.4 项目级事项（不属于任何功能/优化）
 
 | # | 做什么 | 依据 | 详细设计 | 验收（怎么算做完） | 状态 |
