@@ -38,6 +38,15 @@ const HANDSHAKE_ERROR_FIXTURE = join(
   "fixture-handshake-error.mjs",
 );
 
+/**
+ * 「连着但不再响应」的夹具（C94 用过的那个）：`tools/call` 永不回。
+ * C99 ① 用它验证"取消真的能打断一次在飞的真实调用"（不是只打断我们自己的 Promise）。
+ */
+const STALL_FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixture-stall-server.mjs",
+);
+
 function fixtureConfig(
   overrides: Partial<McpStdioConfig> = {},
 ): McpStdioConfig {
@@ -265,6 +274,30 @@ describe("createStdioConnection —— 起真进程", () => {
     },
     20_000,
   );
+
+  it("C99 ①：真进程 + 真 SDK —— 调用中途取消会立刻回来（不等 60s）", async () => {
+    // 为什么这条必须用真进程：单元测试只能证明"我们不再等"，证明不了
+    // **信号真的传到了 SDK**（传丢了的话，远端那次调用会一直挂着）。
+    const connection = await createStdioConnection(
+      fixtureConfig({ args: [STALL_FIXTURE] }),
+      { connectTimeoutMs: 5_000 },
+    );
+    try {
+      const controller = new AbortController();
+      const startedAt = Date.now();
+      const pending = connection.callTool(
+        "echo",
+        { text: "x" },
+        { signal: controller.signal },
+      );
+      setTimeout(() => controller.abort(), 100);
+
+      await expect(pending).rejects.toThrow(); // SDK 抛 AbortError
+      expect(Date.now() - startedAt).toBeLessThan(2_000); // 不是 60s 的调用上限
+    } finally {
+      await connection.close();
+    }
+  });
 
   it("C94：失败文本三段 —— 卡在哪一步 + 试的那条命令 + 原始原因", async () => {
     // 为什么第 ② 段必须存在：`npx` 起不来时 `ENOENT` 表示"npx 不在 PATH"，
