@@ -298,6 +298,9 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
    * 否则 3 个并发请求会起 3 个进程。
    */
   function ensureConnected(runtime: Runtime): Promise<void> {
+    // ⚠️ C99 ⑤：dispose 之后**不许再起进程**。排队者（slotWaiters）被唤醒时也会回到这里，
+    // 没有这道判断就会在"宿主已经关了"之后又 spawn 一次（用例 `⑤` 先跑红证实过）。
+    if (disposed) return Promise.resolve();
     if (runtime.connecting) return runtime.connecting;
     if (runtime.state !== "idle" && runtime.state !== "backoff") {
       return Promise.resolve();
@@ -563,6 +566,9 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       await closeQuietly(connection);
     }
     runtimes.clear();
+    // ⚠️ C99 ⑤：排队的等待者必须一起清掉 —— 否则下一次 `releaseSlot` 会把它们唤醒，
+    // 而唤醒后的 ensureConnected 曾经会再 spawn 一次（见 ensureConnected 开头的守卫）。
+    slotWaiters.length = 0;
   }
 
   return {

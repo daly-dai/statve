@@ -978,6 +978,38 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     }
   });
 
+  it("C99 ⑤：dispose 时**排队**的那一台，之后还会不会偷偷 spawn？（证实/证伪审计那条「关掉后还能再 spawn」）", async () => {
+    // 机制：并发闸门是 maxParallelConnects + slotWaiters 队列。dispose 只清 runtimes，
+    // **不清 slotWaiters**；而被唤醒的排队者会走完 ensureConnected → connectOnce → 真的 spawn。
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a"), server("b")],
+      connect: connector.connect,
+      maxParallelConnects: 1, // 只留一个槽 ⇒ 第二台排进 slotWaiters
+    });
+
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next([tool("t1")]);
+    connector.next([tool("t2")]);
+
+    void manager.forceConnect("a", { timeoutMs: 50 }).catch(() => undefined);
+    void manager.forceConnect("b", { timeoutMs: 50 }).catch(() => undefined);
+    await flush();
+
+    const spawnsBeforeDispose = connector.connectCalls.length; // 只有拿到槽的那台真的起了
+    expect(spawnsBeforeDispose).toBe(1);
+
+    await manager.dispose();
+
+    gate.resolve();
+    connector.openGate();
+    await flush();
+
+    // 红 = 排队那台在 dispose 之后被唤醒、又起了进程（审计成立）
+    expect(connector.connectCalls.length).toBe(spawnsBeforeDispose);
+  });
+
   it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许写进事件流水**（真文件）", async () => {
     // 真实时序：`/reload`（或改 mcp.json）⇒ `resetMcpHost()` ⇒ 旧宿主 dispose；
     // 与此同时它还有一次连接在飞。那次连接失败后如果照旧 emit，就会写进**新宿主的**事件流水。
