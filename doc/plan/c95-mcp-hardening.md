@@ -69,9 +69,11 @@
 
 - **✅ 已证实为真缺陷（2026-12-10 复核，非误报）**：超时那条路**有**清理 —— `connectWithTimeout` 的第三个参数就是清理回调，里面 `await killProcessTree(transport.pid)`（`stdio/index.ts:150-159`，注释还专门写着"否则宿主上会留一个起来了但没人管的孤儿进程"）；而 **`catch` 那条只 `client.close()`、没有 `killProcessTree`**（`:161-175`，注释写着"握手失败也要把进程收干净"，**但代码没收到**）。⇒ "握手报错留孤儿"成立。
 - **⚠️ 判据要改（原方案错了）**：本文件初稿写"注入假 `killTree` 计数"。但 `killProcessTree` 是**模块内直接调用的导出函数，现在没有任何能塞替身进去的边界**（seam = 能让测试塞进替身的那个边界）。**硬造一个只为测试存在的注入点，正是 `AGENTS.md` §10.8 判过的那种"一个 adapter = 假设的 seam"** —— 为了测试给产品加一层没有真实消费者的抽象，不划算。
-- **改判据**：同文件已有的 `killProcessTree` 用例**就是走真进程**的，④ 同理 —— 用现成的 `fixture-bad-server.mjs` 跑一次真握手失败，**断言那个子进程 pid 已消失**（`win32` 判据；非 win32 用 `it.skipIf` 跳过，与 `stdio/index.test.ts:132/303` 同形）。
-- **落点**：`lib/mcp/manager/stdio/index.ts` 的 `catch`（`:161`）里补一次 `killProcessTree(transport.pid)`，与超时路径共用同一个收尾。
-- **量级**：很小（一行收尾 + 一条真进程用例）。
+- **改判据（实现时又改了一次，原因见下）**：同文件已有的 `killProcessTree` 用例**就是走真进程**的，④ 同理。但**现成夹具都不对这个场景**：`fixture-bad-server.mjs` 的 `initialize` 是**正常回**的（它只在 `tools/call` 返回畸形结果），`fixture-stall-server.mjs` 走的是**超时**那条（本来就有清理）⇒ 新造 `fixture-handshake-error.mjs`：**起得来 + 先 spawn 一个孙进程 + 对 `initialize` 回 JSON-RPC error**。
+- **断言看孙进程、不看直接子进程**：官方 `close()` 会对直接子进程 `SIGTERM`/`SIGKILL`（`stdio.mjs:181-205`）—— 修不修它都会死，那种断言**在修之前也是绿的**，测不出这个 bug；而 `npx` 链漏的正是**后代**。孙进程 pid 从**失败文本第三段**（server stderr）里取，走真实管道（11.5 ② 夹具纪律）。
+- **⚠️ 落点（初稿写的"补一行 `killProcessTree`"是错的，已实测）**：握手**报错**时官方 `Client` 会先在 `_legacyHandshake` 的 catch 里 `this.close()`、再把错误抛出来（`client/dist/public-*.mjs:2998-3000`），而 `close()` 第一步就把 `_process` 置空 ⇒ 到我们的 `catch` 时 `transport.pid` 已是 `null`，`killProcessTree(null)` 直接 `return false`。**按初稿修（catch 里补一行）当场被新用例打红** —— 用例救了一次假修复。
+- **真落点**：新增 `PidRememberingTransport extends StdioClientTransport`，在 `start()` 落定（子进程已 spawn）时把 pid 抄进 `lastPid`；`catch` 与 `connectWithTimeout` 的超时回调都改用 `killProcessTree(transport.lastPid)`。
+- **量级（改判）**：**小**（一个 12 行子类 + 两处调用 + 一条真进程用例 + 一个夹具），不是初稿的"很小，一行" —— 初稿漏了"**SDK 会抢在失败前关掉传输层**"这条事实。
 
 #### ⑥ 重名 server 静默丢一台
 
@@ -145,6 +147,17 @@
 - 挪出理由：**开发机是 Windows**（`win32`），POSIX 那条路**写完无法自证** —— 而 `AGENTS.md` 第 0 条的判据是"别人能跑通"，一条不能验收的修复等于一条新债。
 - 归期：随跨平台阶段（与 C26 交互式 TTY、C2 沙箱同一批，都撞 `taskkill` 这个假设）。
 
+### 3.4 施工顺序与销号（**本项自己带** —— 迭代退役后，进度与终态归详案）
+
+| 刀 | 做什么 | 状态 |
+|---|---|---|
+| ① | 四条各写一条红用例（不改实现） | ④ **✅ 已红**（孙进程存活，修前实测）· ⑥ 造不出输入 ⇒ **豁免**（JSON 层已合并）· ⑦ 出口是 **3 个** ⇒ 已据此改设计 · ⑨ 泄漏点已定位（`manager:357` 的 catch 缺 `disposed` 判断），红用例随落地一起写 |
+| ② | ④ + ⑥ | ④ **✅ 已修复**（`PidRememberingTransport` 记 pid + 真进程用例绿；初稿的一行修法被打红）· ⑥ 待（代码 0 行，两处文档） |
+| ③ | ⑦ sanitizer + 两处赋值点接线 | 待 |
+| ④ | ⑨ 落地（写侧 `onEvent` / 存侧 `mcp-events.jsonl` / 看侧路由 + 轨迹页一节） | 待；**看侧先出 `workspace/prototype-*.html`，用户点头后才动 `app/`**（11.8 硬规则） |
+| ⑤ | 双轴 code-review + 全量闸门 | 待（基线 **1294 通过 / 2 平台跳过**） |
+| ⑥ | 沉淀 + commit（本文件补记实测 / 池子改 `已交付` / W50 过程日志带 hash） | 待 |
+
 ## 四、原状态格原文存档
 
 > 按 `AGENTS.md` 10 条②的骨架第 ③ 段，把搬走的状态位原文留在文件里（池子里已改窄）。
@@ -170,7 +183,7 @@
 | # | 判据 |
 |---|---|
 | 1 | 四条**每条有销号格**（通过 / 误报 / 不可达 / 已修复+commit hash），零 `—` |
-| 2 | ④ 有**真进程用例**：`fixture-bad-server.mjs` 跑一次握手报错 → 断言子进程 pid 消失（`win32` 判据，非 win32 `it.skipIf` 跳过）。**不许为测试新造注入点**（§10.8"假设的 seam"） |
+| 2 | ④ 有**真进程用例**：`fixture-handshake-error.mjs`（起得来 + 有孙进程 + 握手报错）→ 断言**孙进程** pid 消失（`win32` 判据，非 win32 `it.skipIf` 跳过）。**不许为测试新造注入点**（§10.8"假设的 seam"）；**断言不许看直接子进程**（官方 `close()` 会杀它，修不修都绿）。**红 → 修 → 绿要留证据**（本项已留：初稿修法被打红 → 改 `PidRememberingTransport` 才绿） |
 | 3 | ⑥ 按收缩后的形态交付：**代码 0 行**，改为「已知限制」写进本文件 + `doc/使用-MCP接入.md` + 护栏转给 C92；验收格如实写 `审计原描述的入口不可达（JSON.parse 层已合并）` |
 | 4 | ⑦ 洗在**产生点**（`manager/index.ts:359` / `:373` 两处赋值），一处 sanitizer 管住 **3 个模型出口 + 事件 detail + 落盘行**；三个出口各有一条用例（第 3 个 = `callTool` 未 ready 那条，最常被漏）；脱敏输入串**注明真实来源**（11.5 ②） |
 | 5 | ⑨ 三处齐：写侧接上 / `<数据根>/mcp-events.jsonl` 落盘（含滚动上限）/ 轨迹页「服务活动」一节；**用例走真路径**（stall 夹具 + `dispose()` 后让它失败 ⇒ 文件里没有那行 `failed`），不是人为 emit |

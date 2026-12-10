@@ -29,6 +29,15 @@ const BAD_FIXTURE = join(
   "fixture-bad-server.mjs",
 );
 
+/**
+ * 「起得来 + 有孙进程 + 握手报错」的夹具（C95 ④）—— 为什么必须另造一个见它自己的文件头：
+ * 另外两个夹具分别走「握手成功」和「握手超时」，**都不是** ④ 要修的那条路。
+ */
+const HANDSHAKE_ERROR_FIXTURE = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "fixture-handshake-error.mjs",
+);
+
 function fixtureConfig(
   overrides: Partial<McpStdioConfig> = {},
 ): McpStdioConfig {
@@ -212,6 +221,50 @@ describe("createStdioConnection —— 起真进程", () => {
       /连不上 MCP server「fixture」[\s\S]*(ENOENT|not found|spawn)/i,
     );
   });
+
+  /**
+   * C95 ④：**握手报错**那条路也要把进程树收干净。
+   *
+   * 为什么断言看**孙进程**、不看直接子进程：官方 `close()` 会对直接子进程发 SIGTERM/SIGKILL
+   * （`stdio.mjs:181-205`）—— 修不修它都会死 ⇒ 那种断言在修之前也是绿的，测不出这个 bug。
+   * 而 `npx` 起 server 是四层链，漏的正是**后代**。
+   * 孙进程 pid 从**失败文本第三段**（server stderr）里取：走的是真实管道（11.5 ② 夹具纪律）。
+   */
+  it.skipIf(platform !== "win32")(
+    "④ 握手报错 ⇒ 孙进程不能留成孤儿（杀进程树要走到后代）",
+    async () => {
+      let error: Error | undefined;
+      try {
+        await createStdioConnection(
+          fixtureConfig({ args: [HANDSHAKE_ERROR_FIXTURE] }),
+        );
+      } catch (reason) {
+        error = reason as Error;
+      }
+
+      expect(error?.message).toContain("卡在：握手");
+      const match = error?.message.match(/grandchild=(\d+)/);
+      expect(match).toBeTruthy();
+      const grandchildPid = Number(match?.[1]);
+      expect(grandchildPid).toBeGreaterThan(0);
+
+      // 修好之后：杀树到得了后代 ⇒ 这个 pid 已经不在了（`process.kill(pid, 0)` 抛错）
+      const alive = (() => {
+        try {
+          process.kill(grandchildPid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+
+      // 红的时候（还没修）它确实还活着 —— 别把孤儿留给本机
+      if (alive) await killProcessTree(grandchildPid);
+
+      expect(alive).toBe(false);
+    },
+    20_000,
+  );
 
   it("C94：失败文本三段 —— 卡在哪一步 + 试的那条命令 + 原始原因", async () => {
     // 为什么第 ② 段必须存在：`npx` 起不来时 `ENOENT` 表示"npx 不在 PATH"，

@@ -47,6 +47,26 @@ const CLIENT_INFO_HANDSHAKE_TIMEOUT_MS = 60_000;
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * 记住子进程 pid 的传输层 —— **只为了在握手失败后还能杀到进程树**。
+ *
+ * 为什么必须自己记（C95 ④，2026-12-10 实测）：握手**报错**时，官方 `Client` 会先在
+ * `_legacyHandshake` 的 catch 里 `this.close()`、再把错误抛出来（`public-*.mjs:2998-3000`）。
+ * 那次 `close()` 第一步就把传输层的 `_process` 置空 ⇒ 等我们接住错误，
+ * `transport.pid` 已经是 `null`，`killProcessTree(null)` 直接 `return false`
+ * —— **"在 catch 里补一行 killProcessTree" 这个修法等于没修**（用例当场抓住，见 `index.test.ts` 的 ④）。
+ * 而那次 `close()` 只杀**直接子进程**，后代（`npx` 链）留成孤儿 —— 这正是 ④ 要修的东西。
+ * ⇒ 在 `start()` 落定（子进程已 spawn）时把 pid 抄一份，之后任何时刻都能杀树。
+ */
+class PidRememberingTransport extends StdioClientTransport {
+  lastPid: number | null = null;
+
+  override async start(): Promise<void> {
+    await super.start();
+    this.lastPid = this.pid;
+  }
+}
+
 /** 握手带超时（超时后由调用方负责把进程收干净） */
 async function connectWithTimeout(
   attempt: Promise<void>,
@@ -100,7 +120,7 @@ export async function createStdioConnection(
   server: McpStdioConfig,
   options: { connectTimeoutMs?: number } = {},
 ): Promise<McpConnection> {
-  const transport = new StdioClientTransport({
+  const transport = new PidRememberingTransport({
     command: server.command,
     args: server.args,
     // ⚠️ 合并而不是覆盖：官方默认只继承一份**安全白名单**（含 PATH / PATHEXT），
@@ -154,12 +174,15 @@ export async function createStdioConnection(
       async () => {
         // 超时的这一刻 connect 仍悬着，拿不到 connection 句柄 ⇒ 只能靠 pid 收进程树，
         // 否则宿主上会留一个"起来了但没人管"的孤儿进程。
-        await killProcessTree(transport.pid);
+        await killProcessTree(transport.lastPid);
         await client.close().catch(() => undefined);
       },
     );
   } catch (error) {
-    // 握手失败也要把进程收干净，否则会留孤儿
+    // 握手失败也要把进程树收干净，否则会留孤儿。
+    // ⚠️ 用 `lastPid`、不是 `transport.pid`：走到这里时官方 Client 已经 `close()` 过一次
+    // （它把 `_process` 置空），`transport.pid` 已是 `null` —— 原因见 `PidRememberingTransport`。
+    await killProcessTree(transport.lastPid);
     await client.close().catch(() => undefined);
     // 优先用传输层报的**具体**原因（ENOENT 之类），退回到 connect 的错误。
     // 阶段判断：传输层报错 = 进程都没起来（ENOENT / EACCES）；否则就是握手没成。
