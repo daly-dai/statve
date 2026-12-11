@@ -275,6 +275,60 @@ describe("createStdioConnection —— 起真进程", () => {
     20_000,
   );
 
+  /**
+   * 「stderr 混着 GBK + UTF-8，然后握手报错」的夹具（C101）——
+   * 别的夹具往 stderr 写的是 ASCII，**解错了也看不出来**，测不出这个 bug。
+   */
+  const GBK_STDERR_FIXTURE = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "fixture-gbk-stderr.mjs",
+  );
+
+  /**
+   * C101：stderr 尾巴必须**按真编码**解。
+   *
+   * 病根不在显示层：`setEncoding("utf8")` 把字节变字符串的那一刻，解不出来的
+   * 字节就变成 `�` 且**原始字节没留副本** —— 所以修的地方是读取点。
+   */
+  describe("C101 —— stderr 尾巴的编码", () => {
+    it("GBK 行与 UTF-8 行混在同一个尾巴里 ⇒ 都解成人话", async () => {
+      let error: Error | undefined;
+      try {
+        await createStdioConnection(
+          fixtureConfig({ args: [GBK_STDERR_FIXTURE] }),
+        );
+      } catch (reason) {
+        error = reason as Error;
+      }
+
+      expect(error?.message).toContain("卡在：握手");
+      // GBK 那行（真·cmd 的报错原文）—— 修之前这里是 `²»ÊÇÄÚ²¿…`
+      expect(error?.message).toContain("不是内部或外部命令");
+      // 同一尾巴里 UTF-8 那行也不能被误判
+      expect(error?.message).toContain("连不上（这行是 UTF-8）");
+    });
+
+    it("原始字节超 8000 ⇒ 丢掉半截头行、尾部标记保留", async () => {
+      let error: Error | undefined;
+      try {
+        await createStdioConnection(
+          fixtureConfig({ args: [GBK_STDERR_FIXTURE, "--flood"] }),
+        );
+      } catch (reason) {
+        error = reason as Error;
+      }
+
+      const tail = error?.message.split("--- server stderr ---")[1] ?? "";
+      expect(tail).toContain("TAIL-MARK");
+      // 首行落在 8000 字节窗口之外 ⇒ 不该出现
+      expect(tail).not.toContain("FIRST-LINE-MARK");
+      // 窗口起点必然落在某行中间；丢掉这半截之后，第一行必须是整 80 个 x。
+      // 旧实现（按 2000 **字符**截）在这里只给出 45 个 x —— 红过，见详案 4.2④。
+      const firstLine = tail.trim().split("\n")[0] ?? "";
+      expect(firstLine).toBe("x".repeat(80));
+    });
+  });
+
   it("C99 ①：真进程 + 真 SDK —— 调用中途取消会立刻回来（不等 60s）", async () => {
     // 为什么这条必须用真进程：单元测试只能证明"我们不再等"，证明不了
     // **信号真的传到了 SDK**（传丢了的话，远端那次调用会一直挂着）。

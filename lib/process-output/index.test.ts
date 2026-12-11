@@ -7,8 +7,13 @@
 // 模式的跨块拼接 + 两个实例状态隔离。
 // ============================================================
 
-import { describe, expect, it } from "vitest";
-import { createOutputDecoder, readPwshErrors, stripPwshClixml } from "./index";
+import { describe, expect, it, vi } from "vitest";
+import {
+  createOutputDecoder,
+  decodeUntrustedOutput,
+  readPwshErrors,
+  stripPwshClixml,
+} from "./index";
 import {
   REAL_PWSH_ERROR_ENTRY,
   REAL_PWSH_MESSAGE,
@@ -134,5 +139,81 @@ describe("stripPwshClixml —— 从输出里摘掉机器话（正文原样留�
     expect(stripped.indexOf("前面的正文")).toBeLessThan(
       stripped.indexOf("后面的正文"),
     );
+  });
+});
+
+// ============================================================
+// decodeUntrustedOutput —— 第三方输出的兜底解码（C101）
+// ============================================================
+// 为什么需要它：bash 那条路有"统一输出端"（chcp 65001），接收端敢固定 UTF-8；
+// 而 MCP server 是**第三方命令**，输出端不归我们管 —— 中文 Windows 上
+// `cmd.exe` / 原生 exe 说的是 GBK。接收端只能在这两种里挑一个。
+//
+// 下面的字节都**不是**手编的：`[0xb2,0xbb,…]` 是「不是内部或外部命令」的
+// 真·GBK 字节（.NET Encoding 936 生成，再用 TextDecoder("gbk") 反验过）；
+// GBK_YI_BU 那条在本文件上面已经用过（"异步"）。
+
+/** 真·cmd 的报错原文（GBK） */
+const CMD_NOT_FOUND_GBK = Buffer.from([
+  0xb2, 0xbb, 0xca, 0xc7, 0xc4, 0xda, 0xb2, 0xbf, 0xbb, 0xf2, 0xcd, 0xe2, 0xb2,
+  0xbf, 0xc3, 0xfc, 0xc1, 0xee,
+]);
+
+describe("decodeUntrustedOutput —— 不知道编码时的兜底解码", () => {
+  it("GBK 字节 ⇒ 人话（这条就是 C101 的病根）", () => {
+    expect(decodeUntrustedOutput(CMD_NOT_FOUND_GBK)).toBe("不是内部或外部命令");
+  });
+
+  it("UTF-8 字节 ⇒ 原样（多数 node / python 的 MCP server 走这条）", () => {
+    expect(
+      decodeUntrustedOutput(Buffer.from("连不上，端口被占\n", "utf8")),
+    ).toBe("连不上，端口被占\n");
+  });
+
+  it("同一个尾巴里混着两种编码 ⇒ 逐行各判各的，两行都对", () => {
+    // 真实场景：npx 包装器说 GBK，它拉起的 node server 说 UTF-8
+    const mixed = Buffer.concat([
+      CMD_NOT_FOUND_GBK,
+      Buffer.from("\n", "ascii"),
+      Buffer.from("node 说：连不上\n", "utf8"),
+    ]);
+    expect(decodeUntrustedOutput(mixed)).toBe(
+      "不是内部或外部命令\nnode 说：连不上\n",
+    );
+  });
+
+  it("两种都不是（二进制垃圾）⇒ 不抛、不空（宁可乱码也不吞掉）", () => {
+    // ⚠️ 挑"垃圾字节"比想象中难，这条用例连错两次（都是 `decodeUntrustedOutput` 忠实地解对了）：
+    //   · `0x80` 在 GBK（CP936）里是**欧元符号 €**，合法；
+    //   · `0xFF` / `0xFE` 在 ICU 的 GBK 表里映射到**私用区字符**，也不抛。
+    // 真正两种都不合法的是 `0x81 0x20`：0x81 是 GBK 首字节，但 0x20 不在尾字节范围
+    // （0x40–0xFE）里；UTF-8 那边 0x81 是孤立的续字节，同样非法。
+    const garbage = Buffer.from([0x81, 0x20, 0x0a]);
+    const decoded = decodeUntrustedOutput(garbage);
+    expect(decoded).toContain("�");
+    expect(decoded.endsWith("\n")).toBe(true);
+  });
+
+  it("空输入 ⇒ 空串（别凭空造一行）", () => {
+    expect(decodeUntrustedOutput(Buffer.alloc(0))).toBe("");
+  });
+
+  it("gbk 解码器不可用（无 full-ICU）⇒ 优雅降级到宽松 UTF-8", () => {
+    // 不假设"每台机器都带 gbk"：构造它会抛 RangeError，此时退回今天的行为
+    const RealTextDecoder = globalThis.TextDecoder;
+    class NoGbkTextDecoder extends RealTextDecoder {
+      constructor(label?: string, options?: TextDecoderOptions) {
+        if (label === "gbk") throw new RangeError("没有 gbk 解码器");
+        super(label, options);
+      }
+    }
+    vi.stubGlobal("TextDecoder", NoGbkTextDecoder);
+    try {
+      const decoded = decodeUntrustedOutput(CMD_NOT_FOUND_GBK);
+      expect(decoded).toContain("�"); // 退回宽松 UTF-8：乱码回来了，但**没抛**
+      expect(decoded.length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

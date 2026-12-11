@@ -67,6 +67,76 @@ export function createOutputDecoder(encoding = "utf-8"): OutputDecoder {
 }
 
 // ============================================================
+// 第三方输出的兜底解码（C101）
+// ============================================================
+//
+// 上面的 `createOutputDecoder` 有个前提：**输出端统一**（bash-runner 用
+// `chcp 65001` 把 pwsh 的输出转成 UTF-8，接收端才敢固定 UTF-8 解）。
+//
+// 但有一类子进程我们**管不了输出端**：MCP server、python 执行器都是第三方命令。
+// 中文 Windows 上 `cmd.exe` / 原生 exe 说本地代码页（GBK），而 node / python
+// server 说 UTF-8 —— 同一个 stderr 尾巴里**经常混着两种**。
+//
+// 所以这里做的是"**挑**一个"而不是"猜一个"（猜 = 按字节频率打分，会产出
+// "看起来对了其实错了"的更坏情况）：每行只试两个候选（严格 UTF-8 / GBK），
+// 都不行就退回宽松 UTF-8（= 调用方今天的行为，**宁可乱码也不吞文本**）。
+//
+// ⚠️ 为什么按换行逐行判：GBK 的尾字节范围是 0x40–0xFE（不含 0x7F），
+// `0x0A` 不可能落在一个汉字中间；UTF-8 的多字节序列同理。⇒ 切行不会切坏字，
+// 而"混编码"只有逐行才救得回来。
+
+/** 换行符的字节 —— 逐行切分用（见上面"为什么按换行切"） */
+const NEWLINE = 0x0a;
+
+/**
+ * 把**不知道编码**的子进程输出解成人话。
+ *
+ * 顺序固定、每步只回答一个是非题：
+ *   ① 严格 UTF-8（`fatal: true` ⇒ 解不了就抛，用来"证明它不是 UTF-8"）
+ *   ② GBK（中文 Windows 的 `cmd.exe` / 原生 exe）
+ *   ③ 宽松 UTF-8（兜底：与今天行为一致，`�` 会回来，但文本不会消失）
+ */
+export function decodeUntrustedOutput(bytes: Buffer): string {
+  const lines: string[] = [];
+  let start = 0;
+  for (let index = 0; index <= bytes.length; index += 1) {
+    const atEnd = index === bytes.length;
+    if (!atEnd && bytes[index] !== NEWLINE) continue;
+    lines.push(decodeOneLine(bytes.subarray(start, index)));
+    start = index + 1;
+  }
+  return lines.join("\n");
+}
+
+/** 一行：严格 UTF-8 → GBK → 宽松 UTF-8（后两步都可能"解不出来"，所以用 `??`） */
+function decodeOneLine(bytes: Buffer): string {
+  return (
+    decodeStrictly(bytes, "utf-8") ??
+    decodeStrictly(bytes, "gbk") ??
+    decodeLeniently(bytes)
+  );
+}
+
+/**
+ * `fatal: true` ⇒ 解不了就抛错，返回 `null`。
+ *
+ * 两种"抛"都归到 `null`、都往下走：**不是这个编码** 与 **本机没有这个解码器**
+ * （无 full-ICU 的环境里 `new TextDecoder("gbk")` 抛 `RangeError`）。
+ */
+function decodeStrictly(bytes: Buffer, encoding: string): string | null {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** 宽松 UTF-8 永不抛错 —— 这是"不丢文本"的最后一道 */
+function decodeLeniently(bytes: Buffer): string {
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+// ============================================================
 // pwsh 的报错信封：CLIXML → 人话（C36 T2）
 // ============================================================
 //
