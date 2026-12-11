@@ -21,6 +21,7 @@ import {
 } from "@modelcontextprotocol/client/stdio";
 import type { McpStdioConfig } from "../../config";
 import type { ToolAnnotations } from "../../../tools/types";
+import { decodeUntrustedOutput } from "../../../process-output";
 import type { McpConnection, McpCallResult, RemoteTool } from "..";
 
 /**
@@ -31,6 +32,18 @@ const CLIENT_INFO = { name: "statve", version: "0.4.0" } as const;
 
 /** stderr 只留最后这么多字符（够看"为什么起不来"，又不至于把内存撑爆） */
 const STDERR_TAIL_LIMIT = 2_000;
+
+/**
+ * 原始**字节**留这么多（C101）。
+ *
+ * 为什么必须留字节而不是直接 `setEncoding("utf8")` 收字符串：解错的那一刻
+ * 原始字节就没副本了，事后想改按 GBK 解也做不到 —— 而 stderr 的来源**不定**：
+ * `cmd.exe` / 原生 exe 说本地代码页（中文 Windows = GBK），node / python server 说 UTF-8。
+ *
+ * 8000 够的依据：2000 字符在三种编码下最坏约 8000 字节（UTF-8 汉字 3B、GBK 2B、ASCII 1B），
+ * 所以"先按 8000 字节截、再按 2000 字符截"不会比现在少给。
+ */
+const STDERR_RAW_LIMIT = 8_000;
 
 /**
  * 握手（`initialize`）等多久算超时 —— **必须有**，因为"进程起来了但永远不说话"
@@ -314,23 +327,47 @@ function connectFailureText(input: {
 }
 
 /**
- * 收 stderr 的尾巴。挂在 `start()` 之前就能拿到流（官方文档明说：`get stderr`
- * 立刻返回一个 PassThrough，正是为了不丢启动早期的报错）。
+ * 收 stderr 的尾巴（只留**字节**，解码推迟到 `forError()`）。挂在 `start()` 之前
+ * 就能拿到流（官方文档明说：`get stderr` 立刻返回一个 PassThrough，正是为了不丢
+ * 启动早期的报错）。
+ *
+ * 为什么不在 `data` 里就解码（C101）：编码要等"这条尾巴是谁产生的"才知道，而
+ * 同一个尾巴里可能**混着两种**（`npx` 包装器说 GBK、它拉起的 node server 说 UTF-8）。
+ * ⇒ 收字节、逐行判编码，见 `decodeUntrustedOutput`。
  */
 function createStderrTail(transport: StdioClientTransport): {
   forError: () => string;
 } {
-  let text = "";
+  let raw = Buffer.alloc(0);
   // 官方类型给的是 `Stream`，实际是 PassThrough（可读可写）⇒ 当可读流用
   const stream = transport.stderr as Readable | null;
-  stream?.setEncoding("utf8");
   stream?.on("data", (chunk: unknown) => {
-    text = `${text}${String(chunk)}`.slice(-STDERR_TAIL_LIMIT);
+    const bytes = Buffer.isBuffer(chunk)
+      ? chunk
+      : Buffer.from(String(chunk), "utf8");
+    const merged = Buffer.concat([raw, bytes]);
+    raw = merged.subarray(-STDERR_RAW_LIMIT);
   });
   return {
-    forError: () =>
-      text.trim() ? `\n--- server stderr ---\n${text.trim()}` : "",
+    forError: () => {
+      const text = tailOfText(decodeUntrustedOutput(raw));
+      return text ? `\n--- server stderr ---\n${text}` : "";
+    },
   };
+}
+
+/**
+ * 留最后 `STDERR_TAIL_LIMIT` 个字符，且**从一条完整行的开头**开始。
+ *
+ * 为什么要丢半截头行：按字符截断时窗口起点大概率落在某行中间，那半行解出来是
+ * "假乱码"（比如半个汉字），比没有更误导 —— 读者会以为 server 真的说了那句鬼话。
+ */
+function tailOfText(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= STDERR_TAIL_LIMIT) return trimmed;
+  const cut = trimmed.slice(-STDERR_TAIL_LIMIT);
+  const newline = cut.indexOf("\n");
+  return newline >= 0 ? cut.slice(newline + 1) : cut;
 }
 
 /**
