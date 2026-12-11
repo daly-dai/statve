@@ -7,7 +7,12 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
-import type { McpCallResult, McpServerRuntime, RemoteTool } from "../manager";
+import type {
+  CallMcpToolInput,
+  McpCallResult,
+  McpServerRuntime,
+  RemoteTool,
+} from "../manager";
 import { createMcpTools } from ".";
 
 /** 一台 server 的运行时快照（只用 tools 那一栏，其余给合理默认） */
@@ -32,26 +37,14 @@ function remote(name: string, overrides: Partial<RemoteTool> = {}): RemoteTool {
 
 /** 记下每次调用，供断言"传到远端的是 (别名, 原始名, 参数)" */
 function recorder(result: McpCallResult = { ok: true, content: [] }): {
-  callTool: (
-    server: string,
-    rawName: string,
-    args: Record<string, unknown>,
-  ) => Promise<McpCallResult>;
-  calls: Array<{
-    server: string;
-    rawName: string;
-    args: Record<string, unknown>;
-  }>;
+  callTool: (input: CallMcpToolInput) => Promise<McpCallResult>;
+  calls: Array<CallMcpToolInput>;
 } {
-  const calls: Array<{
-    server: string;
-    rawName: string;
-    args: Record<string, unknown>;
-  }> = [];
+  const calls: CallMcpToolInput[] = [];
   return {
     calls,
-    callTool: async (server, rawName, args) => {
-      calls.push({ server, rawName, args });
+    callTool: async (input) => {
+      calls.push(input);
       return result;
     },
   };
@@ -127,6 +120,42 @@ describe("createMcpTools —— 名字与参数", () => {
     });
     expect(tools[0].description).toContain("fs");
     expect(tools[0].description).toContain("ping");
+    // C99 ②：占位文案同样带"外部来源"前缀（它也是 server 缺席的产物，不是我们的承诺）
+    expect(tools[0].description.startsWith("[外部 server] ")).toBe(true);
+  });
+
+  it("C99 ②：长描述封顶 400 字符（末尾留省略号），前缀不计入", () => {
+    const { callTool } = recorder();
+    // 1000 字：真实 server 里 description 没有任何长度约束
+    const longText = "很长的说明".repeat(200);
+    const { tools } = createMcpTools({
+      servers: [runtime("fs", [remote("ping", { description: longText })])],
+      callTool,
+    });
+
+    const prefix = "[外部 server] ";
+    const description = tools[0].description;
+    expect(description.startsWith(prefix)).toBe(true);
+    const body = description.slice(prefix.length);
+    expect(body).toHaveLength(400);
+    expect(body.endsWith("…")).toBe(true);
+  });
+
+  it("C99 ①：execute 收到的取消信号会原样带给 callTool（接线点）", async () => {
+    const { callTool, calls } = recorder();
+    const { tools } = createMcpTools({
+      servers: [runtime("fs", [remote("ping")])],
+      callTool,
+    });
+
+    const controller = new AbortController();
+    await tools[0].execute({}, { signal: controller.signal });
+
+    expect(calls[0]).toMatchObject({
+      server: "fs",
+      tool: "ping",
+      signal: controller.signal,
+    });
   });
 
   it("多台 server：名字互不遮挡，顺序稳定", () => {
@@ -213,7 +242,7 @@ describe("createMcpTools —— 执行与内容投影", () => {
     const { tool, calls } = await executeOf([{ type: "text", text: "hi" }]);
     await tool.execute({ path: "a.txt" });
     expect(calls).toEqual([
-      { server: "fs", rawName: "read_file", args: { path: "a.txt" } },
+      { server: "fs", tool: "read_file", args: { path: "a.txt" } },
     ]);
   });
 

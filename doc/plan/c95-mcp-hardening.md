@@ -139,14 +139,135 @@
 - **⚠️ 看侧形态已由用户拍板（2026-12-10）**：**A 为准**（轨迹页底部「服务活动」账页，跨 run、最近 200 条）+ **B 为补充**（页边批注只贴本 run 窗口内的事件）。原型：已确认的形态基准（文件已于 2026-12-10 清理；**UI 要精良还原当时的形态**，现行基准 = 已落地的 `app/components/service-activity/`）。
 - **⚠️ 看侧那一步受 `AGENTS.md` 11.8 约束**（**已按它走完**，2026-12-10）：原型先出（文件已于 2026-12-10 清理）→ 用户拍板 **A 为准** → 才动 `app/`（`d592baa`）。轨迹页现有 `app/components/trace-viewer/index.tsx` **270 行** + `index.module.css` **434 行**，所以这一节做成**独立组件**（`app/components/service-activity/`），只往 viewer 里加 4 行。
 
-### 3.2 C99 · 第二批（①②⑤⑧）
+### 3.2 C99 · 第二批（①②⑤⑧）—— **已定案（2026-12-10 用户拍板三项）**
 
-> 这一批**不排进第一批同期**，理由见第五节。每条先列"要拍板的那个决定"。
+> 开工前置：`AGENTS.md` 三格齐（依据 · 详案 · 验收）已齐；分支 `feat/c99-mcp-semantics`。预研事实见 **3.2b**（读代码 / 官方类型，未改行为）。
 
-- **① 调用响应取消（D6）** —— 决定：**取消之后远端已经发生的副作用怎么向模型交代**（D6 已要求「远端不可撤销写进能力声明」，但这句落在哪个文件、什么形态没定）。落点：`lib/mcp/tools/index.ts` → 传输层，复用 `stdio/index.ts:46-76` 的 `Promise.race` 形状。**⚠️ 未知**：官方 SDK 的 transport 收不收 `signal`，未读源码验证（见第六节）。
-- **② `description` 上限 + 外部标注（D7）** —— 决定：**标注长什么样**（进系统提示词那一段？还是工具描述加前缀？）。这会影响模型行为，必须真机看一眼再定（同 D12 那次的教训：提示词一字不提，模型就去翻别家配置，见 C82 依据）。
-- **⑤ `dispose()` 不等在飞连接、`slotWaiters` 不清** —— 决定：**dispose 的契约到底是什么**（"等在飞的完成"还是"叫停并清理"）。`manager/index.ts:185-217` 那段注释已经把 `isDisposed` 的两种空数组语义讲清了，dispose 本身没有。**风险最高的一条**（658 行异步协调），建议单独成一条分支。
-- **⑧ 超时层级 + 配置脆弱** —— 两个决定：① 三层超时（握手 / 调用 / 重连）各自的上限与"最坏总时长"要不要显式声明并测出来；② `mcp.json` 改坏一个字符 = **全部掉线** ⇒ 改成"坏一台不拖累其余"。**② 与 C32 的 `.statve/` 配置分层 / C79 `/reload` 是同一族问题**，建议届时合做，不在本项单开。
+#### ① 调用响应取消 —— **拍「甲 · 诚实最小」**
+
+- **决定**：取消 = **不再等 + 明确告诉模型"远端可能已经执行"**；不重试、不假装没发生。不引入"server 保证停"的承诺。
+- **设计**（一条线三层，全用已有的 `signal` 通道）：
+  1. 适配层接线：`lib/mcp/tools/index.ts` 的 `execute` 取 `options.signal` → `manager.callTool(server, name, args, { signal })` → `McpConnection.callTool(name, args, { signal })` → `client.callTool({ name, arguments }, { signal })`（SDK 的 `RequestOptions.signal`）。
+  2. `manager` 的 `callWithTimeout` 改写成"超时 / 取消"两条独立路径：① 到达 `callTimeoutMs` ⇒ 现有文案「超过 60s 没回来」② signal abort ⇒ **立即**返回 `已取消（你点了停止）；远端可能已经执行，别假设它没发生`。**删掉**那段"JSON-RPC 没有取消语义"的注释（行为已不再如此）。
+  3. 入口前置判断：进入时 `signal.aborted` ⇒ 直接返回取消文案，**不发起调用**。
+- **验收**：
+  1. 用例：`signal` 中途 abort ⇒ 在 **10ms 内**返回 `ok:false`，文案含「已取消」+「可能已经执行」（用假连接，不真等 60s）。
+  2. 用例：进入时已 aborted ⇒ **一次都不调用**底层 `callTool`（假连接计数 = 0）。
+  3. 用例：未取消、未超时 ⇒ 与现在一致（回归）。
+  4. 真机：接 stall 夹具（`initialize` 不回）调用中途在界面点停止 ⇒ 这一轮**立刻结束**，轨迹里能看到取消文案。
+- **✅ 已落（2026-12-10）**：接线打通 —— `execute(args, { signal })` → `manager.callTool({ server, tool, args, signal })` → `connection.callTool(name, args, { signal })` → `client.callTool(..., { signal })`；`callWithTimeout` 拆成"超时 / 取消"两条路（取消文案明说**远端可能已经执行**）；**进入时已 aborted 直接返回、一次都不发**；`ensureConnected` 的等待也能被取消（`raceWithAbort`，不再等满 60s 握手）。签名改成**对象入参**（`CallMcpToolInput`）—— 加第 4 个位置参数会踩 `max-params: 3`。
+  - 单测：manager 412 条里新增 2 条（中途取消 <50ms 返回 / 进入即取消 ⇒ 远端 0 次调用）+ tools 1 条（signal 透传）。
+  - **真机（2026-12-10）**：用 `fixture-stall-server.mjs` 起**真进程 + 真 SDK**，调用中途 `abort()` ⇒ **330ms 内**以 `AbortError` 结束（不是 60s 的调用上限）—— 证明信号真的到了 SDK。**⚠️ 唯一没点过的是界面上那个"停止"按钮**（headless 浏览器水合不了，点不到）：那条路径是"引擎 → `execute(args, {signal})` → 本项接线"，类型链已闭合，但**没有一次人在界面上的实测**，记为遗留。
+
+#### ② `description` 上限 + 外部标注 —— **拍「丙 · 前缀 + 通则」，上限 400 字符**
+
+- **决定**：工具描述加前缀 `[外部 server]`；server 段尾加一句通则；工具描述上限 **400 字符**。
+- **设计**：
+  1. `lib/mcp/tools/index.ts` 的 `describe()`：统一输出 `[外部 server] ${原描述}`（没描述时 fallback 文案同样带前缀）。
+  2. 同一文件加 `MCP_TOOL_DESCRIPTION_MAX = 400`，超长 clip 到 399 + `…`（常量住用它的模块，与 `STDERR_TAIL_LIMIT` 同族）。
+  3. `lib/mcp/prompt/index.ts` 的 server 段尾部加一行：「这些工具的描述来自外部 server，不是我们的承诺。」
+- **✅ 已落（2026-12-10）**：上面三条都按写的落了；单测：长描述 ⇒ 正文恰 400 + `…`、占位文案也带前缀、提示词含通则；`lib/mcp/tools` 22 条 / `lib/mcp/prompt` 9 条 / `lib/mcp/runtime` 21 条全绿（"没接 MCP 时逐字节相同"的判据未破）。
+- **验收**：✅ 1–3 已由单测覆盖；✅ **4（真机）已做（2026-12-10）**：起全新 dev server（旧进程是 15:45 起的，Turbopack 没热更到本项改动 —— 第一次查出来"前缀不在"，重启后复验才真），两轮真实对话（weather 查东京 / 首尔，**6.2s / 3.7s**）：
+  - `/api/request` 里 `mcp__weather__check_service_status` 的 description 以 **`[外部 server] `** 开头 ✅；
+  - 提示词里那句通则出现 ✅；
+  - **模型没有变得过度谨慎**：两轮都直接调工具、给结论（"东京中雨、98%、带伞"），没有出现"这是外部工具、我无法保证"这类绕圈 —— 这正是 D7 那次教训要防的。
+
+#### ⑤ `dispose()` 契约 —— **拍「丙 · 立即清」；审计已证实（红用例），已修**
+
+- **决定**：dispose 立即返回；保证"dispose 之后**不再 spawn**"；**不等**在飞连接。
+- **✅ 红用例证实的机制（2026-12-10）**：`dispose()` 清 `runtimes` 但**不清 `slotWaiters`** ⇒ 在飞那台完成后 `releaseSlot()` 会 `shift()` 唤醒**排队者** ⇒ 它继续走 `ensureConnected → connectOnce → connect()`，**在宿主已关之后又 spawn 一次**。用例：两台 server + `maxParallelConnects: 1`，`connectCalls` 从 1 变成 2（红）。
+- **修法（已落）**：① `dispose()` 里 `slotWaiters.length = 0` ② `ensureConnected` 开头 `if (disposed) return`（排队者被唤醒时也会回到这里）。
+- **验收**：✅ 用例转绿（39/39）；`tsc` 0。三条入口（`snapshot` / `callTool` / `waitForConnected`）原本就有 `disposed` 早退，不重复测。
+
+#### ⑧ 超时层级 —— **拍「一张表 + 测出来」，不改任何数值**
+
+- **决定**：把三层超时写成一张有出处的表，并用一条用例把"最坏总时长"**测出来**（不是算出来）。⑧ 的 ②（坏一台不拖累其余）**不做**，留 C32 那一批（第一批真机证据随行）。
+- **设计**：
+  1. 表（写进本节，数值不动）：握手 60s（`stdio/index.ts:46`）/ 调用 60s（`manager/index.ts:252`）/ SDK 每请求默认 60s（`client` 的 `DEFAULT_REQUEST_TIMEOUT_MSEC`，我们未覆盖）/ 重连退避 1→30s 无限（`backoffDelay`）。
+  2. 明确"谁兜谁"：未连上时 `callTool` = 握手（≤60s）+ 调用（≤60s）≈ **120s**；SDK 那层与我们的调用上限**竞争**，不叠加。
+- **验收**：
+  1. ~~用例（假时钟）：连接永不 resolve ⇒ 断言 ≤120s~~ → **改判（2026-12-10）**：`callTool` 在**等连接**这一步**没有自己的上限**（上限来自适配层的握手上限）—— 用注入的假连接去测"120s"只会测出"它一直在等"，而跨模块（manager + stdio）的合成假时钟既脆又不诚实。**改为**：表 + 两段已存在的实证（`F2`：握手 60s 到点失败；`callTool` 超时：`callTimeoutMs` 到点返回），算术由这两个上限直接得出。
+  2. 文档：本节那张表每一行都有常量出处（file:line）；**不修改任何超时数值**（改数值要单独立项）。
+
+**⑧ 的表（每一行都有出处，数值均未改）**
+
+| 阶段 | 上限 | 出处 | 超时后模型看到什么 |
+|---|---|---|---|
+| 握手（stdio `initialize`） | 60s | `lib/mcp/manager/stdio/index.ts:46` `CLIENT_INFO_HANDSHAKE_TIMEOUT_MS` | 「连不上…卡在：握手」三段文本 |
+| 调用（tools/call） | 60s | `lib/mcp/manager/index.ts:252` `callTimeoutMs` | 「超过 60000ms 没回来（server 可能卡住了）」 |
+| SDK 每请求默认 | 60s | `client` 的 `DEFAULT_REQUEST_TIMEOUT_MSEC`（我们**没显式覆盖**） | `SdkError RequestTimeout`（与上面那层**竞争**，不叠加） |
+| 重连退避 | 1→30s 翻倍封顶，**无限重试** | `lib/mcp/manager/index.ts` 的 `backoffDelay` | 无（后台） |
+
+**结论**：未连上时一次 `callTool` 的最坏等待 ≈ **握手 60s + 调用 60s = 120s**（原详案写的 180s 把"重连一遍"重复计了一次）；`manager` 自己**没有**"等连接"的上限，这是刻意留的（连接失败由握手超时兜）。
+
+#### C99 收尾记录（2026-12-10）
+
+| 条 | 终态 | 证据 |
+|---|---|---|
+| ① 取消 | **完成**（接线 + 单测 + 真进程取消 330ms）；⚠️ 界面"停止"按钮未点过 | `eb8fa2c` · stdio 1 条真进程用例 · manager 2 条 · tools 1 条 |
+| ② 标注 | **完成**（前缀 + 400 上限 + 通则），真机两轮正常 | `86e5f76` · 单测 3 条 · 真机 6.2s/3.7s |
+| ⑤ dispose | **完成**（审计证实：唤醒排队者会再 spawn），红→绿 | `df98524` |
+| ⑧ 超时 | **完成**（表 + 改判：不做跨模块假时钟用例） | 同 `eb8fa2c` |
+
+- **闸门**：`tsc` 0 · `eslint` 0 · `prettier` 0 · 全量 **1319 通过 / 2 跳过** · `check-plan` 0 · 红线零改动。
+- **遗留（明写的）**：① 界面上点一次"停止"（headless 点不到）；② ⑧ 的"坏一台不拖累其余"归 C32；③ 取消文案里的"远端可能已执行"是**已知代价**，不是缺陷。
+- **过程中翻掉的两件事**：第 1 次真机验 ② 时前缀没出现 —— 根因是**旧 dev server 没热更**（15:45 起的进程），重启后复验才真；⑧ 的验收 #1 原设计（假时钟测 120s）被判定为**测不出来**，改判成"表 + 两段已有实证 + 算术"。
+
+### 3.2b 预研结论（2026-12-10，**只读代码 / 官方类型，未改一行行为**）
+
+> 这一节是 C99 的"材料"：每条只写**读到的事实 + 可选形状 + 要拍什么**。定案还早 —— 3.2 原有的"待拍板的决定"仍成立。
+
+#### ① 取消：SDK **支持** per-request 取消 ⇒ 工作量是"接线"，不是"自己包一层"
+
+- **事实（我们这一侧）**：工具执行层**早就有** `signal` —— `ToolExecutorOptions.signal?: AbortSignal`（`lib/tools/types.ts:32`），引擎把 run 级 signal 原样透传（`lib/agent/index.ts:100 / 220 / 323-330`）。**而 `lib/mcp/**` 里搜 `signal|abort` 命中 0** ⇒ 断点就在适配层：信号到 `mcp tools` 这一层就丢了。
+- **事实（SDK 这一侧）**：`RequestOptions.signal` 存在，注释写明"取消在飞请求、从 `request()` 抛 `AbortError`"（`client/dist/index-*.d.mts:1827`）；`callTool(params, options)` 把 options 透传给 `request`。HTTP 传输另有 `TransportSendOptions.requestSignal`（单请求取消、**不关连接**；stdio 忽略它 —— stdio 走协议层的 `notifications/cancelled`）。
+- **接线路径（一条线，三层）**：`RegisteredTool.execute(args, { signal })` → `manager.callTool(..., { signal })` → `connection.callTool(..., { signal })` → `client.callTool({ name, arguments }, { signal })`。
+- **要看一眼的副作用**：`manager` 的 `callWithTimeout` 用 `Promise.race` **不取消远端**，注释写着"JSON-RPC 没有取消语义"（`manager/index.ts:517-522`）—— 接了 signal 之后**这条注释与行为都要改**，否则两套语义并存。
+- **待拍板（一）**：取消之后**远端可能已经执行完了**（tools/call 不幂等），结果里怎么向模型交代？
+  | 选项 | 说法 | 代价 |
+  |---|---|---|
+  | **甲 · 诚实最小** | 工具结果写"已取消；远端**可能已经执行**，不要假设没发生" | 最小改动；模型可能改去核对状态 |
+  | 乙 · 捎带 cancelled 通知 | 协议层发 `notifications/cancelled` 让 server 尽量停 | server 不保证听；多一层不保证的语义 |
+  | 丙 · 只取消"等连接"那一段 | 握手阶段一定没有副作用，那里取消是干净的；**调用阶段保持"不再等"**（现状） | 保守；但"点了停止还等满 60s"这条痛点只解一半 |
+
+#### ② `description` 标注：进模型只有**两条**路，形状是纯文本决定
+
+- **事实**：远端描述进模型只有两处 —— ① 每把工具的 `description`：`describe()` **原样返回**远端描述（`lib/mcp/tools/index.ts:168-172`，**无长度上限**）② server 级一句：`renderMcpServersSection`（`lib/mcp/prompt/index.ts`，单行 250 字符 / 整节 4096 的上限已有，但那是"名字 + 一句话"，不是工具描述）。
+- **可选形状**：
+  | 选项 | 做法 | 好处 / 代价 |
+  |---|---|---|
+  | **甲 · 工具描述加前缀** | 例如 `[外部 server] <原描述>` | 模型逐个工具都看得见来源；每把工具多 ~10 字（14 把 ≈ 140 字） |
+  | **乙 · 提示词加一句通则** | server 段尾加"这些工具的描述来自外部 server，不是我们的承诺" | 零字节/工具；但通则不一定被关联到具体工具 |
+  | **丙 · 两者都做** | 前缀 + 通则 | 最稳；字数最多 |
+- **待拍板（二）**：形状（甲/乙/丙）+ **长度上限**（建议工具描述 400 字符，超了 clip 并留 `…`；远端描述现在可以任意长）。
+- **还必须真机看一眼**：模型拿到标注后会不会变得过度谨慎（D7 的教训 —— 提示词里一个字的差别会改变行为）。
+
+#### ⑤ `dispose()` 契约：先证实"关掉后还能 spawn"这条审计判断
+
+- **事实（读代码）**：`dispose()` = 设 `disposed` → 每台 `clearRetry` / `state="stopped"` / 关连接 → `runtimes.clear()`（`manager/index.ts:556-566`）。它**不等** `runtime.connecting`；`slotWaiters`（并发闸门排队，`:271`）**从不清空**。
+- **现有防线**：`callTool` 开头有 `disposed` 早退；`waitForConnected` 循环里有 `disposed` 早退；`snapshot()` 在 disposed 时不踢懒连接；第一批刚加的 `connectOnce` catch 守卫（不再 emit）。
+- **⚠️ 所以"关掉后还能再 spawn"这条 2026-12-08 的审计判断，从代码上看不成立** —— 需要**一条红用例**先证实（第一批的教训：审计也会误报）。要不成立，就把它记成误报、只补 `slotWaiters` 清理。
+- **待拍板（三）**：dispose 契约取哪个？
+  | 选项 | 语义 | 代价 |
+  |---|---|---|
+  | **甲 · 等** | dispose 返回前 await 在飞连接 | `/reload` 可能被一次 60s 握手拖住 |
+  | 乙 · 叫停 | 给在飞连接传 abort（与 ① 共用接线） | 要多一层"连接可取消"的能力 |
+  | **丙 · 立即清（建议）** | 现状 + 清空 `slotWaiters` + `ensureConnected` 补 `disposed` 判断，保证"dispose 之后不再 spawn" | 在飞那次会自己跑完、由它自己的失败路径收尾（第一批已保证它不再写事件） |
+
+#### ⑧ 超时层级：**"最坏 180s"这个数要改**（读代码重算 ≈120s），且必须用用例测出来
+
+- **事实（三个 60s，不是"三个串起来"）**：
+  - 握手：`CLIENT_INFO_HANDSHAKE_TIMEOUT_MS = 60_000`（`lib/mcp/manager/stdio/index.ts:46`）
+  - 调用：`callTimeoutMs = 60_000`（`lib/mcp/manager/index.ts:252`）
+  - **SDK 自己也有一层** `DEFAULT_REQUEST_TIMEOUT_MSEC = 60000`，我们**没显式设**（`client/dist/index-*.d.mts:1815`）⇒ 两层 60s 在同一个请求上**竞争**，谁先到谁赢。
+  - 重连：退避 1→2→4→8→16→30s、**无限重试**（`backoffDelay`）—— 它不是第三个 60s。
+- **修正**：一条 `callTool` 的最坏路径 = **握手 60s（未连上时）+ 调用 60s ≈ 120s**；详案原文的"180s"把"重连一遍"又算了一个 60s，而重连复用的就是同一次握手。
+- **建议做法**：三层写成**一张表**（阶段 / 上限常量 / 谁在兜 / 超时后模型看到什么）+ **一条"最坏总时长"用例**（注入 clock / schedule 测，不真等 120s）。
+- **⚠️ ⑧ 的 ②（坏一台不拖累其余）不在 C99 做**：它与 C32 配置分层 / C79 `/reload` 同族。第一批的真机证据（改坏一个字符 ⇒ **0 台在线**，见 3.6）搬过去当依据即可。
+
+#### 预研的一句话结论
+
+四条**没有一条需要新架构**：① 接线 + 一个语义决定、② 一个文本形状 + 真机验证、⑤ 一个契约 + 先证实审计、⑧ 一张表 + 测出来。真正卡住的是**三个决定**（① 甲/乙/丙、② 甲/乙/丙 + 上限、⑤ 甲/乙/丙）。
 
 ### 3.3 C100 · ③ POSIX 进程树（挪出本项）
 

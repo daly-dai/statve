@@ -110,9 +110,14 @@ export type McpConnection = {
    */
   instructions?: string;
   listTools(): Promise<RemoteTool[]>;
+  /**
+   * 调一次远端工具。`options.signal` 是**这一次调用**的取消信号（C99 ①）：
+   * 传下去之后官方 SDK 会取消在飞请求 —— 但"取消成功"不等于"远端没执行"。
+   */
   callTool(
     rawName: string,
     args: Record<string, unknown>,
+    options?: { signal?: AbortSignal },
   ): Promise<McpCallResult>;
   close(): Promise<void> | void;
   /** 断线通知（进程退出 / 管道断）。不实现就只能等下一次调用报错才发现 */
@@ -161,6 +166,18 @@ export type CreateMcpManagerOptions = {
   onEvent?: (event: McpEvent) => void;
 };
 
+/**
+ * 调一次远端工具的入参（C99 ① 之后带 `signal`）。
+ * 为什么用对象而不是追加第 4 个位置参数：`AGENTS.md` 第 2 条 —— 超过 3 个位置参数一律对象。
+ */
+export type CallMcpToolInput = {
+  server: string;
+  tool: string;
+  args: Record<string, unknown>;
+  /** run 级取消信号（引擎透传）；取消后**远端可能已经执行** */
+  signal?: AbortSignal;
+};
+
 export type McpManager = {
   /** 同步读快照；顺手踢一脚懒连接（**不等**，见文件头 ①） */
   snapshot(): McpServerRuntime[];
@@ -193,12 +210,8 @@ export type McpManager = {
     serverName: string,
     options?: ForceConnectOptions,
   ): Promise<ForceConnectResult>;
-  /** 调一次远端工具（找不到 server / 已停用 / 连不上都给 `ok: false`） */
-  callTool(
-    serverName: string,
-    rawName: string,
-    args: Record<string, unknown>,
-  ): Promise<McpCallResult>;
+  /** 调一次远端工具（找不到 server / 已停用 / 连不上 / 已被用户取消 都给 `ok: false`） */
+  callTool(input: CallMcpToolInput): Promise<McpCallResult>;
   /**
    * 宿主是否已经 dispose（被 `/reload` 或配置变更重建过）。
    *
@@ -244,6 +257,43 @@ type Runtime = {
   /** 取消退避定时器 */
   cancelRetry?: () => void;
 };
+
+/**
+ * 用户取消时的统一说法（C99 ① 拍「甲 · 诚实最小」）。
+ *
+ * 为什么必须说"可能已经执行"：取消只是我们**不再等**（SDK 尽力取消在飞请求），
+ * tools/call 不是幂等的 —— 假装没发生会让模型基于错误前提继续干活。
+ */
+function cancelledResult(server: string, tool: string): McpCallResult {
+  return {
+    ok: false,
+    error:
+      `「${server}」的 ${tool} 已取消（你点了停止）；` +
+      `远端**可能已经执行**。`,
+  };
+}
+
+/**
+ * 等一个 promise，但 signal 一 abort 就**立刻**返回。
+ *
+ * ⚠️ 只是"不再等"：那个 promise 自己还在飞（连接尝试由它自己的失败/成功路径收尾）。
+ * 用在这里是让"点了停止"不必等满 60s 握手。
+ */
+function raceWithAbort(
+  promise: Promise<void>,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done, { once: true });
+    void promise.finally(done);
+  });
+}
 
 export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
   const {
@@ -298,6 +348,9 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
    * 否则 3 个并发请求会起 3 个进程。
    */
   function ensureConnected(runtime: Runtime): Promise<void> {
+    // ⚠️ C99 ⑤：dispose 之后**不许再起进程**。排队者（slotWaiters）被唤醒时也会回到这里，
+    // 没有这道判断就会在"宿主已经关了"之后又 spawn 一次（用例 `⑤` 先跑红证实过）。
+    if (disposed) return Promise.resolve();
     if (runtime.connecting) return runtime.connecting;
     if (runtime.state !== "idle" && runtime.state !== "backoff") {
       return Promise.resolve();
@@ -474,11 +527,8 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     describeState,
   });
 
-  async function callTool(
-    serverName: string,
-    rawName: string,
-    args: Record<string, unknown>,
-  ): Promise<McpCallResult> {
+  async function callTool(input: CallMcpToolInput): Promise<McpCallResult> {
+    const { server: serverName, tool: rawName, args, signal } = input;
     // ⚠️ 这条必须在"查 runtimes"**之前**：dispose 会清空 runtimes，
     // 于是老写法会报「配置里没有这一台」—— 而配置里明明有，是热重载把它关了。
     // 那句话会把用户指向"我配置写错了？"，实测踩过。
@@ -501,8 +551,15 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       return { ok: false, error: `「${serverName}」已停用。` };
     }
 
-    // 模型**已经**在调用了，所以这里等连接是合理的（和 snapshot 的"不等"相对）
-    if (runtime.state !== "ready") await ensureConnected(runtime);
+    // C99 ①：**已经取消了就一次都不发起** —— 别让"点了停止"变成一次真实的远端调用
+    if (signal?.aborted) return cancelledResult(serverName, rawName);
+
+    // 模型**已经**在调用了，所以这里等连接是合理的（和 snapshot 的"不等"相对）。
+    // C99 ①：但"等连接"也要能被取消 —— 否则点了停止还要等满 60s 握手。
+    if (runtime.state !== "ready") {
+      await raceWithAbort(ensureConnected(runtime), signal);
+    }
+    if (signal?.aborted) return cancelledResult(serverName, rawName);
 
     const connection = runtime.connection;
     if (runtime.state !== "ready" || !connection) {
@@ -515,7 +572,13 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
     }
 
     try {
-      return await callWithTimeout({ runtime, rawName, args, connection });
+      return await callWithTimeout({
+        runtime,
+        rawName,
+        args,
+        connection,
+        ...(signal ? { signal } : {}),
+      });
     } catch (error) {
       // 连接层的异常也要变成人话 —— 别让引擎看到一条裸异常
       return { ok: false, error: messageOf(error) };
@@ -523,33 +586,52 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
   }
 
   /**
-   * 调一次并加超时。为什么放在这一层：它**与传输无关**（stdio / 将来的 HTTP
-   * 都适用），而且它防的是"远端卡住"这种最容易把一轮对话挂死的情况。
-   * ⚠️ 超时后**不取消**远端那次调用（JSON-RPC 没有取消语义）—— 它可能还在
-   * server 上跑完，我们只是不再等它。这是已知代价，写进能力声明。
+   * 调一次，加**超时**和**取消**两条独立的路（C99 ①）。
+   *
+   * 为什么放在这一层：与传输无关（stdio / HTTP 都适用）。
+   *   · 到 `callTimeoutMs` ⇒「超过 60s 没回来」（server 卡住，不是用户的意图）
+   *   · signal abort ⇒「已取消…远端可能已经执行」（用户的意图，不是 server 有问题）
+   * ⚠️ 两种都**不再等**；区别在文案与"要不要把 signal 传给 SDK"。
+   * **「尽力取消」不等于「保证没执行」** —— 文案必须如实，别让模型以为副作用没发生。
    */
   async function callWithTimeout(input: {
     runtime: Runtime;
     rawName: string;
     args: Record<string, unknown>;
     connection: McpConnection;
+    signal?: AbortSignal;
   }): Promise<McpCallResult> {
-    const { runtime, rawName, args, connection } = input;
+    const { runtime, rawName, args, connection, signal } = input;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        connection.callTool(rawName, args),
+    let onAbort: (() => void) | undefined;
+
+    const racers: Array<Promise<McpCallResult>> = [
+      connection.callTool(rawName, args, signal ? { signal } : undefined),
+      new Promise<McpCallResult>((resolve) => {
+        timer = setTimeout(() => {
+          resolve({
+            ok: false,
+            error: `「${runtime.config.name}」的 ${rawName} 超过 ${callTimeoutMs}ms 没回来（server 可能卡住了）。`,
+          });
+        }, callTimeoutMs);
+      }),
+    ];
+
+    if (signal) {
+      racers.push(
         new Promise<McpCallResult>((resolve) => {
-          timer = setTimeout(() => {
-            resolve({
-              ok: false,
-              error: `「${runtime.config.name}」的 ${rawName} 超过 ${callTimeoutMs}ms 没回来（server 可能卡住了）。`,
-            });
-          }, callTimeoutMs);
+          onAbort = () =>
+            resolve(cancelledResult(runtime.config.name, rawName));
+          signal.addEventListener("abort", onAbort, { once: true });
         }),
-      ]);
+      );
+    }
+
+    try {
+      return await Promise.race(racers);
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
     }
   }
 
@@ -563,6 +645,9 @@ export function createMcpManager(options: CreateMcpManagerOptions): McpManager {
       await closeQuietly(connection);
     }
     runtimes.clear();
+    // ⚠️ C99 ⑤：排队的等待者必须一起清掉 —— 否则下一次 `releaseSlot` 会把它们唤醒，
+    // 而唤醒后的 ensureConnected 曾经会再 spawn 一次（见 ensureConnected 开头的守卫）。
+    slotWaiters.length = 0;
   }
 
   return {

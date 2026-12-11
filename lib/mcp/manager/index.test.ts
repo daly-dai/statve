@@ -80,6 +80,11 @@ function fakeConnection(tools: RemoteTool[] = []): FakeConnection {
  * 连接工厂：按顺序消费 `planned` 里的"这一代工具"（或一个 Error = 这次连不上）。
  * `gate` 用来卡住 connect，测并发与"在飞时 dispose"。
  */
+/** 取 `ok:false` 的文案（`McpCallResult` 是可辨识联合，直接读 `.error` 会被类型挡住） */
+function errorOf(result: McpCallResult): string {
+  return result.ok ? "" : (result.error ?? "");
+}
+
 function createConnector() {
   const connectCalls: string[] = [];
   const connections: FakeConnection[] = [];
@@ -470,7 +475,11 @@ describe("调用", () => {
       connect: connector.connect,
     });
 
-    const result = await manager.callTool("a", "t1", { x: 1 });
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: { x: 1 },
+    });
     expect(result).toEqual({ ok: true, content: "ok:t1" });
     expect(connector.connections[0].callCalls).toEqual([
       { name: "t1", args: { x: 1 } },
@@ -487,7 +496,11 @@ describe("调用", () => {
       schedule: scheduler.schedule,
     });
 
-    const result = await manager.callTool("a", "t1", {});
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: {},
+    });
     expect(result).toMatchObject({ ok: false });
     if (result.ok) return;
     expect(result.error).toMatch(/「a」/);
@@ -502,11 +515,15 @@ describe("调用", () => {
       connect: connector.connect,
     });
 
-    await manager.callTool("a", "t1", {});
+    await manager.callTool({ server: "a", tool: "t1", args: {} });
     connector.connections[0].callTool = async () => {
       throw new Error("管道断了");
     };
-    const result = await manager.callTool("a", "t1", {});
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: {},
+    });
     expect(result).toEqual({ ok: false, error: "管道断了" });
   });
 
@@ -519,12 +536,16 @@ describe("调用", () => {
       callTimeoutMs: 5,
     });
 
-    await manager.callTool("a", "t1", {});
+    await manager.callTool({ server: "a", tool: "t1", args: {} });
     // 远端"永远不回来"：真实状态是 server 卡在某个长操作里
     connector.connections[0].callTool = () =>
       new Promise<McpCallResult>(() => {});
 
-    const result = await manager.callTool("a", "t1", {});
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: {},
+    });
     expect(result).toMatchObject({ ok: false });
     if (result.ok) return;
     expect(result.error).toMatch(/没回来/);
@@ -536,7 +557,11 @@ describe("调用", () => {
       servers: [server("a")],
       connect: connector.connect,
     });
-    const result = await manager.callTool("nope", "t1", {});
+    const result = await manager.callTool({
+      server: "nope",
+      tool: "t1",
+      args: {},
+    });
     expect(result).toMatchObject({ ok: false });
     if (result.ok) return;
     expect(result.error).toMatch(/没有叫「nope」/);
@@ -601,7 +626,11 @@ describe("dispose", () => {
 
     await manager.dispose();
 
-    const result = await manager.callTool("a", "t1", {});
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: {},
+    });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toMatch(/宿主已经重载/);
@@ -756,7 +785,11 @@ describe("P0-1（误报，留作护栏）：超时后输掉的那条 promise 不
     };
     process.on("unhandledRejection", onUnhandled);
     try {
-      const result = await manager.callTool("a", "slow", {});
+      const result = await manager.callTool({
+        server: "a",
+        tool: "slow",
+        args: {},
+      });
       expect(result.ok).toBe(false); // 超时先回来 —— 这一步是对的
       rejectCall?.(new Error("Request timed out")); // 迟到的失败
       await new Promise<void>((resolve) => {
@@ -767,6 +800,81 @@ describe("P0-1（误报，留作护栏）：超时后输掉的那条 promise 不
       process.off("unhandledRejection", onUnhandled);
       await manager.dispose();
     }
+  });
+
+  it("C99 ①：调用中途取消 ⇒ 立刻返回「已取消 · 远端可能已执行」（不等到 callTimeout）", async () => {
+    // 真实场景：server 卡住，用户在界面上点了停止 —— 引擎的 run 级 signal 传下来。
+    const connection: McpConnection = {
+      async listTools() {
+        return [tool("slow")];
+      },
+      callTool() {
+        return new Promise<McpCallResult>(() => {
+          /* 永不返回：模拟远端卡住 */
+        });
+      },
+      close() {},
+    };
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: async () => connection,
+      callTimeoutMs: 60_000, // 故意留大：能证明"回来是因为取消，不是因为超时"
+    });
+    await manager.waitForConnected(1_000);
+
+    const controller = new AbortController();
+    const pending = manager.callTool({
+      server: "a",
+      tool: "slow",
+      args: {},
+      signal: controller.signal,
+    });
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0); // 让这次调用真的进到 callWithTimeout
+    });
+
+    const startedAt = Date.now();
+    controller.abort();
+    const result = await pending;
+
+    expect(result).toMatchObject({ ok: false });
+    expect(errorOf(result)).toContain("已取消");
+    expect(errorOf(result)).toContain("可能已经执行");
+    expect(Date.now() - startedAt).toBeLessThan(50); // 远小于 60s 的 callTimeout
+    await manager.dispose();
+  });
+
+  it("C99 ①：进入时已经取消 ⇒ 一次都不调远端（别把「点停止」变成真实调用）", async () => {
+    const calls: number[] = [];
+    const connection: McpConnection = {
+      async listTools() {
+        return [tool("t1")];
+      },
+      async callTool() {
+        calls.push(1);
+        return { ok: true, content: [] };
+      },
+      close() {},
+    };
+    const manager = createMcpManager({
+      servers: [server("a")],
+      connect: async () => connection,
+    });
+    await manager.waitForConnected(1_000);
+
+    const controller = new AbortController();
+    controller.abort();
+    const result = await manager.callTool({
+      server: "a",
+      tool: "t1",
+      args: {},
+      signal: controller.signal,
+    });
+
+    expect(calls).toHaveLength(0);
+    expect(result).toMatchObject({ ok: false });
+    expect(errorOf(result)).toContain("已取消");
+    await manager.dispose();
   });
 });
 
@@ -969,13 +1077,45 @@ describe("forceConnect —— 四种前置状态 + 假 ready + 超时（C94）",
     expect(snapshot[0].lastError).not.toContain("abc123");
 
     // 出口③ 调用一把没连上的工具 —— 日常最常触发的那条
-    const call = await manager.callTool("a", "x", {});
+    const call = await manager.callTool({ server: "a", tool: "x", args: {} });
     expect(call.ok).toBe(false);
     if (!call.ok) {
       expect(call.error).not.toContain("s3cret");
       expect(call.error).not.toContain("abc123");
       expect(call.error).toContain("***");
     }
+  });
+
+  it("C99 ⑤：dispose 时**排队**的那一台，之后还会不会偷偷 spawn？（证实/证伪审计那条「关掉后还能再 spawn」）", async () => {
+    // 机制：并发闸门是 maxParallelConnects + slotWaiters 队列。dispose 只清 runtimes，
+    // **不清 slotWaiters**；而被唤醒的排队者会走完 ensureConnected → connectOnce → 真的 spawn。
+    const connector = createConnector();
+    const manager = createMcpManager({
+      servers: [server("a"), server("b")],
+      connect: connector.connect,
+      maxParallelConnects: 1, // 只留一个槽 ⇒ 第二台排进 slotWaiters
+    });
+
+    const gate = deferred();
+    connector.setGate(gate.promise);
+    connector.next([tool("t1")]);
+    connector.next([tool("t2")]);
+
+    void manager.forceConnect("a", { timeoutMs: 50 }).catch(() => undefined);
+    void manager.forceConnect("b", { timeoutMs: 50 }).catch(() => undefined);
+    await flush();
+
+    const spawnsBeforeDispose = connector.connectCalls.length; // 只有拿到槽的那台真的起了
+    expect(spawnsBeforeDispose).toBe(1);
+
+    await manager.dispose();
+
+    gate.resolve();
+    connector.openGate();
+    await flush();
+
+    // 红 = 排队那台在 dispose 之后被唤醒、又起了进程（审计成立）
+    expect(connector.connectCalls.length).toBe(spawnsBeforeDispose);
   });
 
   it("C95 ⑨：宿主 dispose 之后，在飞的那次失败**不许写进事件流水**（真文件）", async () => {

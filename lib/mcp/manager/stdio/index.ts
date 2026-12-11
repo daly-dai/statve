@@ -240,11 +240,17 @@ export async function createStdioConnection(
     async callTool(
       rawName: string,
       args: Record<string, unknown>,
+      options?: { signal?: AbortSignal },
     ): Promise<McpCallResult> {
-      const result = await client.callTool({
-        name: rawName,
-        arguments: args,
-      });
+      // C99 ①：把取消信号交给官方 SDK（`RequestOptions.signal`）—— 它会取消在飞请求，
+      // 但**不保证** server 没开始执行（文案在 manager 层统一说清）。
+      const result = await client.callTool(
+        {
+          name: rawName,
+          arguments: args,
+        },
+        options?.signal ? { signal: options.signal } : undefined,
+      );
       if (result.isError) {
         // isError 是"工具自己说失败了"，不是协议层异常 ⇒ 交回人话，不抛
         return {
