@@ -269,7 +269,7 @@ function cancelledResult(server: string, tool: string): McpCallResult {
     ok: false,
     error:
       `「${server}」的 ${tool} 已取消（你点了停止）；` +
-      `远端**可能已经执行**，别假设它没发生。`,
+      `远端**可能已经执行**。`,
   };
 }
 
