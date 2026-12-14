@@ -12,6 +12,7 @@ import {
   INITIAL_VISIBLE_SESSIONS,
   foldGroup,
   groupSessions,
+  nextVisibleCount,
   type GroupableSession,
 } from "./index";
 
@@ -148,34 +149,62 @@ describe("groupSessions —— 不丢原对象", () => {
   });
 });
 
+// C104：从「展开 / 不展开」两态改成"露到第几条"的数字档。
+// 这组的判据只有两件事：① 档位越界要夹住 ② 默认档永远 ≥ 5 条。
 describe("foldGroup —— 每组先 5 条", () => {
-  it("不超过 5 条：全展示，没有「展开」这一行", () => {
-    const sessions = Array.from({ length: 5 }, (_, index) =>
-      session("E:\\proj-a", index),
-    );
-    expect(foldGroup(sessions, false)).toEqual({
-      visible: sessions,
-      hiddenCount: 0,
-    });
+  const make = (count: number) =>
+    Array.from({ length: count }, (_, index) => session("E:\\proj-a", index));
+
+  it("不超过 5 条：全展示，没有「展开」这一行（≤5 两个按钮都不出现的依据）", () => {
+    for (const count of [5, 3]) {
+      const sessions = make(count);
+      expect(foldGroup(sessions, INITIAL_VISIBLE_SESSIONS)).toEqual({
+        visible: sessions,
+        hiddenCount: 0,
+      });
+    }
   });
 
-  it("超过 5 条且未展开：只给前 5 条 + 其余数量", () => {
-    const sessions = Array.from({ length: 8 }, (_, index) =>
-      session("E:\\proj-a", index),
-    );
-    const folded = foldGroup(sessions, false);
+  it("超过 5 条且默认档：只给前 5 条 + 其余数量", () => {
+    const folded = foldGroup(make(8), INITIAL_VISIBLE_SESSIONS);
 
     expect(folded.visible).toHaveLength(INITIAL_VISIBLE_SESSIONS);
     expect(folded.hiddenCount).toBe(3);
   });
 
-  it("展开后全给，隐藏数为 0", () => {
-    const sessions = Array.from({ length: 8 }, (_, index) =>
-      session("E:\\proj-a", index),
-    );
-    const folded = foldGroup(sessions, true);
+  it("档位超过总数：夹到总数（删掉会话之后会撞到）", () => {
+    const sessions = make(8);
 
-    expect(folded.visible).toHaveLength(8);
-    expect(folded.hiddenCount).toBe(0);
+    expect(foldGroup(sessions, 20)).toEqual({
+      visible: sessions,
+      hiddenCount: 0,
+    });
+  });
+
+  it("档位小于默认值：按 5 条算（界面不该能传更小）", () => {
+    expect(foldGroup(make(8), 3).visible).toHaveLength(
+      INITIAL_VISIBLE_SESSIONS,
+    );
+  });
+});
+
+describe("nextVisibleCount —— 每次 +10，封顶总数", () => {
+  it("26 条那组：5 → 15 → 25 → 26", () => {
+    expect(nextVisibleCount(5, 26)).toBe(15);
+    expect(nextVisibleCount(15, 26)).toBe(25);
+    expect(nextVisibleCount(25, 26)).toBe(26);
+  });
+
+  it("总数不足一档：一次露完（6 / 8 条）", () => {
+    expect(nextVisibleCount(5, 6)).toBe(6);
+    expect(nextVisibleCount(5, 8)).toBe(8);
+  });
+
+  it("总数等于一档（15 条）：一次露完", () => {
+    expect(nextVisibleCount(5, 15)).toBe(15);
+  });
+
+  it("已经是全部：原样返回（幂等）", () => {
+    expect(nextVisibleCount(26, 26)).toBe(26);
   });
 });

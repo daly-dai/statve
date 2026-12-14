@@ -19,7 +19,12 @@
 import { useMemo, useState } from "react";
 import type { SessionSummary } from "../../lib/use-sessions";
 import type { Workspace } from "../../lib/use-workspaces";
-import { foldGroup, type SessionGroup } from "../../lib/session-groups";
+import {
+  foldGroup,
+  INITIAL_VISIBLE_SESSIONS,
+  nextVisibleCount,
+  type SessionGroup,
+} from "../../lib/session-groups";
 import { SessionRow } from "./session-row";
 import { WorkspaceGroup } from "../workspace-group";
 import { FolderPlusIcon } from "../ui/icons";
@@ -60,12 +65,12 @@ export function SessionList({
     null,
   );
 
-  // 工作空间级：折叠整组的 key 集合、组内"展开其余"的 key 集合
+  // 工作空间级：折叠整组的 key 集合、组内"露到第几条"（C104）
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
     () => new Set(),
   );
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
-    () => new Set(),
+  const [visibleCounts, setVisibleCounts] = useState<Map<string, number>>(
+    () => new Map(),
   );
   // 正在改名 / 正在确认删除的工作空间
   const [renamingWorkspaceId, setRenamingWorkspaceId] = useState<string | null>(
@@ -90,8 +95,26 @@ export function SessionList({
     });
   }
 
-  function showMore(key: string) {
-    setExpandedGroups((prev) => new Set(prev).add(key));
+  /** 多露 10 条（每次点击；封顶在纯函数里） */
+  function showMore(key: string, total: number) {
+    setVisibleCounts((prev) => {
+      const next = new Map(prev);
+      next.set(
+        key,
+        nextVisibleCount(prev.get(key) ?? INITIAL_VISIBLE_SESSIONS, total),
+      );
+      return next;
+    });
+  }
+
+  /** 收起 = 删掉这一组的档位 ⇒ 回到默认 5 条（少存一个"5"这种事实） */
+  function collapseSessions(key: string) {
+    setVisibleCounts((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
   }
 
   function startRename(session: SessionSummary) {
@@ -136,7 +159,7 @@ export function SessionList({
             if (!workspace) return null; // 理论上不会：组就是从记录算出来的
             const folded = foldGroup(
               group.sessions,
-              expandedGroups.has(group.key),
+              visibleCounts.get(group.key) ?? INITIAL_VISIBLE_SESSIONS,
             );
 
             return (
@@ -147,7 +170,8 @@ export function SessionList({
                 collapsed={collapsedGroups.has(group.key)}
                 onToggleCollapse={() => toggleCollapsed(group.key)}
                 hiddenCount={folded.hiddenCount}
-                onShowMore={() => showMore(group.key)}
+                onShowMore={() => showMore(group.key, group.sessions.length)}
+                onCollapseSessions={() => collapseSessions(group.key)}
                 onCreateSession={() => onCreateSession(workspace.id)}
                 onStartRename={() => {
                   setRenamingWorkspaceId(workspace.id);

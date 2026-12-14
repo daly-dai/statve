@@ -16,6 +16,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { Menu } from "../ui/menu";
 import { ChevronDownIcon, PlusIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
+import { INITIAL_VISIBLE_SESSIONS } from "../../lib/session-groups";
 import styles from "./index.module.css";
 
 type WorkspaceGroupProps = {
@@ -28,6 +29,8 @@ type WorkspaceGroupProps = {
   /** 组内被"先 5 条"折叠掉的数量；0 = 不出现那一行 */
   hiddenCount: number;
   onShowMore: () => void;
+  /** 收起：回到默认前 5 条（C104；只作用于这一组） */
+  onCollapseSessions: () => void;
   /** 在这个工作空间里新建会话（工作空间由本组决定，不再问） */
   onCreateSession: () => void;
   /** 进入"改名"态（组头就地换成输入框） */
@@ -55,6 +58,7 @@ export function WorkspaceGroup({
   onToggleCollapse,
   hiddenCount,
   onShowMore,
+  onCollapseSessions,
   onCreateSession,
   onStartRename,
   onOpenFolder,
@@ -74,6 +78,27 @@ export function WorkspaceGroup({
     { label: "打开文件夹", onSelect: onOpenFolder },
     { label: "删除工作空间", danger: true, onSelect: onDelete },
   ];
+
+  // 列表最后那一行（C104）：没露完 ⇒ 展开；全露完且总数超过默认 ⇒ 收起。
+  // 显式分支而不是嵌套三元 —— ESLint 的 no-nested-ternary 会拦。
+  let sessionFooter: ReactNode = null;
+  if (hiddenCount > 0) {
+    sessionFooter = (
+      <button className={styles.showMore} type="button" onClick={onShowMore}>
+        展开其余 {hiddenCount} 个
+      </button>
+    );
+  } else if (count > INITIAL_VISIBLE_SESSIONS) {
+    sessionFooter = (
+      <button
+        className={styles.showMore}
+        type="button"
+        onClick={onCollapseSessions}
+      >
+        收起
+      </button>
+    );
+  }
 
   return (
     <section className={styles.group}>
@@ -193,15 +218,7 @@ export function WorkspaceGroup({
       {collapsed ? null : (
         <div className={styles.body}>
           {children}
-          {hiddenCount > 0 ? (
-            <button
-              className={styles.showMore}
-              type="button"
-              onClick={onShowMore}
-            >
-              展开其余 {hiddenCount} 个
-            </button>
-          ) : null}
+          {sessionFooter}
         </div>
       )}
     </section>
