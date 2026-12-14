@@ -12,7 +12,12 @@
 
 import { describe, expect, it } from "vitest";
 import type { CommandDescriptor } from "@/lib/commands";
-import { filterCommands, groupCommands, matchesSubsequence } from ".";
+import {
+  filterCommands,
+  groupCommands,
+  matchesSubsequence,
+  scrollShiftToReveal,
+} from ".";
 
 function command(
   name: string,
@@ -92,5 +97,50 @@ describe("groupCommands —— 命令在上、技能在下", () => {
 
   it("一条都没有 → 空数组（面板据此显示空态）", () => {
     expect(groupCommands([])).toEqual([]);
+  });
+});
+
+// ============================================================
+// scrollShiftToReveal —— 把高亮项滚进可视区要挪多少（C102）
+// ============================================================
+// 为什么这能单测：DOM 那半（getBoundingClientRect / scrollTop）在组件里，
+// 但"该往哪挪多少"是纯算术 —— 抽出来才能在 node 里验（§8.4 组件/hook 不写 jsdom）。
+//
+// 夹具坐标是**真实量级**：`.popup` 视口高 240px、每行 min-height 34px
+// （command-menu.module.css:15 与 :35）。数值由这两个常量推出来，不是随口写的。
+
+const VIEWPORT = { top: 100, bottom: 340 }; // 240px 高的面板
+const ROW = 34; // 一行的高度（含 padding 的 min-height）
+
+function rowAt(top: number) {
+  return { top, bottom: top + ROW };
+}
+
+describe("scrollShiftToReveal —— 高亮项跟不跟随", () => {
+  it("完全可见 ⇒ 0（已经看得见就别动，免得抢用户的滚动位置）", () => {
+    expect(scrollShiftToReveal({ item: rowAt(140), viewport: VIEWPORT })).toBe(
+      0,
+    );
+    // 恰好贴上下沿也算可见
+    expect(scrollShiftToReveal({ item: rowAt(306), viewport: VIEWPORT })).toBe(
+      0,
+    );
+  });
+
+  it("上沿在视口外（按 ↑ 上去了）⇒ 负值，且恰好让上沿对齐", () => {
+    const item = rowAt(60); // 上沿比视口顶还高 40
+    expect(scrollShiftToReveal({ item, viewport: VIEWPORT })).toBe(-40);
+  });
+
+  it("下沿在视口外（按 ↓ 下来了）⇒ 正值，且恰好让下沿对齐", () => {
+    const item = rowAt(330); // 下沿 364，比视口底 340 多出 24
+    expect(scrollShiftToReveal({ item, viewport: VIEWPORT })).toBe(24);
+  });
+
+  it("视口比一行还矮（两端同时越界）⇒ 以上沿为准（先让人看见开头）", () => {
+    const tall = { top: -50, bottom: 300 }; // 350 高的一行 vs 240 的视口
+    expect(
+      scrollShiftToReveal({ item: tall, viewport: { top: 0, bottom: 240 } }),
+    ).toBe(-50);
   });
 });
