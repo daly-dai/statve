@@ -14,6 +14,7 @@
 
 import type { KeyboardEvent, ReactNode } from "react";
 import { Menu } from "../ui/menu";
+import { ChevronDownIcon, PlusIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
 import styles from "./index.module.css";
 
@@ -128,21 +129,9 @@ export function WorkspaceGroup({
             {/* 箭头只是视觉提示（不再是热区）：**整行**都能展开/收起，
                 只有右边的 ＋ / ⋯ 除外（它们 stopPropagation） */}
             <span className={styles.chevron} aria-hidden="true">
-              <svg
-                width="10"
-                height="10"
-                viewBox="0 0 10 10"
-                aria-hidden="true"
-              >
-                <path
-                  d={collapsed ? "M3.5 2 6.5 5 3.5 8" : "M2 3.5 5 6.5 8 3.5"}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              {/* 方向只靠 CSS 转（收起 -90° ⇒ ▶，展开 0° ⇒ ▼）。
+                  ⚠️ 以前这里**同时**换路径又让 CSS 转，两下一叠加收起时指向上方。 */}
+              <ChevronDownIcon size={10} />
             </span>
 
             <span className={styles.name} title={title}>
@@ -170,7 +159,7 @@ export function WorkspaceGroup({
                 aria-label={`在 ${title} 里新建会话`}
                 onClick={onCreateSession}
               >
-                <PlusIcon />
+                <PlusIcon size={15} />
               </button>
             </span>
           </>
@@ -216,23 +205,5 @@ export function WorkspaceGroup({
         </div>
       )}
     </section>
-  );
-}
-
-/** 组头的「新建会话」：一个加号（2026-11-17 从「＋」文字换成图标，好调大小） */
-function PlusIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M12 5v14M5 12h14" />
-    </svg>
   );
 }

@@ -23,6 +23,7 @@ import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
 import { CommandMenu } from "../command-menu";
 import { ContextMeter } from "../context-meter";
+import { StopIcon, ArrowUpIcon } from "../ui/icons";
 import { SkillChip } from "../skill-chip";
 import { formatTokens } from "@/app/lib/format";
 import type { ContextPressure } from "@/app/lib/context-occupancy";
@@ -191,9 +192,7 @@ function SubmitButton({ run, input }: SubmitButtonProps) {
         aria-label="停止"
         title="停止这次运行"
       >
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <rect width="10" height="10" rx="1.5" fill="currentColor" />
-        </svg>
+        <StopIcon size={10} />
       </button>
     );
   }
@@ -206,19 +205,7 @@ function SubmitButton({ run, input }: SubmitButtonProps) {
       aria-label="发送"
       title="发送（Enter）"
     >
-      <svg
-        width="15"
-        height="15"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-      </svg>
+      <ArrowUpIcon size={15} />
     </button>
   );
 }

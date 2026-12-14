@@ -27,6 +27,12 @@ export default defineConfig({
       "lib/**/*.test.ts",
       "app/lib/**/*.test.ts", // B8 ①：app/lib 纯函数层随时可做
       "app/api/**/*.test.ts", // E2：_pipeline 纯函数测试（approval 决策等）
+      // C63：`app/components/ui/icons` 的**规格**测试 —— 用 `renderToStaticMarkup`
+      // 在 node 里渲染成字符串断言属性，不需要 jsdom（`.tsx` 只是因为要写 JSX）。
+      // ⚠️ 以后要测"会动"的组件（state / 事件）不能直接扔进来：那类测试要在文件头加
+      // `// @vitest-environment jsdom`，否则会缺 document。
+      "app/components/**/*.test.ts",
+      "app/components/**/*.test.tsx",
     ],
   },
 });

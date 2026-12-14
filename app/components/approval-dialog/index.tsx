@@ -22,6 +22,7 @@
 import { useEffect } from "react";
 import type { ToolApprovalRequest } from "../../lib/use-agent-run";
 import { isEditableTarget, isPlainKey } from "../../lib/keys";
+import { AlertTriangleIcon } from "../ui/icons";
 import styles from "./approval-dialog.module.css";
 
 /** 用户对一次确认的决定：只有"允许这一次 / 拒绝" */
@@ -81,18 +82,7 @@ export function ApprovalDialog({ request, onApprove }: ApprovalDialogProps) {
       aria-modal="false"
     >
       <div className={styles.approvalHeader}>
-        <svg
-          className={styles.approvalIcon}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          aria-hidden="true"
-        >
-          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-          <line x1="12" y1="9" x2="12" y2="13" />
-          <line x1="12" y1="17" x2="12.01" y2="17" />
-        </svg>
+        <AlertTriangleIcon className={styles.approvalIcon} size={18} />
         <span className={styles.approvalTitle}>
           {outside ? "越界操作，需要确认" : "需要人工确认"}
         </span>

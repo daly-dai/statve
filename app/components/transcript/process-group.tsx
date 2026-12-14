@@ -10,6 +10,7 @@
 // ============================================================
 
 import { useState } from "react";
+import { ChevronDownIcon } from "../ui/icons";
 import { StepView } from "./step-view";
 import {
   countByCategory,
@@ -111,20 +112,7 @@ export function ProcessGroup({
         {/* 行首箭头：**它**才是"这行能展开"的信号（下划线是分隔，两件事别挤在一起）。
             进行中时这个槽位留空 —— 不是省事，是为了跑完那一刻文字不往左跳 20px。 */}
         <span className={styles.processLead} aria-hidden="true">
-          {canCollapse && (
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M2.5 4.5 6 8 9.5 4.5" />
-            </svg>
-          )}
+          {canCollapse && <ChevronDownIcon size={12} />}
         </span>
         <span className={styles.processLabel}>{head}</span>
         <span className={styles.processMeta}>{steps.length} 步</span>

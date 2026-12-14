@@ -28,6 +28,7 @@ import type {
   DirectoryListing,
 } from "@/app/services/workspaces/types";
 import styles from "./index.module.css";
+import { ChevronRightIcon, FolderIcon, PencilIcon } from "../ui/icons";
 
 type DirectoryBrowserProps = {
   /** 正在提交（登记中）：按钮禁用，避免连点建出两条记录 */
@@ -107,15 +108,7 @@ export function DirectoryBrowser({
           <Crumbs crumbs={listing?.crumbs ?? []} onEnter={load} />
 
           <div className={styles.pathRow}>
-            <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
-              <path
-                d="M2 11h2.2l6.1-6.1-2.2-2.2L2 8.8V11Z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.2"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <PencilIcon size={13} />
             <input
               ref={pathInputRef}
               className={styles.pathInput}
@@ -198,24 +191,9 @@ function BrowserList({
           type="button"
           onClick={() => onEnter(entry.path)}
         >
-          <FolderIcon />
+          <FolderIcon className={styles.folderIcon} size={16} />
           <span className={styles.name}>{entry.name}</span>
-          <svg
-            className={styles.chevron}
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            aria-hidden="true"
-          >
-            <path
-              d="M4.5 2.5 8 6l-3.5 3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <ChevronRightIcon className={styles.chevron} size={12} />
         </button>
       ))}
       {truncated ? (
@@ -284,25 +262,5 @@ function DriveBar({
         </button>
       ))}
     </div>
-  );
-}
-
-function FolderIcon() {
-  return (
-    <svg
-      className={styles.folderIcon}
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-    >
-      <path
-        d="M1.8 3.6h4.1l1.3 1.5h7v7.3H1.8V3.6Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
