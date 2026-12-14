@@ -21,9 +21,9 @@
 // 本组件是纯展示：过滤/键盘逻辑在 use-command-menu，这里只渲染列表 + 汇报交互。
 // ============================================================
 
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import styles from "./command-menu.module.css";
-import { groupCommands } from "@/app/lib/command-panel";
+import { groupCommands, scrollShiftToReveal } from "@/app/lib/command-panel";
 import type { CommandDescriptor, CommandSource } from "@/lib/commands";
 
 /** 组标题的文字。放组件里而不是数据层 —— 文案是 UI 的事，不是数据的事 */
@@ -48,10 +48,43 @@ export function CommandMenu({
   onPick,
 }: CommandMenuProps) {
   const groups = groupCommands(commands);
+  const popupRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * 高亮走到哪，可视区就跟到哪（C102）。
+   *
+   * 为什么必须手动滚：高亮是 **JS 态**（焦点始终留在 textarea，`↑↓` 只改
+   * `commandActiveIndex`）—— 浏览器只负责"让**焦点**元素可见"，这里没有焦点元素，
+   * 所以从来没人滚过这个容器。超出一屏后高亮项就停在可视区外面。
+   *
+   * 为什么不用 `scrollIntoView()`：它会顺带滚**所有祖先**（含页面本身）——
+   * 面板贴着输入框浮起，页面一跳输入框就晃，等于修一个小 bug 引入一个更大的打扰。
+   * 所以这里只动 `popup.scrollTop` 一个容器。
+   */
+  useEffect(() => {
+    const popup = popupRef.current;
+    const active = popup?.querySelector<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    );
+    if (!popup || !active) return;
+    const box = popup.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    const shift = scrollShiftToReveal({
+      item: { top: rect.top, bottom: rect.bottom },
+      viewport: { top: box.top, bottom: box.bottom },
+    });
+    // 0 = 已经看得见（含鼠标 hover 改高亮那种情况）⇒ 一动不动
+    if (shift !== 0) popup.scrollTop += shift;
+  }, [activeIndex, commands.length]);
 
   if (groups.length === 0) {
     return (
-      <div className={styles.popup} role="listbox" aria-label="斜杠命令与技能">
+      <div
+        className={styles.popup}
+        role="listbox"
+        aria-label="斜杠命令与技能"
+        ref={popupRef}
+      >
         <div className={styles.empty}>没有匹配的命令或技能</div>
       </div>
     );
@@ -62,7 +95,12 @@ export function CommandMenu({
   const flatIndex = new Map(commands.map((command, i) => [command.name, i]));
 
   return (
-    <div className={styles.popup} role="listbox" aria-label="斜杠命令与技能">
+    <div
+      className={styles.popup}
+      role="listbox"
+      aria-label="斜杠命令与技能"
+      ref={popupRef}
+    >
       {groups.map((group, groupIndex) => (
         <Fragment key={group.source}>
           {/* 空组已被 groupCommands 滤掉，所以"第一条之前"不会有标题 */}

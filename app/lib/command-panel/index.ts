@@ -76,3 +76,28 @@ export function filterCommands(
       ),
   );
 }
+
+/**
+ * 「把高亮项滚进可视区」要挪多少 `scrollTop`（C102）。
+ *
+ * 返回 `0` = **已经可见，不要动** —— 鼠标 hover 也会走到这里，而 hover 的项
+ * 本来就在视口内；对它"再对齐一次"等于抢走用户的滚动位置。
+ *
+ * 为什么这个算术住这（而不是组件里）：DOM 那半（`getBoundingClientRect` /
+ * `scrollTop`）留给组件，"该挪多少"是纯函数 —— 才能在 node 里单测（§8.4）。
+ *
+ * 为什么用四边差值而不是 `offsetTop`：面板有 6px 内边距 + 1px 边框，
+ * `offsetTop` 要扣 `offsetParent` 才准；两个 `getBoundingClientRect()` 相减
+ * 与 padding / border 无关。
+ */
+export function scrollShiftToReveal(input: {
+  item: { top: number; bottom: number };
+  viewport: { top: number; bottom: number };
+}): number {
+  const { item, viewport } = input;
+  // 先判上沿：一行 34px 远小于 240px 的视口，正常不会同时越界；
+  // 真同时越界（视口比一行还矮）时以上沿为准 —— 先让人看见开头。
+  if (item.top < viewport.top) return item.top - viewport.top;
+  if (item.bottom > viewport.bottom) return item.bottom - viewport.bottom;
+  return 0;
+}
