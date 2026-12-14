@@ -95,7 +95,7 @@ flowchart TB
 - **是什么**：`lib/tools/<工具名>/index.ts` **一工具一目录** + `ToolRegistry`（`lib/tools/index.ts`）
 - **怎么加**：新目录导出 `createXxxTool(ctx)`，在 `lib/tools/index.ts` 组装注册；`lib/tools/path-utils/` 自动圈住
 - **规矩怎么放**（**C34 定**）：模型看得见的"是什么 / 何时用"进 `description`；description 承载不了的跨调用习惯进 `RegisteredTool.guidelines`（**由注册表收进系统提示词，作者是工具自己**）
-- **实例**：**14 把**（list / read / write / write-note / edit / delete / grep / find / bash / todo / ask-user / skill / web-search / web-fetch）→ MCP 外部工具源（**C1**）/ read_image、move_file（**C12**）
+- **实例**：**14 把**（list / read / write / write-note / edit / delete / grep / find / bash / todo / ask-user / skill / web-search / web-fetch）→ MCP 外部工具源（**C1**）/ read_image（**C12**）
 - **⚠️ 已知缺口**：跨盘符绝对路径能穿出工作区（**C33**，故意未修，随 C6 的围栏语义一起定）
 
 ### 接缝 ③ 执行接缝（跑动作）

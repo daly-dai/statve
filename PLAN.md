@@ -177,13 +177,13 @@
 | C31 | **输入框改造**：纯文本 `<textarea>` → 结构化输入（片段模型 + 行内 chip）。用户 2026-09-16 提；须拍 **甲 / 乙 / 丙** + 与 C8·C14 的先后 | **待侦察**（DSH Web / opencode / codex / pi 的输入台 —— 尚未读过） | `doc/plan/c31-input-editor.md`（材料已归位 · 未定案） |
 | C32 | **项目级 agent 配置目录 `.statve/`**（含项目级技能 **+ `mcp.json`**），与用户级合并。用户 2026-09-17 定「下个版本要加上」；**2026-12-07 定「肯定要支持项目级和全局两种级别的 mcp」，但「当前只做全局的，工作空间级别加到 plan 里就好」** ⇒ 本项现在**不排期**；⚠️ 技能的**读取**已支持两级（C50 的四层根，缺的是"面板能管 + 同名可见诊断"） | **待侦察**（Claude Code `.claude/` / codex / DSH / opencode —— 尚未读过） | `doc/plan/c32-project-config.md`（材料已归位 · 未定案） |
 | C37 | **技能清单的规模策略**：可见技能上百时，提示词里那份清单怎么办（用户定性：**优化，不是缺陷**） | 用户 2026-09-17 提出 + 本机实测（21 条 / 4,390 字符）+ 各家一手对照；**触发条件：可见技能 > 40 条，或清单 > 8,000 字符** | `doc/plan/c37-skill-catalog-scale.md`（材料已归位 · 未定案） |
+| C12 | **多模态输入通道**：人贴图（粘贴 / 拖拽 / 选择文件）+ 模型读图（`read_image`）+ 共用附件存储、能力门（按模型声明判断收不收图）、请求降级、每请求图片预算。**原行的 `move_file` 判不做**（bash 够灵活；pi / codex / DSH 都没有独立 move 工具，移动是补丁里的一个动词） | **DSH 一手**：`read_image`（`tool-fs/src/read-image.ts`）+ 输入框附件（`ui-attachment`、`file-intake.ts`）+ 能力门（`inputModalities`）+ 纯文本占位（`content.ts`）；**2026-12-14 实测**：`deepseek-v4-flash` 收 `image_url`（HTTP 200，prompt_tokens 219）；用户 2026-12-14 定「move_file 不必要 / read_image 有道理 / 输入框要能贴图」 | `doc/plan/c12-multimodal-input.md`（材料已归位 · ⛔ 未定案） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
 
 | # | 做什么 | 依据 | 详细设计 · 验收 |
 |---|---|---|---|
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — |
-| C12 | move_file / read_image | Reasonix move_file / DSH read_image | — |
 | B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
 | C4 | 定时任务 | DSH schedule | — |
 | C5 | 遥测/分析面板 | pi usage-totals / DSH feedback；← 延伸自 A3（已完成） | — |
