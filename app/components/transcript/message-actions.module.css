@@ -1,0 +1,115 @@
+/* ============================================================
+   message-actions.module.css —— 消息底部的时间 + 复制（C103）
+   ============================================================
+   三条定死的判据（用户 2026-12-14 三遍原话）：
+     · 时间与复制是**同一块**、**一起**在悬停这条消息时现身
+     · 整簇贴自己那一侧（用户右 / 回答左），**不做两边对齐**
+     · 没有边框、没有底色（透出页面白，不吃气泡的 --surface-bubble）
+
+   尺寸逐字继承 C61（原 answer-actions）：22px 高 / 半径 5 / 图标 11 /
+   视觉 22、命中 32（::before 外扩 5px，因为 --hit 下限是 34）。
+   ============================================================ */
+
+.row {
+  display: flex;
+  align-items: center;
+  /* 时间与按钮相距 32 —— 这一行唯一的方向性参数 */
+  gap: 32px;
+  /* 高度一直占着：悬停时只翻透明度 ⇒ 内容不会跳（R7） */
+  height: 22px;
+  margin-top: 4px;
+  /* 不吃气泡底色、也不画任何边框（R8 / R9） */
+  background: none;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+
+/* 整簇贴自己那一侧：用户「时间 32 复制」贴右；回答「复制 32 时间」贴左 */
+.row[data-side="user"] {
+  justify-content: flex-end;
+}
+
+.row[data-side="model"] {
+  justify-content: flex-start;
+}
+
+/* 键盘 Tab 走到复制按钮上时也要现身（悬停那条规则住在父组件） */
+.row:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.acts {
+  display: inline-flex;
+  gap: 3px;
+  /* 按钮自带左右各 8px 内边距（hover 底色的形状，不能砍）。
+     用 -8px 抵掉它：① 视觉上「文字 ↔ 图标」就是 32（而不是 32+8）
+     ② 图标与消息边沿对齐（用户贴气泡右沿、回答贴正文左沿） */
+  margin-inline: -8px;
+}
+
+.act {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--ink-faint);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 0.12s,
+    background-color 0.12s;
+}
+
+/* 视觉 22、命中 32：向外扩 5px 的透明层。
+   ⚠️ 目的不是"看着小"，是"点得到"——可点性下限是 --hit: 34，22px 的按钮不能真的只有 22。 */
+.act::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 8px;
+}
+
+.act:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
+.act:focus-visible {
+  outline: 2px solid var(--pen-user);
+  outline-offset: 3px;
+}
+
+.act svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+.act[data-copied="true"] {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .act {
+    transition: none;
+  }
+}

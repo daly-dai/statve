@@ -16,6 +16,9 @@ import type { Workspace } from "@/lib/workspace";
 /** 每组默认先渲染几条（详案 4.4 规则 7） */
 export const INITIAL_VISIBLE_SESSIONS = 5;
 
+/** 点一次「展开其余 N 个」多露几条（C104，用户 2026-12-14 定） */
+export const EXPAND_STEP = 10;
+
 /** 分组只依赖这三个字段：传进来的对象原样保留（title / preview 都跟着走） */
 export type GroupableSession = {
   id: string;
@@ -66,17 +69,40 @@ export function groupSessions<T extends GroupableSession>(
 }
 
 /**
- * 折叠：一组只先展示前 `limit` 条，剩下的折成「展开其余 N 个」。
- * 展开态由界面持有（纯界面态，不落盘），这里只负责算。
+ * 点一次「展开」之后露到第几条：**每次 +10**，封顶到总数。
+ * 已经是全部（`current >= total`）就原样返回 —— 那时按钮已经变成「收起」了，
+ * 但函数保持幂等，免得"多调一次就出负数"。
+ */
+export function nextVisibleCount(current: number, total: number): number {
+  const safeTotal = Math.max(0, Math.floor(total));
+  const safeCurrent = Number.isFinite(current)
+    ? Math.max(0, Math.floor(current))
+    : INITIAL_VISIBLE_SESSIONS;
+  if (safeCurrent >= safeTotal) return safeTotal;
+  return Math.min(safeTotal, safeCurrent + EXPAND_STEP);
+}
+
+/**
+ * 折叠：给定"露到第几条"，算可见列表与剩余数。
+ *
+ * 两处夹取（界面因此不需要自己兜底）：
+ *   · 少于默认值 ⇒ 按 `INITIAL_VISIBLE_SESSIONS` 算（界面不该能传更小）；
+ *   · 超过总数 ⇒ 按总数算（删掉会话之后会撞到）。
  */
 export function foldGroup<T>(
   sessions: T[],
-  expanded: boolean,
-  limit: number = INITIAL_VISIBLE_SESSIONS,
+  visibleCount: number = INITIAL_VISIBLE_SESSIONS,
 ): { visible: T[]; hiddenCount: number } {
-  if (expanded || sessions.length <= limit) {
+  if (sessions.length <= INITIAL_VISIBLE_SESSIONS) {
     return { visible: sessions, hiddenCount: 0 };
   }
+  const wanted = Number.isFinite(visibleCount)
+    ? Math.floor(visibleCount)
+    : INITIAL_VISIBLE_SESSIONS;
+  const limit = Math.min(
+    sessions.length,
+    Math.max(wanted, INITIAL_VISIBLE_SESSIONS),
+  );
   return {
     visible: sessions.slice(0, limit),
     hiddenCount: sessions.length - limit,

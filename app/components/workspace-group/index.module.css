@@ -120,8 +120,12 @@
 /* 「展开其余 N 个」是一行文字，不是按钮面 —— 与组头的 ⌄ 形态区分开，
    避免两个"展开"看起来是同一件事 */
 .showMore {
-  margin: 2px 0 4px;
-  padding: 4px 8px;
+  /* C104 R7：文字左沿与会话标题对齐（同一条竖线）。
+     标题在 32px = 组体缩进 12 + 行 padding-left 32 − 行 margin-left 12；
+     这里用同样的算式：负边距吃掉组的 12px 缩进（悬停色带也像会话行一样从侧栏左沿起），
+     padding-left 32 落到标题那条竖线上。 */
+  margin: 2px 0 4px -12px;
+  padding: 4px 10px 4px 32px;
   border: 0;
   border-radius: 4px;
   background: transparent;

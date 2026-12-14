@@ -138,6 +138,17 @@ export type TranscriptTurn = {
    */
   durationMs?: number;
   /**
+   * 这一轮**回答写下的时刻**（界面把它显示成「返回时间」）。
+   *
+   * 取值 = 回合内**最晚**消息时间戳（与 `durationMs` 的右端同源）：
+   * assistant 的 `timestamp` 在流读完、装配最终消息时才写（`lib/deepseekModel`），
+   * 所以有回答时它就是"回答回来"的那一刻。
+   *
+   * **只在 `answer !== ""` 时给值** —— 没有回答就没有"返回时间"；
+   * `undefined` = 缺时间戳 / 没有回答 ⇒ 界面不渲染时间（不编数字）。
+   */
+  answeredAt?: number;
+  /**
    * 系统播报（C85）：回合里只有一条 `notice` 消息时填它。
    *
    * 为什么挂在回合上、而不是做成一个 `ProcessStep`：它不是"过程里的一步"，
@@ -209,12 +220,17 @@ function sliceTurns(messages: readonly AgentMessage[]): TurnSlice[] {
 }
 
 /**
- * 一个回合的墙钟时长：取回合内**最早**与**最晚**的消息时间戳之差。
+ * 一个回合的**时间范围**：最早与最晚的消息时间戳。
  * 用 min/max 而不是"首条/末条"，是因为不同来源的消息（用户 / 助手 / 工具结果）
  * 时间戳不保证严格单调；取极值就不会被顺序问题咬到。
  * 少于一条带时间戳的消息 ⇒ undefined（不编数字）。
+ *
+ * 一次遍历同时喂两个读数（`durationMs` 与 `answeredAt`）—— 两条事实同源，
+ * 不会出现"用时算的是 3 秒、返回时间却在 5 秒后"这种自相矛盾。
  */
-function durationOf(messages: readonly AgentMessage[]): number | undefined {
+function timeRangeOf(
+  messages: readonly AgentMessage[],
+): { startAt: number; endAt: number } | undefined {
   let earliest: number | undefined;
   let latest: number | undefined;
   for (const message of messages) {
@@ -224,7 +240,7 @@ function durationOf(messages: readonly AgentMessage[]): number | undefined {
     latest = latest === undefined ? ts : Math.max(latest, ts);
   }
   if (earliest === undefined || latest === undefined) return undefined;
-  return latest - earliest;
+  return { startAt: earliest, endAt: latest };
 }
 
 /** 助手消息的收尾原因 → 回合结局（别写成嵌套三元，读的人要数冒号） */
@@ -312,7 +328,6 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
     steps: [],
     answer: "",
     status: "ok",
-    durationMs: durationOf(slice.messages),
   };
 
   // 工具结果按 toolCallId 归位（结果总是跟在调用之后）
@@ -366,6 +381,14 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
       pushBlock({ turn, block, blockIndex, answerStart, results });
     });
   });
+
+  // 两个读数在**同一次**取范围里算出来：用时 = 首尾差；返回时间 = 尾端
+  // （只有真的产出了回答才给 —— 没有回答就没有"返回"这回事）。
+  const range = timeRangeOf(slice.messages);
+  if (range) {
+    turn.durationMs = range.endAt - range.startAt;
+    if (turn.answer !== "") turn.answeredAt = range.endAt;
+  }
 
   return turn;
 }
@@ -458,4 +481,42 @@ export function formatElapsed(ms: number): string {
     return minutes === 0 ? `${hours} 小时` : `${hours} 小时 ${minutes} 分`;
   }
   return seconds === 0 ? `${minutes} 分` : `${minutes} 分 ${seconds} 秒`;
+}
+
+/**
+ * 消息时刻**唯一**的写法（C103）：消息底部那一行时间用它。
+ *
+ * | 时机 | 写法 |
+ * |---|---|
+ * | 同一天 | `14:12` |
+ * | 同一年、别的天 | `12月13日 21:40` |
+ * | 跨年 | `2025年12月13日 21:40` |
+ *
+ * 为什么到分钟就够：它是"这条消息什么时候来的"的**回执**，不是秒表 ——
+ * 秒表那一支叫 `formatElapsed`（时长），两个函数别合并（一个是时刻、一个是长度）。
+ *
+ * `now` 从参数进来（默认 `Date.now()`）⇒ 纯函数、可测；
+ * 缺 / 非法时间戳 ⇒ 空串（界面据此不渲染，**不编数字**，同 4.15 的定案）。
+ */
+export function formatMessageTime(
+  timestamp?: number,
+  now: number = Date.now(),
+): string {
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return "";
+
+  const at = new Date(timestamp);
+  const reference = new Date(now);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const clock = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+
+  const sameDay =
+    at.getFullYear() === reference.getFullYear() &&
+    at.getMonth() === reference.getMonth() &&
+    at.getDate() === reference.getDate();
+  if (sameDay) return clock;
+
+  const monthDay = `${at.getMonth() + 1}月${at.getDate()}日`;
+  return at.getFullYear() === reference.getFullYear()
+    ? `${monthDay} ${clock}`
+    : `${at.getFullYear()}年${monthDay} ${clock}`;
 }

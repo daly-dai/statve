@@ -12,6 +12,7 @@ import {
   buildTranscript,
   countByCategory,
   formatElapsed,
+  formatMessageTime,
   reasoningSummary,
   toolCategoryOf,
 } from "./index";
@@ -346,6 +347,76 @@ describe("formatElapsed：时长只有一个写法（中文分秒）", () => {
   });
 });
 
+// ---------- C103：消息底部的时间 ----------
+
+describe("answeredAt：这一轮回答是什么时候回来的", () => {
+  it("= 回合内最晚消息时间戳（有回答时就是最后那条 assistant 的时刻）", () => {
+    // 与上面 durationMs 的夹具同源：用户 100 → 助手 2000 → 工具结果 3000 → 助手 4000
+    const turn = buildTranscript([
+      user("问"),
+      {
+        ...assistant([call("c1", "read_file", { path: "a.md" })]),
+        timestamp: 2000,
+      },
+      { ...result("c1", "read_file", "内容"), timestamp: 3000 },
+      { ...assistant([text("答")]), timestamp: 4000 },
+    ])[0];
+
+    expect(turn.answer).toBe("答");
+    expect(turn.answeredAt).toBe(4000);
+  });
+
+  it("没有回答（只有工具调用）⇒ 不给 answeredAt", () => {
+    const turn = buildTranscript([
+      user("问"),
+      {
+        ...assistant([call("c1", "read_file", { path: "a.md" })]),
+        timestamp: 2000,
+      },
+      { ...result("c1", "read_file", "内容"), timestamp: 3000 },
+    ])[0];
+
+    expect(turn.answer).toBe("");
+    expect(turn.answeredAt).toBeUndefined();
+  });
+
+  it("缺时间戳（老数据）⇒ undefined，不编数字", () => {
+    const turn = buildTranscript([
+      user("问", { timestamp: undefined as unknown as number }),
+      {
+        ...assistant([text("答")]),
+        timestamp: undefined as unknown as number,
+      },
+    ])[0];
+
+    expect(turn.answeredAt).toBeUndefined();
+    expect(turn.durationMs).toBeUndefined();
+  });
+});
+
+describe("formatMessageTime：时刻只有一个写法", () => {
+  const now = new Date(2026, 11, 14, 18, 0).getTime(); // 2026-12-14 18:00
+
+  it("同一天 → 只有时分", () => {
+    const at = new Date(2026, 11, 14, 14, 12).getTime();
+    expect(formatMessageTime(at, now)).toBe("14:12");
+  });
+
+  it("同一年、别的天 → 月日 + 时分", () => {
+    const at = new Date(2026, 11, 13, 21, 40).getTime();
+    expect(formatMessageTime(at, now)).toBe("12月13日 21:40");
+  });
+
+  it("跨年 → 年月日 + 时分", () => {
+    const at = new Date(2025, 11, 13, 21, 40).getTime();
+    expect(formatMessageTime(at, now)).toBe("2025年12月13日 21:40");
+  });
+
+  it("缺 / 非法时间戳 → 空串（界面据此不渲染）", () => {
+    expect(formatMessageTime(undefined, now)).toBe("");
+    expect(formatMessageTime(Number.NaN, now)).toBe("");
+  });
+});
 // ---------- C58：思考块在数据层的去处 ----------
 
 describe("思考块（C58 P1）", () => {

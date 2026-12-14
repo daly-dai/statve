@@ -14,12 +14,12 @@
 //   reasoning-row.tsx  思考行（C58）
 //   step-view.tsx      一条过程按 kind 分派到上面两个或"叙述 / 记录"
 //   process-group.tsx  过程组的折叠头 + 展开壳（+ 摘要文案 / 进行中抬头）
-//   answer-actions.tsx 回答底部的动作行（C61）
+//   message-actions.tsx 消息底部的时间 + 复制（C103，原 C61 的 answer-actions）
 // 这个文件只剩"回合"本身：气泡 + 过程组 + 回答 + 尾部说明。
 // ============================================================
 
 import { Markdown } from "../../markdown";
-import { AnswerActions } from "./answer-actions";
+import { MessageActions } from "./message-actions";
 import { NoticeCard } from "./notice-card";
 import { ProcessGroup } from "./process-group";
 import { formatElapsed, type TranscriptTurn } from "../../lib/transcript";
@@ -77,7 +77,11 @@ export function Transcript({
           >
             {turn.prompt !== "" && (
               <div className={styles.say}>
-                <p className={styles.bubble}>{turn.prompt}</p>
+                <div className={styles.promptMsg}>
+                  <p className={styles.bubble}>{turn.prompt}</p>
+                  {/* 气泡下方：时间（左）、复制（右），悬停这条消息才现身 */}
+                  <MessageActions side="user" text={turn.prompt} at={turn.at} />
+                </div>
               </div>
             )}
             <ProcessGroup
@@ -89,15 +93,17 @@ export function Transcript({
               liveElapsedMs={live ? liveElapsedMs : undefined}
             />
             {turn.answer !== "" && (
-              <>
+              <div className={styles.answerMsg}>
                 <div className={styles.answer}>
                   <Markdown>{turn.answer}</Markdown>
                 </div>
-                <AnswerActions
-                  answer={turn.answer}
-                  persistent={turn.status !== "ok"}
+                {/* 回答下方：复制（左）、时间（右）；流式中还没有"返回时刻" */}
+                <MessageActions
+                  side="model"
+                  text={turn.answer}
+                  at={live ? undefined : turn.answeredAt}
                 />
-              </>
+              </div>
             )}
             {!live &&
               turn.answer === "" &&
