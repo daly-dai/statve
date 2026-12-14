@@ -21,7 +21,7 @@
 
 import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
-import { CommandMenu } from "../command-menu";
+import { TriggerMenu } from "../trigger-menu";
 import { ContextMeter } from "../context-meter";
 import { StopIcon, ArrowUpIcon } from "../ui/icons";
 import { SkillChip } from "../skill-chip";
@@ -43,7 +43,7 @@ import type { SessionStats } from "@/lib/types";
  *
  * ⚠️ 必须定义在组件**之前**：eslint 的 `no-use-before-define` 会报（常量不提升）。
  */
-const COMPOSER_PLACEHOLDER = "描述你想要构建的内容，/调用指令";
+const COMPOSER_PLACEHOLDER = "描述你想要构建的内容，/ 调用指令，@ 引用文件";
 
 type ComposerProps = {
   /** useCommandMenu 的整套返回值：输入值 / 快照 / 键盘导航 / 提交 */
@@ -81,17 +81,14 @@ export function Composer({
   const {
     input,
     inputRef,
-    commandMenuOpen,
-    commandActiveIndex,
-    setCommandActiveIndex,
-    commandMenuRef,
-    filteredCommands,
+    panel,
+    menuRef,
     armedSkill,
     clearArmedSkill,
     handleInputChange,
+    handleCursorMove,
     handleKeyDown,
     handleBlur,
-    pickCommand,
     submit,
   } = command;
 
@@ -118,13 +115,15 @@ export function Composer({
             display:contents —— 包裹 div 不生成盒模型，不占 consoleFrame
             grid 的子项位（否则 popup 会把两列布局撑成两行），
             popup 的 absolute 定位祖先仍是 consoleFrame。 */}
-        {commandMenuOpen && (
-          <div ref={commandMenuRef} className={styles.commandLayer}>
-            <CommandMenu
-              commands={filteredCommands}
-              activeIndex={commandActiveIndex}
-              onActiveChange={setCommandActiveIndex}
-              onPick={pickCommand}
+        {panel.open && (
+          <div ref={menuRef} className={styles.commandLayer}>
+            <TriggerMenu
+              groups={panel.groups}
+              activeIndex={panel.activeIndex}
+              onActiveChange={panel.setActiveIndex}
+              onPick={panel.pick}
+              loading={panel.loading}
+              emptyText={panel.emptyText}
             />
           </div>
         )}
@@ -139,7 +138,18 @@ export function Composer({
           ref={inputRef}
           rows={1}
           value={input}
-          onChange={(event) => handleInputChange(event.target.value)}
+          onChange={(event) =>
+            handleInputChange(event.target.value, event.target.selectionStart)
+          }
+          onClick={(event) =>
+            handleCursorMove(event.currentTarget.selectionStart)
+          }
+          onKeyUp={(event) =>
+            handleCursorMove(event.currentTarget.selectionStart)
+          }
+          onSelect={(event) =>
+            handleCursorMove(event.currentTarget.selectionStart)
+          }
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
           placeholder={COMPOSER_PLACEHOLDER}

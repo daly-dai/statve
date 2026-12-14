@@ -206,6 +206,9 @@ export function buildSystemPromptBlocks({
         source: "会话头的 cwd",
         lines: [
           `你的工作空间是 ${workspaceRoot}。所有文件操作都通过工具完成。`,
+          // C14（2026-12-14）：@ 是**输入层语义**，不是某个工具的专属规矩
+          //（所以住这里，不塞进 tool guidelines；工具名一个字都不点）。
+          `用户可能用 @ 点名文件或目录（如 @src/app.ts、@"docs/设计 说明.md"、@src/）。相对路径从工作空间根解析；以 / 结尾是目录；需要内容时按需读取，不要凭空声称已经读过。`,
         ],
       }),
     );
