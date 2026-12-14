@@ -29,8 +29,8 @@
 .stepCat {
   flex: none;
   width: 20px;
-  text-align: center;
-  font-size: 11px;
+  display: grid;
+  place-items: center;
   color: var(--ink-faint);
 }
 

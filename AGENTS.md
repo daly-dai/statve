@@ -126,6 +126,14 @@
     - **实用信号**：一个 `useState` 只被一个 handler 用、且不影响别的状态 → **不抽**；两个以上 state 互相牵动 → **该抽了**
     - 先例：`use-command-menu`（状态机，page 550+→336 行）/ `use-sticky-scroll`（状态 + 副作用，页面只剩两行组装）
 
+11.10. **图标只有一条路线（2026-12-14 用户定，硬规则，不设例外）**：`app/` 下**新增或修改任何图标**，都必须走 `app/components/ui/icons/index.tsx`，**禁止**在业务组件里写内联 `<svg>`。
+    - **统一规格**：24 网格 · `fill="none"` · `stroke="currentColor"` · `stroke-width: 1.75` · 圆角端点 · `aria-hidden="true"`；**大小靠 `size` prop**，不再用网格本身表达大小。
+    - **三个例外，按名字列死**（清单写在 `scripts/check-icons.mjs` 里，不靠记性）：`app/components/ui/icons/`（新家）· `app/components/context-meter/index.tsx`（上下文占用圆环 = **数据可视化**，不是图标）· `app/components/nameplate/index.tsx`（`PenMark` = **品牌 logo**，属"身份"不属"操作符"）。
+    - **新增一个图标的四步，缺一步都算没做完**：① 从 lucide **抄路径**（`npm pack lucide-static@<版本>` 解包，照包里**实际文件名** —— lucide 改过名，`alert-triangle` 现在是 `triangle-alert`）→ ② 在 `ui/icons/index.tsx` 加组件并导出，文件头留 **ISC 署名 + 版本** → ③ 业务组件改 import、删掉原来那段内联 svg → ④ 跑 `node scripts/check-icons.mjs` + 闸门。
+    - **⚠️ 不装依赖**是这条路线的一半：`lucide-react` 是**另一条路线（方案 A）**，要装就得先改这一条规则 + 池子行，不能"顺手 add 一下"。理由：`lucide-static` 只是素材文件；而一旦能 `import`，这条约束就只能靠注释守，终究会破。
+    - **机器兜底**：`node scripts/check-icons.mjs` —— 例外清单之外出现 `<svg` 就失败（与 `scripts/check-plan.mjs` 同一路线：跑一下就报）。
+    - **为什么**：2026-11-18 实测 13 个内联 svg 散在 8 个文件、**6 种网格 × 9 种线宽** ⇒ 每个单看都对，并排放在一条工具栏上就"不齐"。这不是一次修完的事：**只有把"放哪"和"怎么画"都收成一条路，它才不会重新长回来**（同一逻辑见 `AGENTS.md` 10 条——把判据变成脚本，而不是变成记性）。
+
 ## 给人类（你自己）
 
 - 分层、路线图、功能映射看 `PLAN.md`。

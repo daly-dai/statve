@@ -134,6 +134,9 @@ export function ContextMeter({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
+        {/* ⚠️ 这里的 <svg> **不进** `ui/icons`（AGENTS.md 11.10 的例外，按名字列死）：
+          它是**数据可视化**（两个 circle + strokeDasharray 按百分比画），不是图标 ——
+          跟图标规格绑在一起会让"改图标"和"改读数"互相牵连。 */}
         <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden>
           <circle className={styles.track} cx="7" cy="7" r={RADIUS} />
           <circle

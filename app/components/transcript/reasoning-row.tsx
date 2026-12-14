@@ -13,6 +13,7 @@
 import { useState } from "react";
 import { Markdown } from "../../markdown";
 import { reasoningSummary, type ProcessStep } from "../../lib/transcript";
+import { ChevronDownIcon, LightbulbIcon } from "../ui/icons";
 import styles from "./reasoning-row.module.css";
 
 export function ReasoningRow({
@@ -34,9 +35,17 @@ export function ReasoningRow({
         aria-expanded={open}
       >
         <span className={styles.reasonLead} aria-hidden="true">
-          {open ? "▾" : "▸"}
+          <ChevronDownIcon
+            size={12}
+            style={{ transform: open ? undefined : "rotate(-90deg)" }}
+          />
         </span>
-        <span className={styles.reasonTitle}>思考</span>
+        {/* 2026-12-14 拍甲：图标替代汉字。可见的「思考」两个字换成灯泡，
+            语义用 sr-only 文本兜住 —— 屏幕阅读器读到的仍是"思考"，不是"一个图形"。 */}
+        <span className={styles.reasonTitle} aria-hidden="true">
+          <LightbulbIcon size={13} />
+        </span>
+        <span className={styles.srOnly}>思考</span>
         {/* 折叠时才给摘要：展开了正文就在下面，再留一行摘要是重复 */}
         {!open && summary !== "" && (
           <span

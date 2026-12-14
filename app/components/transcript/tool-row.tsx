@@ -11,21 +11,39 @@
 // （原型文件已于 2026-12-10 清理）。
 // ============================================================
 
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import type { ProcessStep, ToolCategory } from "../../lib/transcript";
+import {
+  BookOpenIcon,
+  DotIcon,
+  FilePenIcon,
+  GlobeIcon,
+  ListChecksIcon,
+  MessageCircleQuestionIcon,
+  SearchIcon,
+  SparklesIcon,
+  TerminalIcon,
+  type IconProps,
+} from "../ui/icons";
 import styles from "./tool-row.module.css";
 
-/** 类别在行首的两个字标记（没有图标体系时的最省做法） */
-const CATEGORY_MARK: Record<ToolCategory, string> = {
-  read: "读",
-  search: "搜",
-  write: "写",
-  command: "令",
-  fetch: "取",
-  ask: "问",
-  plan: "计",
-  skill: "技",
-  other: "·",
+/**
+ * 类别标记：**图标**（2026-12-14 用户拍甲：图标替代汉字）。
+ *
+ * 换掉了原来的九个汉字「读 / 搜 / 写 / 令 / 取 / 问 / 计 / 技 / ·」——
+ * 为什么可以不要文字：这一行右边紧跟着**工具真名**（`read_file` / `bash` …），
+ * 语义在那里；行首这个 20px 的槽只回答"哪一类"。
+ */
+const CATEGORY_ICON: Record<ToolCategory, ComponentType<IconProps>> = {
+  read: BookOpenIcon,
+  search: SearchIcon,
+  write: FilePenIcon,
+  command: TerminalIcon,
+  fetch: GlobeIcon,
+  ask: MessageCircleQuestionIcon,
+  plan: ListChecksIcon,
+  skill: SparklesIcon,
+  other: DotIcon,
 };
 
 /** 状态标记：✓ 成功 / ✗ 失败 / … 还没有结果 */
@@ -57,6 +75,7 @@ export function ToolRow({ step, live }: ToolRowProps) {
   const [copied, setCopied] = useState(false);
   const output = step.result || live || "";
   const lines = output === "" ? 0 : output.split("\n").length;
+  const CategoryIcon = CATEGORY_ICON[step.category];
 
   const copy = async () => {
     try {
@@ -78,7 +97,7 @@ export function ToolRow({ step, live }: ToolRowProps) {
         data-status={step.status}
       >
         <span className={styles.stepCat} aria-hidden="true">
-          {CATEGORY_MARK[step.category]}
+          <CategoryIcon size={14} />
         </span>
         <span className={styles.stepName}>{step.name}</span>
         <span className={styles.stepArg}>{argBrief(step.args)}</span>

@@ -22,6 +22,7 @@ import type { Workspace } from "../../lib/use-workspaces";
 import { foldGroup, type SessionGroup } from "../../lib/session-groups";
 import { SessionRow } from "./session-row";
 import { WorkspaceGroup } from "../workspace-group";
+import { FolderPlusIcon } from "../ui/icons";
 import styles from "./session-list.module.css";
 
 type SessionListProps = {
@@ -119,7 +120,7 @@ export function SessionList({
           aria-label="新增工作空间"
           onClick={onCreateWorkspace}
         >
-          <FolderPlusIcon />
+          <FolderPlusIcon size={18} />
         </button>
       </div>
 
@@ -198,25 +199,5 @@ export function SessionList({
         )}
       </div>
     </aside>
-  );
-}
-
-/** 「新增工作空间」的图标：文件夹 + 加号（2026-11-17 从「＋」文字换掉，好调大小） */
-function FolderPlusIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-      <path d="M12 11v5M9.5 13.5h5" />
-    </svg>
   );
 }
