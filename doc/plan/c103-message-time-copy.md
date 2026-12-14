@@ -330,3 +330,36 @@ type MessageActionsProps = {
 2. 时间精度：默认**到分钟**（秒不显示）。用户若要秒，改 `formatMessageTime` 一处 + 三条单测。
 3. 原型里"复制成功"的反馈在**纯图标**形态下只有换图标（⧉ → ✓，1.5s）。若用户希望有文字提示（如一闪而过的「已复制」气泡），那是另一种形态（会引入浮层定位），**不在本项范围**，需要单独拍。
 4. （实施时才知道的）短消息 + 带日期时间时"行比气泡宽"是否可接受 —— 见 §3.2 的副作用；真机看一眼再决定要不要让气泡跟着变宽。
+
+---
+
+## 七、实施记录（2026-12-14，`338e8e5`）
+
+### 7.1 终态清单（每一项都有结论，不留 `—`）
+
+| 项 | 终态 | 落点 |
+|---|---|---|
+| 回合数据加「回答写下的时刻」 | **完成** | `app/lib/transcript/index.ts`（`TranscriptTurn.answeredAt`） |
+| 一次遍历同源喂两个读数 | **完成** | `timeRangeOf()`（`durationMs` = 首尾差、`answeredAt` = 尾端） |
+| 时刻的唯一写法（今天/跨天/跨年、缺省空串） | **完成** | `formatMessageTime()` |
+| 消息底部动作行（两侧共用、悬停才现） | **完成** | `app/components/transcript/message-actions.{tsx,module.css}` |
+| 用户气泡下方接线 | **完成** | `index.tsx` 的 `.promptMsg`（气泡 + 动作行是兄弟） |
+| 回答下方接线（流式中不给时间） | **完成** | `index.tsx` 的 `.answerMsg` |
+| 悬停范围收窄到「这条消息」 | **完成** | `index.module.css`（`.promptMsg` / `.answerMsg` + `:focus-within`） |
+| 播报卡片收编同一个 formatter | **完成** | `notice-card.tsx`（跨天会带日期） |
+| C61 的「失败 / 被打断常驻」 | **明确不做**（用户"一律 hover 才现"） | —— |
+| 时间常驻 | **明确不做**（同上） | —— |
+| 新落盘字段 / 相对时间 / 侧栏时间改造 | **明确不做** | 见 §4.5 |
+
+### 7.2 与详案的差异（都是实施时才知道的）
+
+1. **单测是 7 条不是 6 条**：`answeredAt` 3 条（有回答 / 没回答 / 缺时间戳）+ `formatMessageTime` 4 条（同天 / 跨天 / 跨年 / 非法）。
+2. **`turn.at` 运行时可能不是数字**（老数据缺 `timestamp`），而类型写的是 `number` —— 不去改 `TranscriptTurn` 的公共形状，改由 `formatMessageTime(undefined)` 返回空串兜住（不编数字）。
+3. **`.turn:hover` 那条旧规则删掉了**：C61 是"悬停整轮"，这次按用户要求收窄到"悬停这条消息"。行为变化：鼠标停在过程组上，回答的复制按钮不再亮起来。
+4. **提交钩子会改文件**：commit 时 `lint-staged` 自动跑 `eslint --fix` + `prettier --write`（只动空白）；提交前手动闸门已全绿。
+
+### 7.3 验收结果
+
+- 单测：`app/lib/transcript` **33 通过**（+7）；全量 **1365 通过 / 2 跳过**（96 文件）
+- 闸门：`tsc` 0 · `eslint` 0 · `prettier` 0 · `check-plan` ✅ · `check-icons` ✅ · 红线（`lib/agent/index.ts`）零改动
+- 真机：用户 2026-12-14 看过原型与实现后回「没问题」；剪贴板两条按项目先例需要人手点，**未收到失败回报**
