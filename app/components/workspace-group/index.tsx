@@ -215,12 +215,19 @@ export function WorkspaceGroup({
         </div>
       ) : null}
 
-      {collapsed ? null : (
-        <div className={styles.body}>
-          {children}
-          {sessionFooter}
+      {/* C106：恒挂载 + grid 轨道过渡（见 index.module.css 的 .collapse）；收起时 inert 关掉可达性 */}
+      <div
+        className={styles.collapse}
+        data-collapsed={collapsed ? "true" : undefined}
+        inert={collapsed}
+      >
+        <div className={styles.collapseInner}>
+          <div className={styles.body}>
+            {children}
+            {sessionFooter}
+          </div>
         </div>
-      )}
+      </div>
     </section>
   );
 }

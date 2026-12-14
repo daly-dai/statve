@@ -12,6 +12,7 @@
   width: var(--col); /* 与输入框卡片同列 */
   margin: 0 auto;
   padding: 0 0 18px;
+  animation: rise-in var(--motion-dur-enter) var(--motion-ease-out) both;
 }
 
 .brand {

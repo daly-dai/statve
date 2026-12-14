@@ -114,6 +114,27 @@
      在 1920 屏上完全不生效——就是流式；只对超宽屏兜底（内容列 > 1600px），
      否则一行会到 150+ 字。想彻底不限，这里写 none 即可。 */
   --sheet-max: 1600px;
+
+  /* 动效（C106，2026-12-14）：只用于现有元素，不改任何静态外观。
+     全局关闭有两条路：系统 prefers-reduced-motion，或配置 STATVE_ANIMATIONS=off
+     （→ app/layout.tsx 写 <html data-motion="off">，见本文件末尾）。 */
+  --motion-dur-enter: 420ms;
+  --motion-dur-ui: 160ms;
+  --motion-dur-collapse: 280ms;
+  --motion-dur-press: 90ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-press: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* 视觉（C106 二次改版，2026-12-14，按已确认原型）：侧栏材质 + 玻璃输入卡 */
+  --chrome: #f5f5f7;
+  --chrome-line: rgba(17, 19, 21, 0.07);
+  --surface-glass: rgba(255, 255, 255, 0.88);
+  --shadow-glass:
+    0 1px 2px rgba(17, 19, 21, 0.04), 0 10px 30px rgba(17, 19, 21, 0.07);
+  --shadow-pill:
+    0 0 0 1px rgba(17, 19, 21, 0.04), 0 1px 2px rgba(17, 19, 21, 0.06);
+  --ring-focus: 0 0 0 4px rgba(47, 75, 153, 0.1);
+  --radius-composer: 18px;
 }
 
 /* ============ 元素重置 ============ */
@@ -213,6 +234,38 @@ pre,
 @keyframes caret {
   50% {
     opacity: 0;
+  }
+}
+
+/* C106 入场：CSS Modules 不 scope 动画名，共享的关键帧住这里 */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rise-card {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -417,6 +470,21 @@ pre,
   }
 }
 
+/* 全局关闭动效（C106）：
+   ① 配置 STATVE_ANIMATIONS=off → <html data-motion="off">（服务端直出，无闪烁）
+   ② 系统 prefers-reduced-motion: reduce
+   两条都带 !important 覆盖全站 —— 以后新增的 CSS 动画 / 过渡不用逐个组件记得写判断。
+   ⚠️ 根元素自己也要列上（只写 html[...] * 匹配不到 html / body 上写的过渡）；
+   scroll-behavior 不在 animation/transition 里，必须单独关。 */
+html[data-motion="off"],
+html[data-motion="off"] *,
+html[data-motion="off"] *::before,
+html[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 /* 全局无障碍：用户偏好减少动效时全部关闭（组件模块的动画也被覆盖） */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -424,5 +492,6 @@ pre,
   *::after {
     animation: none !important;
     transition: none !important;
+    scroll-behavior: auto !important;
   }
 }

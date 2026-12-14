@@ -27,8 +27,9 @@
   grid-template-rows: 44px minmax(0, 1fr) auto;
   min-height: 0;
   min-width: 0;
-  background: var(--recorder);
-  border-right: 1px solid var(--line);
+  /* C106 二次改版：侧栏材质（原型 --chrome）+ 更轻的结构线 */
+  background: var(--chrome);
+  border-right: 1px solid var(--chrome-line);
 }
 
 /* ---- 右栏第一行「会话标题 + 模型名」已拆成组件：见 app/components/session-bar/ ---- */
@@ -43,7 +44,14 @@
   grid-template-rows: auto auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  background: var(--paper);
+  /* C106：极淡的中心亮、四周略灰 —— 玻璃输入卡背后有东西可“透”，
+     不改变版式（白 → #f6f6f8，肉眼几乎只是"有层次"）。 */
+  background: radial-gradient(
+    1100px 520px at 50% 44%,
+    #fff 0%,
+    #fbfbfd 60%,
+    #f6f6f8 100%
+  );
   /* 列宽要按**右栏宽度**算，而不是按"各自父级的内容盒"算 —— 转录稿有滚动条
      （内容盒窄 18px），照 100% 算会算出 809、输入框却是 823，两条列错位 14px
      （70% 时实测；60% 时因为都撞上 720 的下限、碰巧一样）。

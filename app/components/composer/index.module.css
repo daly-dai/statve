@@ -34,19 +34,21 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: end;
-  /* ⭐ 2026-11-18：三个间距是**三个数**，各管一件事（用户定 8 / 4 / 6）：
-       ① 文字 → 工具栏           = gap           = 8
-       ② 工具栏 → 卡片下沿        = padding-bottom = 4
-       ③ 卡片下沿 → 底栏读数      = .statusBar 的 margin-top = 6
-     ② 从 11 收到 4：原来卡片下沿到那颗 34px 发送圆还留着 11px，比上面的 8px 还松，
-     整块"底重、上挤"。收完之后卡高 88 → 81，圆是"落"在卡片上的。
-     ⚠️ 代价记在这里：② 取 4 后，键盘 :focus-visible 环离卡片边只剩 2px ——
-     实机上若觉得挤，改 outline-offset 往内画，**不要动间距**。 */
-  gap: 8px;
-  padding: 11px 10px 4px 16px;
-  background: var(--plate);
-  border: 1px solid var(--line-strong); /* 主输入框：唯一允许用结构线的控件 */
-  border-radius: var(--r-lg);
+  /* C106（2026-12-14 二次改版）：按已确认原型换成「玻璃输入卡」——
+     半透明 + 背景模糊 + 18px 圆角 + 轻投影。旧的 8 / 4 / 6 间距口径作废。 */
+  gap: 6px;
+  padding: 14px 14px 10px 18px;
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  backdrop-filter: blur(24px) saturate(1.5);
+  border: 1px solid rgba(17, 19, 21, 0.08);
+  border-radius: var(--radius-composer);
+  box-shadow: var(--shadow-glass);
+  /* 入场一次；聚焦的边框 / 光晕用过渡 */
+  animation: rise-card var(--motion-dur-enter) var(--motion-ease-out) 60ms both;
+  transition:
+    border-color var(--motion-dur-ui) ease,
+    box-shadow var(--motion-dur-ui) ease;
 }
 
 /* C13：命令补全面板的包裹层——不生成盒模型、不占 grid 子项位，
@@ -56,8 +58,10 @@
 }
 
 .consoleFrame:focus-within {
-  border-color: var(--pen-user);
-  box-shadow: 0 0 0 3px rgba(47, 75, 153, 0.1);
+  border-color: rgba(47, 75, 153, 0.35);
+  box-shadow:
+    var(--ring-focus),
+    0 12px 34px rgba(17, 19, 21, 0.09);
 }
 
 /* 输入框卡片顶部左侧的工作空间名（空会话才显示）。
@@ -65,18 +69,23 @@
    排版不用动。 */
 .wsRow {
   grid-column: 1 / -1;
-  display: flex;
+  justify-self: start;
+  display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding-bottom: 8px;
   margin-bottom: 2px;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  background: rgba(29, 33, 39, 0.045);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  letter-spacing: 0.02em;
   color: var(--ink-mid);
 }
 
 .wsMark {
+  display: grid;
+  place-items: center;
   color: var(--ink-faint);
 }
 
@@ -92,9 +101,10 @@
   background: none;
   outline: none;
   resize: none;
-  padding: 6px 0;
-  font-size: 15px; /* V2：14 → 15 */
-  line-height: 1.6;
+  min-height: 52px;
+  padding: 6px 2px 10px;
+  font-size: 16px;
+  line-height: 1.65;
   max-height: 140px;
 }
 
@@ -102,11 +112,11 @@
   color: var(--ink-faint);
 }
 
-/* 发送：34px 圆形图标按钮（C57 用户定 —— 抄 DSH；文字按钮在没有图标体系时更稳，
-   但我们已经有图标先例了：审批卡的 Y/N 徽标、组头的 ＋/⋯） */
+/* 发送：36px 圆形图标按钮（C106 按原型 34 → 36；按下 / 松手由 JS 弹簧驱动，
+   这里不再写 transform 的 CSS 过渡，否则会和逐帧 transform 打架） */
 .consoleSend {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -115,6 +125,11 @@
   background: var(--ink);
   color: var(--plate);
   cursor: pointer;
+  box-shadow: 0 2px 6px rgba(17, 19, 21, 0.18);
+  will-change: transform;
+  transition:
+    background-color var(--motion-dur-ui) ease,
+    opacity var(--motion-dur-ui) ease;
 }
 
 .consoleSend:hover:not(:disabled) {
@@ -125,13 +140,14 @@
   background: var(--line-soft);
   color: var(--ink-faint);
   cursor: default;
+  box-shadow: none;
 }
 
 /* 停止按钮：run 进行中发送按钮的「变身」（位置不变，角色切换）。
-   危险操作，用错误色系（与原来的 .btn-stop 同语言）；同样是 34px 圆。 */
+   危险操作，用错误色系；同样是 36px 圆（与发送钮同位置）。 */
 .consoleStop {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
   padding: 0;
@@ -140,11 +156,24 @@
   background: var(--pen-error);
   color: var(--plate);
   cursor: pointer;
+  will-change: transform;
+  transition:
+    background-color var(--motion-dur-ui) ease,
+    opacity var(--motion-dur-ui) ease;
 }
 
 .consoleStop:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* 玻璃卡在没有背景可透时的降级（系统开启「减少透明」） */
+@media (prefers-reduced-transparency: reduce) {
+  .consoleFrame {
+    background: #fff;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* C13：输入台工具栏（C57 起是卡片的第三层，横跨整宽）。
@@ -154,7 +183,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .consoleActionsRight {

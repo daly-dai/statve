@@ -13,7 +13,7 @@
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
-  background: var(--recorder);
+  background: var(--chrome);
   /* 竖线改画在 .leftColumn 上（品牌行也要有这条线），这里不再画 */
 }
 
@@ -25,7 +25,8 @@
   gap: 8px;
   height: var(--hit);
   padding: 0 8px 0 14px;
-  background: var(--recorder);
+  background: var(--chrome);
+  animation: fade-in var(--motion-dur-enter) ease-out 40ms both;
 }
 
 .sidebarTitle {
@@ -50,6 +51,9 @@
   color: var(--ink-mid);
   line-height: 1;
   cursor: pointer;
+  transition:
+    background-color var(--motion-dur-ui) ease,
+    color var(--motion-dur-ui) ease;
 }
 
 .sidebarAdd:hover {
@@ -58,12 +62,30 @@
 }
 
 .sessionList {
+  position: relative; /* C106：白卡片（.highlight）是这里的绝对定位子元素 */
   overflow-y: auto;
   min-height: 0;
   min-width: 0;
-  /* 左右不留白（2026-11-17 用户定）：当前会话要**整行**高亮到侧栏两边。
-     行自己用负的左边距吃掉 workspace-group 的 12px 缩进，见 .sessionItem */
   padding: 0 0 8px;
+}
+
+/* C106（2026-12-14 二次改版）：当前会话的白色滑卡片 —— 位置由 JS 弹簧写
+   transform / width / height（app/lib/motion/use-selection-pill.ts）。 */
+.highlight {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow-pill);
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+  will-change: transform, width, height;
+}
+
+.highlight[data-hidden="true"] {
+  opacity: 0;
 }
 
 /* 「在这里开第一个会话」那一行已删（2026-11-17：空组只剩组头，点组头 ＋ 建） */
@@ -84,22 +106,21 @@
    ⚠️ 预览（第一条消息摘要）不再单独占一行 —— 标题本来就是"标题 ?? 预览"，
    没改过名的会话照样看得到那句话。
 
-   ⚠️ 2026-11-17 第二轮（用户定）：**高亮要贴边、不要边框**。
-   这行现在是"满宽的色带"，不是一块"药丸"：
-     · 去掉 border / border-radius（原先是 1px 透明边 + 圆角，看着像小卡片）
-     · 左边距 -12px 吃掉 `workspace-group > .body` 的 12px 缩进 ⇒ 色带从侧栏
-       最左边开始；右侧本来就没有内边距 ⇒ 色带正好到右边
-     · 文字仍缩进 32px：18px 给状态点留位（点绝对定位、不参与排布），
-       点占 18–24，之后 8px 才是标题 */
+   C106（2026-12-14 二次改版）起：选中不再是「满宽色带」，而是内缩 8px 的圆角
+   白卡片 —— 卡片由 `.highlight` 那块绝对定位层画，行自己保持透明。
+   ⚠️ 行必须在 .highlight 之上（z-index: 1），否则文字会被卡片盖住。 */
 .sessionItem {
   position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: var(--hit);
-  margin: 0 0 1px -12px;
+  margin: 0 8px 2px;
   padding: 3px 10px 3px 32px;
+  border-radius: 8px;
   cursor: pointer;
+  transition: background-color var(--motion-dur-ui) ease;
 }
 
 .sessionItem:hover {
@@ -108,14 +129,14 @@
   ); /* C35：原来借「面」（--paper）——在侧栏上是"变亮"，与仓库页的"变暗"方向相反 */
 }
 
-/* 当前会话：状态类故意全局（JSX 拼 is-current）。
-   ⚠️ 2026-11-17 用户两次改：① **只要面、不要边**（原来配 1px --line 细环，像带框的卡片）
-   ② 底色**不够明显**，换成 `--feed-selected`（同一支墨 9%，≈ #e6e6e7）。
-   原来用的是 `--plate` —— 一块"面"，而面和侧栏底都是白的 ⇒ 选中等于没选中。
-   六档候选的对比 demo 文件已于 2026-12-10 清理。 */
+/* 当前会话：状态类故意全局（JSX 拼 is-current）。选中面由 .highlight 画，
+   这里只把行本身保持透明（行叠在卡片上面）。 */
 .sessionItem:global(.is-current) {
-  /* c35-allow: 这是「当前项的面」，不是反馈 —— 但取的是 --feed-selected（不是 --plate） */
-  background: var(--feed-selected);
+  background: transparent;
+}
+
+.sessionItem:global(.is-current):hover {
+  background: transparent;
 }
 
 .sessionTitle {

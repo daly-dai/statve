@@ -22,11 +22,14 @@
      （2026-12-04 用户实拍：弹框里一排"无意义的边框"） */
   border: 0;
   border-top: 1px solid var(--line);
-  background: var(--recorder);
+  background: var(--chrome);
   color: var(--ink-mid);
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--motion-dur-ui) ease,
+    color var(--motion-dur-ui) ease;
 }
 
 .entry:hover {
