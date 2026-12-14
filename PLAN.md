@@ -178,21 +178,21 @@
 | C32 | **项目级 agent 配置目录 `.statve/`**（含项目级技能 **+ `mcp.json`**），与用户级合并。用户 2026-09-17 定「下个版本要加上」；**2026-12-07 定「肯定要支持项目级和全局两种级别的 mcp」，但「当前只做全局的，工作空间级别加到 plan 里就好」** ⇒ 本项现在**不排期**；⚠️ 技能的**读取**已支持两级（C50 的四层根，缺的是"面板能管 + 同名可见诊断"） | **待侦察**（Claude Code `.claude/` / codex / DSH / opencode —— 尚未读过） | `doc/plan/c32-project-config.md`（材料已归位 · 未定案） |
 | C37 | **技能清单的规模策略**：可见技能上百时，提示词里那份清单怎么办（用户定性：**优化，不是缺陷**） | 用户 2026-09-17 提出 + 本机实测（21 条 / 4,390 字符）+ 各家一手对照；**触发条件：可见技能 > 40 条，或清单 > 8,000 字符** | `doc/plan/c37-skill-catalog-scale.md`（材料已归位 · 未定案） |
 | C12 | **多模态输入通道**：人贴图（粘贴 / 拖拽 / 选择文件）+ 模型读图（`read_image`）+ 共用附件存储、能力门（按模型声明判断收不收图）、请求降级、每请求图片预算。**原行的 `move_file` 判不做**（bash 够灵活；pi / codex / DSH 都没有独立 move 工具，移动是补丁里的一个动词） | **DSH 一手**：`read_image`（`tool-fs/src/read-image.ts`）+ 输入框附件（`ui-attachment`、`file-intake.ts`）+ 能力门（`inputModalities`）+ 纯文本占位（`content.ts`）；**2026-12-14 实测**：`deepseek-v4-flash` 收 `image_url`（HTTP 200，prompt_tokens 219）；用户 2026-12-14 定「move_file 不必要 / read_image 有道理 / 输入框要能贴图」 | `doc/plan/c12-multimodal-input.md`（材料已归位 · ⛔ 未定案） |
+| B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
+| C4 | 定时任务 | DSH schedule | — |
+| C7 | 设置页 | DSH settings / pi .pi/；← **依赖 C6（工作区）** | `doc/plan/c7-config.md` |
+| C9 | 代码执行器（python） | smolagents local_python_executor；← **依赖 C2（沙箱）** | — |
+| C25 | **多模型支持**（2026-09-14 目的变更后**从「暂缓」翻为「要做」**）：接第二家 provider，**验证 `TeachingModel` 接缝真的能换** | pi `packages/ai`（pi-ai 包，多 provider 抽象）；我们的 `config.provider` + `TeachingModel` 接缝已留（A5 的两次调用已证明端点可分开） | `doc/plan/c25-multi-provider.md`（材料已归位 · 未定案） |
+| C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
 
 | # | 做什么 | 依据 | 详细设计 · 验收 |
 |---|---|---|---|
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — |
-| B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
-| C4 | 定时任务 | DSH schedule | — |
 | C5 | 遥测/分析面板 | pi usage-totals / DSH feedback；← 延伸自 A3（已完成） | — |
-| C7 | 设置页 | DSH settings / pi .pi/；← **依赖 C6（工作区）** | `doc/plan/c7-config.md` |
-| C9 | 代码执行器（python） | smolagents local_python_executor；← **依赖 C2（沙箱）** | — |
 | C10 | goal 三件套 | DSH goal / CodeWhale goal / Reasonix update_goal | — |
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
-| C25 | **多模型支持**（2026-09-14 目的变更后**从「暂缓」翻为「要做」**）：接第二家 provider，**验证 `TeachingModel` 接缝真的能换** | pi `packages/ai`（pi-ai 包，多 provider 抽象）；我们的 `config.provider` + `TeachingModel` 接缝已留（A5 的两次调用已证明端点可分开） | `doc/plan/c25-multi-provider.md`（材料已归位 · 未定案） |
-| C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
 | C105 | **`@` 菜单里的「会话引用」候选**：选一条历史会话引入当前对话 | DSH 的 `@` 菜单同框返回文件 + 会话候选、codex 的 task mention（`@标题` → `thread://id`，提交时要求模型先 `read_thread`）；**用户 2026-12-14 定「先做文件引用，会话候选后面再说」⇒ 入池**。⚠️ 卡点不是 UI 而是**纯文本装不下会话 id**：文件路径本身唯一，标题会重名/被改，V1 只能走 `@会话:<id>` 这类文本约定，或等 C31 的片段模型把 id 装进去；模型侧还需要一把 `read_session`（现在没有） | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
@@ -345,6 +345,7 @@
 | C30 | **改名：`Teaching Agent` / `agent-learn` → `statve`**（2026-09-16 用户拍板；「观测台」一并清理） | `workspace/agent命名-欧洲小语种候选.md` §5.5（占用矩阵，RDAP 实测）+ §2.1（词义） | 交付证据：✅ 代码 / UI / 文档全落地（`package.json` name · `app/layout.tsx` 标题 · `nameplate` wordmark · 提示词自称 · 护栏消息 · User-Agent）；旧三串 0 命中（2026-09-18 复核） ｜ `doc/plan/rename-statve.md`（补记 3：仓库名已改） |
 | C42 | **`PLAN.md` 池子表结构收缩：6 列 → 4 列（`ID / 做什么 / 依据 / 去向`）+ 文末「已交付」区**（2026-09-18 定） | 2026-09-18 实测（列数 / 字符数）+ C19 的干跑先例 | 交付证据：✅ 2026-12-14 落地 —— 6 列 → **4 列**、状态从「一格」改成「小节」、`check-plan` 重写成「7 查 1 提示」（新增头号检查：**一个 ID 只能出现一次**）；未交付池子 45,689 → **17,033 字符（−63%）**，已交付的 69 项独立成 `7.3.7`；130 行 / 520 格做过子串自检（丢字 0 处） ｜ `doc/plan/c42-pool-table-shrink.md` |
 | C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` ｜ **交付证据（2026-12-14）**：乙方案落地 —— 统一触发面板（`/` 与 `@` 共用）、`@path` 纯文本、**不注入内容**（与池子原文假设不同，见详案 2026-12-14 节）；三笔 `7928e38` / `1cf0529` / `b4efdb5`；单测 **1423 通过 / 2 跳过**，tsc·eslint·prettier·check-icons·check-plan 全 0；用户真机确认可提交；性能加固 `ed98219`（暖请求 120→24ms，详案 7.5） |
+| C106 | **首页动效与视觉补齐（按已确认原型）**：给现有首页加动效；按原型补侧栏白色滑块 + 玻璃输入卡 + 手写弹簧动效；并加全局关闭动效的配置（`STATVE_ANIMATIONS=off`）与防绕过规则（AGENTS 11.11 + `app/lib/motion` 唯一出口 + `scripts/check-motion.mjs`） | 用户 2026-12-14「动态效果是 ok 的」「目前页面的元素不要改变 我们这次只增加动效」「方不方便增加一个全局配置 可以关闭动画效果」「效果一般般 没有 demo 好看」→ 选定「侧边栏的白色滑块 / 玻璃输入卡 / 弹簧动效」（预备轨、大标题明确不要；弹簧手写）；原型 `workspace/prototype-homepage.html` 的动效已确认；apple-design（WWDC《Designing Fluid Interfaces》）| 交付证据：首轮 CSS 动效 + 二次改版（白滑块 / 玻璃卡 / 手写弹簧）落地；tsc / lint / format / test（1434 通过 / 2 跳过，motion 9 用例）/ check-motion / check-icons / check-plan 全绿；见详案 `doc/plan/home-motion.md` 第七、八节（终态 5.3 + 实施记录 7/8） |
 
 ### 7.4 落地原则（核心规则）
 

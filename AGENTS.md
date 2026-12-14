@@ -137,6 +137,13 @@
     - **机器兜底**：`node scripts/check-icons.mjs` —— 例外清单之外出现 `<svg` 就失败（与 `scripts/check-plan.mjs` 同一路线：跑一下就报）。
     - **为什么**：2026-11-18 实测 13 个内联 svg 散在 8 个文件、**6 种网格 × 9 种线宽** ⇒ 每个单看都对，并排放在一条工具栏上就"不齐"。这不是一次修完的事：**只有把"放哪"和"怎么画"都收成一条路，它才不会重新长回来**（同一逻辑见 `AGENTS.md` 10 条——把判据变成脚本，而不是变成记性）。
 
+11.11. **动效默认只用 CSS；JS 动效必须过全局开关（2026-12-14 用户定，硬规则，不设例外）**：`app/` 里的动效默认只能用 CSS `animation` / `transition`。**`requestAnimationFrame`（rAF：与屏幕刷新同步的时钟）、`element.animate()`（Web Animations API：浏览器自带的 JS 动画接口）、`document.startViewTransition()`、以及任何 `behavior: "smooth"` 的平滑滚动，只能在 `app/lib/motion/` 里直接出现**；业务组件要用 JS 动效，必须 import 它（`motionAllowed()` / `scrollBehaviorOf()`）。
+    - **两个输入、一个结论**：全局关闭来自 ① 配置 `STATVE_ANIMATIONS=off` → `app/layout.tsx` 在 `<html>` 上写 `data-motion="off"`；② 系统偏好 `prefers-reduced-motion: reduce`。CSS 部分由 `app/globals.css` 的全局规则自动兜底（以后新增的 CSS 动效不用逐个记得写判断）；JS 部分必须走上面的唯一出口。
+    - **例外按名字列死**：当前只有 `app/lib/use-input-trigger.ts` 的 rAF（量弹出面板位置，不是动画）；清单写在 `scripts/check-motion.mjs` 里，不靠记性。（脚本已建，随 C106 落地。）
+    - **机器兜底**：`node scripts/check-motion.mjs` —— `app/` 里出现上述 API 而文件不在例外清单 → 退出码 1（与 `scripts/check-icons.mjs` 同一路线：跑一下就报）。
+    - **新页面 / 新组件验收两条**：① 在 `STATVE_ANIMATIONS=off`（强制关）下点一遍新交互，确认没有残余动效；② 系统「减少动效」下同样。
+    - **为什么**：全局 CSS 规则只管得到 CSS；页面变多以后，一个 `behavior: "smooth"` 或一个 `element.animate()` 就会绕过开关 —— 所以「JS 动效只有一个出口 + 一个检查脚本」和图标那条一样，是防它重新长回来的，不是防今天的。
+
 ## 给人类（你自己）
 
 - 分层、路线图、功能映射看 `PLAN.md`。
@@ -152,7 +159,7 @@
 - ⭐ **`danger-full-access` 下这些全部消失**（2026-09-22 实测）：`node node_modules/vitest/vitest.mjs run --pool=threads` → **748/748 全绿、不需要任何 shim**；`pnpm dev` 能起且 `GET /` 200；`prettier .` 不再撞 `.tmp_pdf` 的 EPERM。
 - **要真跑起来，加 `danger-full-access`**；给了之后 `pnpm test` / husky / `prettier .` 都正常。
 - **`pnpm <script>` 会撞 store 版本**：DSH 自带的 pnpm 是 **11**，而本仓库 `node_modules` 是 **pnpm 10** 装的 ⇒ 报 `runDepsStatusCheck` 或 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`（**不是脚本坏了**）。正解：`& 'C:\Users\25082\AppData\Local\pnpm\pnpm.CMD' <script>`。**别为此 `pnpm install` 整库重装**（会重建 node_modules 且把 lockfile 搅动）。
-- **沙箱起不了常驻 dev server**（`next dev` fork 报 EPERM）——约 30 秒短暂窗口可 curl 冒烟。⚠️ **2026-09-22 更正**：**起 server 仍要人**（用户手动 `pnpm dev`，或 AI 申请 `danger-full-access` 自己起），但**起好之后浏览器验证 AI 能自己做**——见下面「浏览器 MCP」。
+- **沙箱起不了常驻 dev server**（`next dev` fork 报 EPERM）——约 30 秒短暂窗口可 curl 冒烟。⚠️ **2026-09-22 更正**：**起 server 仍要人**（用户手动 `pnpm dev`，或 AI 申请 `danger-full-access` 自己起），起好之后浏览器验证 AI 本来也能做——⚠️ **2026-12-14 收紧：默认禁止截图自测，除非用户主动要求**，见下面「浏览器 MCP」的处理。
 - `tsc --noEmit` 沙箱可跑（exit 0）。
 
 **真机验收（浏览器里让模型跑命令）** ⚠️ 2026-09-20 连栽两次，教训写在这里
@@ -161,12 +168,17 @@
 - 顺带记两条 pwsh 事实（C36 实测）：**造"退出码 0 但有报错"的确定性写法 = `1..3 | ForEach-Object { Write-Error "boom" }`** —— 错误流经原生重定向时 PowerShell **总是**序列化成 CLIXML（`Write-Error` / `Get-Item 不存在路径` / `throw` / 受限模式报错，四种都产出），**任何 Windows 机器都能复现**；解那个信封要先解 `_xHHHH_` 转义再洗 ANSI（实现见 `lib/process-output/`）。
 
 **浏览器 MCP（AI 自己验收 UI）** —— 2026-09-22 装好并实测通过
+- ⭐ **截图自测默认禁止（2026-12-14 用户定，硬规则，不设例外）**：**除非用户在本轮明确要求**（如「截个图看看」「帮我浏览器里验一下」），**不许**自己开浏览器、截图、看图分析、点一点再验一遍 —— 这一套（操作浏览器 + 截图 + 分析）**太贵**，每次截图都要把图作为输入重新读一遍——**token（模型计费的计量单位，每张截图都要重新读进上下文、按输入重新计一次费）烧不起**。
+  - **触发不看「算不算」**：不对「这次只截一张 / 只看一处 / 顺手」做主观判断；**用户没主动提 = 不截**。
+  - **默认验收手段**：`tsc --noEmit` + 单测 + `pnpm lint`（必要时 curl 冒烟）；**UI 对不对留给用户人眼看**（对齐 11.8：先给用户看形态，由用户拍板）。
+  - **唯一例外**：用户原话里明确要求截图 / 浏览器验证 —— 判据是「用户说了」，不是「我觉着不截图验不了」。
+  - 下面这些浏览器 MCP 工具的知识**仍然有效、仍然要读**，只是**默认不主动调用**。
 - **MCP**（Model Context Protocol，模型上下文协议：让 AI 调用外部工具 / 数据源的通用接口标准）本机挂了两条，都是 **DSH 宿主层的连接** ⇒ **接给 AI 的，不是你项目 agent 的**（你项目自己的 MCP 客户端是 `C1`，还没做）：`chrome-devtools` = Google 官方 `npx -y chrome-devtools-mcp@latest`（29 把工具）；`playwright` = Microsoft 官方 `npx @playwright/mcp@latest`（25 把）。
 - ⭐ **分工（实测出来的，别照直觉选）**：**要图 / 看视觉 → `chrome-devtools`**（`take_screenshot` 把图**作为附件直接送回 AI**）；**要操作 / 读结构 → `playwright`**（无障碍树（accessibility tree，浏览器给读屏软件生成的那份页面语义结构）紧凑、带 `ref=eN` 句柄，能 `click` / `type`）。
 - ⚠️ **坑 1：playwright 的截图不能传 `filename`**。传了 → 只存成 `.playwright-mcp\<名>.png` 且**只回一个路径**（AI 看不到图）；**不传 → 图作为附件回来**。要 AI 看的截图，一律省略 `filename`。
 - ⚠️ **坑 2：playwright 写的文件 AI 读不到**。快照 `.yml` / console `.log` / 截图 `.png` 全落进 `.playwright-mcp\`，而该目录**不在工作区里**（仓库 / DSH 目录 / 用户目录 / TEMP 都搜过，一个都没找到）⇒ 对 AI **只写不读**。**好消息**：它不污染仓库，`git status` 干净。
 - ⚠️ **坑 3：验收时必然撞上审批弹窗**，它有**四档** —— `Y 允许` / `A 本会话允许` / `P 一直允许` / `N 拒绝`，**别按"只有允许 / 拒绝两档"去找按钮**。审批模式默认「建议」时 `bash` 这类工具必弹。
-- **落地判据**：dev server 一起来，「改完 UI 对不对」就不再只能靠 `tsc` + 单测 + 用户口述 —— 可以自己点、自己看 console / 网络 / 视觉。
+- **落地判据**：dev server 一起来，「改完 UI 对不对」就不再只能靠 `tsc` + 单测 + 用户口述 —— **用户主动要求时**可以自己点、自己看 console / 网络 / 视觉（默认不调用，见本节开头那条硬规则）。
 
 **判退出码 / 判"干净"**
 - ⚠️ **`node … 2>&1 | Select-Object -Last N` 会让 `$LASTEXITCODE` 变成 1**（PowerShell 把原生 stderr 当错误记录）——**"全绿但退出码 1"就是这么来的假象**。要判真实退出码：重定向到文件，再单独读 `$LASTEXITCODE`。
