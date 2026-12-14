@@ -155,6 +155,16 @@ describe("filterEntries —— 排序、过滤、截断", () => {
     expect(found[0]?.path).toBe("f0.ts");
   });
 
+  it("空 query 不再重排：直接按传入顺序截前 N（条目表已由 buildEntriesFromFiles 排好）", () => {
+    const unsorted: FileEntry[] = [
+      { path: "b.ts", isDir: false },
+      { path: "a.ts", isDir: false },
+    ];
+    expect(filterEntries(unsorted, "", 1).map((entry) => entry.path)).toEqual([
+      "b.ts",
+    ]);
+  });
+
   it("limit 参数可控（下钻时 UI 可能想再少几条）", () => {
     expect(filterEntries(entries, "", 3)).toHaveLength(3);
   });
