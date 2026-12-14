@@ -13,7 +13,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { listWorkspaceFiles, resetFileListingCache } from ".";
+import {
+  listWorkspaceFiles,
+  loadWorkspaceIndex,
+  resetFileListingCache,
+} from ".";
 
 const createdDirs: string[] = [];
 
@@ -112,6 +116,26 @@ describe("listWorkspaceFiles —— 缓存", () => {
     resetFileListingCache();
     const refreshed = await listWorkspaceFiles(dir);
     expect(new Set(refreshed.files)).toEqual(new Set(["a.ts", "b.ts"]));
+  });
+});
+
+describe("loadWorkspaceIndex —— 派生条目表缓存", () => {
+  it("条目表与 files 同一份缓存：第二次返回同一个数组（不重建）", async () => {
+    const dir = await makeTempDir();
+    await writeFile(join(dir, "a.ts"), "");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src", "b.ts"), "");
+
+    const first = await loadWorkspaceIndex(dir);
+    const second = await loadWorkspaceIndex(dir);
+
+    expect(second.entries).toBe(first.entries);
+    expect(first.entries.map((entry) => entry.path)).toEqual([
+      "src",
+      "a.ts",
+      "src/b.ts",
+    ]);
+    expect(first.truncated).toBe(false);
   });
 });
 

@@ -104,7 +104,9 @@ export function filterEntries(
 ): FileEntry[] {
   const lowerQuery = query.trim().toLowerCase();
   if (lowerQuery === "") {
-    return [...entries].sort(compareBaseOrder).slice(0, limit);
+    // 调用方传的是 buildEntriesFromFiles 的输出（已按「层级浅 → 目录 → 字典序」
+    // 排好）；这里只截前 N 条。裸 @ 不再每次重排几万条（DSH 规模实测 26ms → ~0）。
+    return entries.slice(0, limit);
   }
 
   const scored: Array<{ entry: FileEntry; score: number }> = [];

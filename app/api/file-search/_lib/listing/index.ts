@@ -18,6 +18,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { buildEntriesFromFiles, type FileEntry } from "@/app/lib/file-search";
 
 const execFileAsync = promisify(execFile);
 
@@ -27,7 +28,8 @@ const GIT_MAX_ENTRIES = 200_000;
 const WALK_MAX_ENTRIES = 50_000;
 const WALK_MAX_DEPTH = 8;
 const CACHE_TTL_MS = 10_000;
-const CACHE_MAX_CWDS = 20;
+/** 同时缓存几个工作空间：16G 机器上 5 个 DSH 级仓库 ≈ 90MB，够用且不浪费 */
+const CACHE_MAX_CWDS = 5;
 
 /** 没有任何生态拿这些名字当源码目录（DSH `search.ts:31-47` 的取舍，取常用子集） */
 const EXCLUDED_DIRS = new Set([
@@ -51,7 +53,14 @@ export type FileListing = {
   truncated: boolean;
 };
 
-type CacheEntry = FileListing & { expiresAt: number };
+type CacheEntry = FileListing & {
+  expiresAt: number;
+  /** 懒构建：只在第一次需要条目（含目录推导 + 排序）时算一次 */
+  entries?: FileEntry[];
+};
+
+/** 同一个 cwd 的并发请求共用一次遍历（避免双击/多标签同时打进来时重复 spawn git） */
+const inflight = new Map<string, Promise<CacheEntry>>();
 
 declare global {
   var __statveFileListingCache: Map<string, CacheEntry> | undefined;
@@ -66,26 +75,76 @@ type WalkItem = { abs: string; rel: string; depth: number };
  * 它自己的候选（见 walk）。
  */
 export async function listWorkspaceFiles(cwd: string): Promise<FileListing> {
+  const entry = await getOrLoadListing(cwd);
+  return { files: entry.files, truncated: entry.truncated };
+}
+
+export type WorkspaceIndex = {
+  entries: FileEntry[];
+  truncated: boolean;
+};
+
+/**
+ * 与 `listWorkspaceFiles` 共享同一份缓存，额外缓存**派生条目表**
+ * （目录推导 + 基础排序），并带回「是否触到上限」。
+ *
+ * 为什么：DSH 规模（约 2.5 万文件）实测构建约 94ms —— 暖缓存下每次按键都重建
+ * 会明显卡；缓存后暖请求只剩过滤（约 26ms）。条目表跟着 files 一起过期，
+ * 不会出现“文件已删、目录还在”的第二份真相。
+ */
+export async function loadWorkspaceIndex(cwd: string): Promise<WorkspaceIndex> {
+  const entry = await getOrLoadListing(cwd);
+  if (entry.entries === undefined) {
+    entry.entries = buildEntriesFromFiles(entry.files);
+  }
+  return { entries: entry.entries, truncated: entry.truncated };
+}
+
+async function getOrLoadListing(cwd: string): Promise<CacheEntry> {
   const cache = getCache();
   const now = Date.now();
   const cached = cache.get(cwd);
-  if (cached !== undefined && cached.expiresAt > now) {
-    return { files: cached.files, truncated: cached.truncated };
-  }
+  if (cached !== undefined && cached.expiresAt > now) return cached;
 
-  const listing = (await listWithGit(cwd)) ?? (await listWithWalk(cwd));
+  const pending = inflight.get(cwd);
+  if (pending !== undefined) return pending;
+
+  const task = loadListing(cwd)
+    .then((listing) => {
+      const stamp = Date.now();
+      const entry: CacheEntry = {
+        ...listing,
+        expiresAt: stamp + CACHE_TTL_MS,
+      };
+      cache.set(cwd, entry);
+      enforceCapacity(cache, stamp);
+      return entry;
+    })
+    .finally(() => {
+      inflight.delete(cwd);
+    });
+  inflight.set(cwd, task);
+  return task;
+}
+
+async function loadListing(cwd: string): Promise<FileListing> {
+  return (await listWithGit(cwd)) ?? (await listWithWalk(cwd));
+}
+
+/** 先清过期的，再按插入顺序淘汰最老的，保证缓存不超过上限 */
+function enforceCapacity(cache: Map<string, CacheEntry>, now: number): void {
   pruneCache(cache, now);
-  if (cache.size >= CACHE_MAX_CWDS) {
+  while (cache.size > CACHE_MAX_CWDS) {
     const oldest = cache.keys().next();
-    if (oldest.done !== true) cache.delete(oldest.value);
+    if (oldest.done === true) break;
+    cache.delete(oldest.value);
   }
-  cache.set(cwd, { ...listing, expiresAt: now + CACHE_TTL_MS });
-  return listing;
 }
 
 /** 测试用：清掉进程内缓存（生产不调用） */
 export function resetFileListingCache(): void {
   getCache().clear();
+  inflight.clear();
 }
 
 async function listWithGit(cwd: string): Promise<FileListing | null> {

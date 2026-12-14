@@ -10,8 +10,8 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib/session";
-import { buildEntriesFromFiles, filterEntries } from "@/app/lib/file-search";
-import { listWorkspaceFiles } from "./_lib/listing";
+import { filterEntries } from "@/app/lib/file-search";
+import { loadWorkspaceIndex } from "./_lib/listing";
 
 export const runtime = "nodejs";
 
@@ -37,15 +37,16 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const listing = await listWorkspaceFiles(location.cwd);
-    const matches = filterEntries(
-      buildEntriesFromFiles(listing.files),
-      query,
-    ).map((entry) => ({ path: entry.path, isDir: entry.isDir }));
+    // 条目表与文件清单同一份缓存（暖请求不再重做目录推导 + 排序）
+    const index = await loadWorkspaceIndex(location.cwd);
+    const matches = filterEntries(index.entries, query).map((entry) => ({
+      path: entry.path,
+      isDir: entry.isDir,
+    }));
 
     return NextResponse.json({
       matches,
-      truncated: listing.truncated,
+      truncated: index.truncated,
     });
   } catch (error) {
     return NextResponse.json(
