@@ -13,7 +13,8 @@
   gap: 8px;
   height: 44px;
   padding: 0 14px;
-  background: var(--recorder);
+  background: var(--chrome);
+  animation: fade-in var(--motion-dur-enter) ease-out both;
 }
 
 .mark {

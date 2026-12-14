@@ -19,13 +19,15 @@
 //      运行态由页面以 `run` / `state` 两组值喂进来。
 // ============================================================
 
+import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
 import { TriggerMenu } from "../trigger-menu";
 import { ContextMeter } from "../context-meter";
-import { StopIcon, ArrowUpIcon } from "../ui/icons";
+import { StopIcon, ArrowUpIcon, FolderIcon } from "../ui/icons";
 import { SkillChip } from "../skill-chip";
 import { formatTokens } from "@/app/lib/format";
+import { useSpring } from "@/app/lib/motion/use-spring";
 import type { ContextPressure } from "@/app/lib/context-occupancy";
 import type { CacheStats } from "@/app/lib/cache-stats";
 import type { CommandMenuState } from "@/app/lib/use-command-menu";
@@ -44,6 +46,9 @@ import type { SessionStats } from "@/lib/types";
  * ⚠️ 必须定义在组件**之前**：eslint 的 `no-use-before-define` 会报（常量不提升）。
  */
 const COMPOSER_PLACEHOLDER = "描述你想要构建的内容，/ 调用指令，@ 引用文件";
+
+/** 发送 / 停止钮的真实弹簧参数（原型同款：按下 0.9、松手带一点回弹） */
+const PRESS_SPRING = { response: 0.3, damping: 0.6 };
 
 type ComposerProps = {
   /** useCommandMenu 的整套返回值：输入值 / 快照 / 键盘导航 / 提交 */
@@ -192,9 +197,31 @@ type SubmitButtonProps = {
  * 这件事本身就是要让人一眼看出来的（位置永远不变，操作跟随视线）。
  */
 function SubmitButton({ run, input }: SubmitButtonProps) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const scale = useSpring({
+    initial: 1,
+    config: PRESS_SPRING,
+    onFrame: (value) => {
+      if (buttonRef.current) {
+        buttonRef.current.style.transform = `scale(${value})`;
+      }
+    },
+  });
+  const pressHandlers = {
+    onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0) return;
+      scale.to(0.9);
+    },
+    onPointerUp: () => scale.to(1),
+    onPointerLeave: () => scale.to(1),
+    onPointerCancel: () => scale.to(1),
+  };
+
   if (run.loading) {
     return (
       <button
+        ref={buttonRef}
+        {...pressHandlers}
         className={styles.consoleStop}
         type="button"
         onClick={() => run.stop(run.runId)}
@@ -209,6 +236,8 @@ function SubmitButton({ run, input }: SubmitButtonProps) {
 
   return (
     <button
+      ref={buttonRef}
+      {...pressHandlers}
       className={styles.consoleSend}
       type="submit"
       disabled={!input.trim()}
@@ -222,14 +251,14 @@ function SubmitButton({ run, input }: SubmitButtonProps) {
 
 // ============ 空态零件（纯函数，不碰状态） ============
 
-/** 空会话：卡片内顶部那行「▸ 工作空间名」—— 纯文本，不是按钮 */
+/** 空会话：卡片内顶部那个「文件夹 + 工作空间名」轻 chip —— 纯文本，不是按钮 */
 function workspaceRow(empty: { visible: boolean; workspaceName?: string }) {
   if (!empty.visible || empty.workspaceName === undefined) return null;
 
   return (
     <div className={styles.wsRow}>
       <span className={styles.wsMark} aria-hidden="true">
-        ▸
+        <FolderIcon size={13} />
       </span>
       <span className={styles.wsName}>{empty.workspaceName}</span>
     </div>

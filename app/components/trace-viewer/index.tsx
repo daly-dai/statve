@@ -26,6 +26,7 @@ import type {
   TraceRecordKind,
 } from "@/app/lib/trace-steps";
 import { formatClock, formatMs, formatTokens } from "@/app/lib/format";
+import { readMotionEnv, scrollBehaviorOf } from "@/app/lib/motion";
 import { useStickyScroll } from "@/app/lib/use-sticky-scroll";
 import { ServiceActivity } from "../service-activity";
 import styles from "./index.module.css";
@@ -64,7 +65,11 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
 
     // 记录 id 形如 `0:3`（runIndex:seq）——放进带引号的属性选择器即可，无需转义
     const node = reelRef.current?.querySelector(`[data-trace-id="${target}"]`);
-    node?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // C106：平滑滚动走唯一出口，配置关掉动效或系统减少动效时退回 auto
+    node?.scrollIntoView({
+      block: "center",
+      behavior: scrollBehaviorOf(readMotionEnv()),
+    });
   }
 
   return (

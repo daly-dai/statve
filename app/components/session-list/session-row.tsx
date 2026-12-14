@@ -18,7 +18,7 @@
 //   ⋯→删除    → 行内确认条：Esc 或取消退出，红字「删除」真删
 // ============================================================
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import type { SessionSummary } from "../../lib/use-sessions";
 import { formatClock } from "../../lib/format";
 import { useSessionReading, useSessionRunPhase } from "../../lib/run-store";
@@ -28,6 +28,8 @@ import styles from "./session-list.module.css";
 
 type SessionRowProps = {
   session: SessionSummary;
+  /** 当前会话那一行挂到 SessionList 的 ref（白色滑块量它） */
+  rowRef?: Ref<HTMLDivElement>;
   /** 是否当前会话（高亮态） */
   current: boolean;
   /** 该行是否在重命名编辑态 */
@@ -65,6 +67,7 @@ const DOT_TITLES: Record<DotKind, string> = {
 
 export function SessionRow({
   session,
+  rowRef,
   current,
   editing,
   confirmingDelete,
@@ -196,6 +199,7 @@ export function SessionRow({
 
   return (
     <div
+      ref={rowRef}
       className={`${styles.sessionItem}${current ? " is-current" : ""}`}
       // 编辑/确认态中禁点：避免"正在改这一行时误切会话"
       onClick={() => !editing && !confirmingDelete && onSelect()}

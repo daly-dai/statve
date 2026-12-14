@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { config } from "@/lib/config";
 import { McpWarmUp } from "./components/mcp-warm-up";
 import "./globals.css";
 
@@ -19,7 +20,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" data-motion={config.ui.animations ? undefined : "off"}>
       <body>
         {/* MCP 预热：页面一加载就开始连（D16）。不渲染任何东西。 */}
         <McpWarmUp />

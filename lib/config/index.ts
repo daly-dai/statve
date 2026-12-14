@@ -188,6 +188,16 @@ export const config = {
     mode: env("APPROVAL_MODE", "suggest"),
   },
 
+  /** 界面行为（C106，2026-12-14） */
+  ui: {
+    /**
+     * 动效总开关：默认开；STATVE_ANIMATIONS=off 关掉全站 CSS 动画与过渡
+     * （等价于强制 prefers-reduced-motion）。用 !== "off" 而不是 === "on"：
+     * 没写 / 写错时保持「开」，不让拼写错误把动效关掉。
+     */
+    animations: env("STATVE_ANIMATIONS", "on") !== "off",
+  },
+
   /** bash 命令执行 */
   bash: {
     timeoutMs: num("BASH_TIMEOUT_MS", 30_000),

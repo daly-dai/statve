@@ -16,7 +16,7 @@
 // 放在组组件里会让"刷新后记住"这类需求无处安放（现在：不记住，刷新回默认）。
 // ============================================================
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { SessionSummary } from "../../lib/use-sessions";
 import type { Workspace } from "../../lib/use-workspaces";
 import {
@@ -28,6 +28,7 @@ import {
 import { SessionRow } from "./session-row";
 import { WorkspaceGroup } from "../workspace-group";
 import { FolderPlusIcon } from "../ui/icons";
+import { useSelectionPill } from "@/app/lib/motion/use-selection-pill";
 import styles from "./session-list.module.css";
 
 type SessionListProps = {
@@ -80,6 +81,15 @@ export function SessionList({
   const [deletingWorkspaceId, setDeletingWorkspaceId] = useState<string | null>(
     null,
   );
+  // C106：当前会话白卡片（绝对定位）的弹簧跟随；rowRef 只在当前行上
+  const listRef = useRef<HTMLDivElement>(null);
+  const currentRowRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
+  useSelectionPill({
+    containerRef: listRef,
+    rowRef: currentRowRef,
+    pillRef,
+  });
 
   const byId = useMemo(
     () => new Map(workspaces.map((workspace) => [workspace.id, workspace])),
@@ -132,6 +142,21 @@ export function SessionList({
     cancelRename();
   }
 
+  // C106：当前会话被折叠 / 被「先 5 条」折掉时，白卡片跟着隐藏（行不在了就没有可量的目标）
+  const currentGroup = groups.find((group) =>
+    group.sessions.some((session) => session.id === currentId),
+  );
+  const currentGroupCollapsed = currentGroup
+    ? collapsedGroups.has(currentGroup.key)
+    : true;
+  const currentFoldedOut = currentGroup
+    ? !foldGroup(
+        currentGroup.sessions,
+        visibleCounts.get(currentGroup.key) ?? INITIAL_VISIBLE_SESSIONS,
+      ).visible.some((session) => session.id === currentId)
+    : false;
+  const pillHidden = currentGroupCollapsed || currentFoldedOut;
+
   return (
     <aside className={styles.sidebar}>
       <div className={styles.sidebarHead}>
@@ -147,7 +172,13 @@ export function SessionList({
         </button>
       </div>
 
-      <div className={styles.sessionList}>
+      <div className={styles.sessionList} ref={listRef}>
+        <div
+          ref={pillRef}
+          className={styles.highlight}
+          data-hidden={pillHidden ? "true" : undefined}
+          aria-hidden="true"
+        />
         {groups.length === 0 ? (
           <p className={styles.sessionEmpty}>
             还没有工作空间。点右上角 ＋
@@ -200,6 +231,9 @@ export function SessionList({
                   <SessionRow
                     key={session.id}
                     session={session}
+                    rowRef={
+                      session.id === currentId ? currentRowRef : undefined
+                    }
                     current={session.id === currentId}
                     editing={session.id === editingId}
                     confirmingDelete={pendingDelete?.id === session.id}
