@@ -23,7 +23,12 @@ export function createReloadCommand(options?: {
     name: "reload",
     description: "重读静态配置（MCP 等）—— 改完配置文件不用重启进程",
     source: "builtin",
-    supportsInlineArgs: true,
+    // ⚠️ 这个字段的实际含义是「**选中后要不要补一个空格**」，判据只有一条：
+    // **这个条目必须有参数吗？** 技能必须有（`/名字 你的要求`）⇒ true；
+    // 命令的参数都是可选的（`/reload` 的 `force` 只在"有对话在跑"时才有用）⇒ false，
+    // 选中即执行。原来是 true —— 于是面板里打全 `/reload` 回车只补个空格（= 什么都没做），
+    // 用户 2026-12-03 报的"回车没反应"就是这一格（C85）。
+    supportsInlineArgs: false,
     inputHint: "force（有对话在跑时强制执行）",
     async handler(invocation) {
       const argument = invocation.rawInput.trim().toLowerCase();

@@ -58,7 +58,14 @@ export interface SlashCommand {
   source: CommandSource;
   /** 别名：只认不显（codex ALIAS_COMMANDS） */
   aliases?: readonly string[];
-  /** 是否接受行内参数（元数据给前端提示；执行语义由 handler 自判） */
+  /**
+   * ⚠️ 前端看到它只有一个用途：**面板里选中后，补一个空格等你继续打（true）还是直接执行（false）**。
+   *
+   * 判据是"**必须有参数吗**"，不是"能不能带参数" —— 参数可选的命令要设 false，
+   * 否则"打全了命令再回车只补个空格"= 什么都没做（C85 用户报的原问题）。
+   * 今天为 true 的只有**技能**（`/名字 你的要求`，名字后面没有要求就没意义）。
+   * 执行语义仍由 handler 自判：`/reload force` 这种可选手打照样能过。
+   */
   supportsInlineArgs?: boolean;
   /** 参数占位提示（DSH input.hint 同款） */
   inputHint?: string;
