@@ -17,8 +17,19 @@
   margin-bottom: 14px;
 }
 
-.bubble {
+/* 一条用户消息 = 气泡 + 底部那一行（时间 / 复制）。它俩是兄弟：
+   动作行在气泡**下方**、不吃气泡底色（C103）。 */
+.promptMsg {
+  display: flex;
+  flex-direction: column;
   max-width: 78%;
+}
+
+.bubble {
+  /* 气泡按自己的文字收窄，不跟着底部那一行一起变宽 */
+  align-self: flex-end;
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   padding: 8px 14px;
   background: var(--surface-bubble);
@@ -29,6 +40,12 @@
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 一条回答 = 正文 + 底部那一行（复制 / 时间） */
+.answerMsg {
+  display: flex;
+  flex-direction: column;
 }
 
 /* ---- 最终回答：整宽 markdown ---- */
@@ -50,12 +67,15 @@
   color: var(--ink-faint);
 }
 
-/* ---- 悬停整条回合 → 动作行现身（C61） ----
-   ⚠️ 用的是**属性选择器**而不是 `.answerActs`：动作行已经搬进
-   answer-actions/ 自己的 CSS 模块，类名被哈希过，跨文件写类名指不到。
-   属性不受哈希影响 —— 这条坑在 2026-11-19 拆页面时踩过，这里直接用对的做法。
-   同权重（三个 class 级）与拆分前一致：`.turn:hover [data-role]`。 */
-.turn:hover [data-role="answer-actions"] {
+/* ---- 悬停这条消息 → 底部那一行现身（C103） ----
+   与 C61 的差别：悬停范围从"整条回合"收窄到"这条消息"（用户 2026-12-14 定）——
+   鼠标停在过程组或另一条消息上时，这一条的按钮不该无辜亮起来。
+   ⚠️ 用**属性选择器**而不是类名：那一行住在 message-actions 自己的 CSS 模块里，
+   类名被哈希过、跨文件写类名指不到（这个坑 2026-11-19 拆分时踩过）。 */
+.promptMsg:hover [data-role="message-actions"],
+.promptMsg:focus-within [data-role="message-actions"],
+.answerMsg:hover [data-role="message-actions"],
+.answerMsg:focus-within [data-role="message-actions"] {
   opacity: 1;
   pointer-events: auto;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import styles from "./notice-card.module.css";
-import type { TranscriptTurn } from "@/app/lib/transcript";
+import { formatMessageTime, type TranscriptTurn } from "@/app/lib/transcript";
 
 /**
  * 一条系统播报（C85）：`/mcp` 之类命令的结果，以**消息**的身份出现在对话流里。
@@ -38,7 +38,7 @@ export function NoticeCard({
         <span className={styles.sep}>·</span>
         <span>{KIND_LABEL[notice.kind]}</span>
         <span className={styles.sep}>·</span>
-        <span>{formatClock(at)}</span>
+        <span>{formatMessageTime(at)}</span>
       </div>
       <div className={styles.body}>{renderLines(notice.text)}</div>
     </div>
@@ -91,11 +91,4 @@ function renderLines(text: string): React.ReactNode[] {
       </p>
     );
   });
-}
-
-/** `19:27` —— 只有时分；日期由会话本身承担 */
-function formatClock(timestamp: number): string {
-  const date = new Date(timestamp);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
