@@ -161,6 +161,7 @@
 
 
 #### 7.3.1 当前在做（进行中）
+| C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
@@ -184,7 +185,6 @@
 |---|---|---|---|
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — |
 | C12 | move_file / read_image | Reasonix move_file / DSH read_image | — |
-| C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` |
 | B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
 | C4 | 定时任务 | DSH schedule | — |
 | C5 | 遥测/分析面板 | pi usage-totals / DSH feedback；← 延伸自 A3（已完成） | — |
@@ -194,6 +194,7 @@
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
 | C25 | **多模型支持**（2026-09-14 目的变更后**从「暂缓」翻为「要做」**）：接第二家 provider，**验证 `TeachingModel` 接缝真的能换** | pi `packages/ai`（pi-ai 包，多 provider 抽象）；我们的 `config.provider` + `TeachingModel` 接缝已留（A5 的两次调用已证明端点可分开） | `doc/plan/c25-multi-provider.md`（材料已归位 · 未定案） |
 | C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
+| C105 | **`@` 菜单里的「会话引用」候选**：选一条历史会话引入当前对话 | DSH 的 `@` 菜单同框返回文件 + 会话候选、codex 的 task mention（`@标题` → `thread://id`，提交时要求模型先 `read_thread`）；**用户 2026-12-14 定「先做文件引用，会话候选后面再说」⇒ 入池**。⚠️ 卡点不是 UI 而是**纯文本装不下会话 id**：文件路径本身唯一，标题会重名/被改，V1 只能走 `@会话:<id>` 这类文本约定，或等 C31 的片段模型把 id 装进去；模型侧还需要一把 `read_session`（现在没有） | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 

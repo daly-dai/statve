@@ -2,6 +2,8 @@
 
 > 2026-08-27 创建（用户提：代码编写时经常需要模型读取指定代码/配置文件，需要指定文件的方式）
 > 状态：💡 讨论中 → 定案（符号用 @，不写死，做成配置项）
+>
+> ⚠️ **2026-12-14 起：「详细设计」「验收」以文末「五 / 六」为准**；本文件前面 2026-08-27 的 A 方案（发送时解码注入）**已作废**，保留仅作历史。
 
 ## 功能描述
 
@@ -154,3 +156,312 @@ Codex 源码确认（`FuzzyFileSearchMatchType.ts`）：匹配类型 = `"file" |
 > 原文照搬（AGENTS.md 第 10 条 ②：只搬事实）。原格全文如下：
 
 ⏳ 排队（详案 `doc/plan/c14-file-mention.md`：**含 A/B/C 方案对比与选 A 理由 + 效率实测（379 文件 7ms / 17k 文件 81ms，按真实工作区场景，**排除依赖是必须项**）+ debounce + 文件夹支持**；符号 @ 可配置不写死）
+
+---
+
+## 2026-12-14 源码复核与决策（预研后）
+
+> 背景：用户指出「很多笔记都漂移了」，要求直接读源码。三家快照：DSH `0.2.3-alpha.4`、codex commit `12cca49`（2026-10-13）、pi-web `0.10.0`。下面每条都能指回源码。
+
+### 一、旧假设作废的三条
+
+1. **输入框编码不是 `[@name](path)`**：那是 codex 的**历史持久化层**（`codex-rs/tui/src/mention_codec.rs:181-213`）。三家输入框都是纯文本：`@path` / 含空格 `@"path"`（DSH `packages/context/file-reference/src/grammar.ts:35-45`；pi-web `lib/file-fuzzy.ts:157-176`）。
+2. **「发送时解码注入内容」作废**：三家 Web 端都不注入。DSH 用一段 `FILE_REFERENCE_PROMPT` 让模型自己读（`packages/context/file-reference/src/index.ts:17`）；codex 的 `UserInput` 枚举里没有 File 变体（`codex-rs/protocol/src/user_input.rs:16-58`）；pi-web 的注释写明「@mention 格式由 agent 的 read 工具解析」（`components/AppShell.tsx:511-512`）。旧方案里的 `<file name=…>` 注入是 pi **CLI** 的 `@file` 参数行为（`dist/cli/file-processor.js:56-67`），pi-web 的 RPC 模式明确拒绝该参数。
+3. **`@` 不是唯一的输入触发器**：DSH 的 `@` 与 `/` 共用一条 trigger 管线（`packages/client/ui-input-trigger/src/types.ts:34`）；codex 一个面板装五种 mention（`mentions_v2/candidate.rs:18-25`）。⇒ C14 与 `/` 命令面板的关系必须显式设计。
+
+### 二、2026-12-14 已拍板
+
+- **不注入内容**：`@path` 原样进消息，模型用 `read_file` 读（用户原话「不注入。也不应该注入」）。⇒ 系统提示词里必须有一段「@ 前缀是路径」；验收从「内容确定出现在上下文」改成「消息里有 `@path` + 提示词有该段 + 轨迹里能看到随后的 `read_file`」。
+- **V1 不做 chip**：`@path` 是普通文本；原子性/片段化归 C31（见 `doc/plan/c31-input-editor.md` 七）。
+- **会话引用不做**：已入池 `C105`，排在文件引用之后。
+- **行段 mention（`@path:12-18`）不做**：pi-web 有，但只是一段无机器解码的文本约定（`lib/file-fuzzy.ts:178-185`）；将来要加是纯增量。
+- **cwd 解析学 DSH 的信任模型**：服务端按 `sessionId` 反查 cwd（我们的入口 `sessionManager.locate(id)`，`lib/session/manager/index.ts:238`），不接受浏览器自报 cwd（pi-web 的 `?cwd=` 形态不照抄）。
+
+### 三、还没定的
+
+- **面板已拍板乙**（2026-12-14 用户原话「就选乙方案吧，反正迟早都要做，给未来打一下地基」）：一个面板 + 多个 source，不是两个面板互斥。
+- **搜索形态**：一次拉索引 + 客户端过滤（pi-web）vs 服务端每次查（DSH）——取决于面板方案与实现成本。
+- **接口形状**：需要新建 `?sessionId=` 的文件搜索路由（`app/api` 下现在没有这一层）。
+
+### 四、仍然成立的旧结论
+
+- 文件与文件夹都进结果；文件夹 = 下钻，最终给 `@dir/`。
+- `@` 前必须是行首/空白；`@"…"` 支持空格路径；`@` 后为空也出面板。
+- 结果 20 条这个量级（三家一致：DSH 20、codex 20/面板 8、pi-web 20）。
+- 不要自己解析 `.gitignore`：pi-web 用 `git ls-files --exclude-standard`，DSH 直接用 15 个硬编码目录基名。
+
+---
+
+## 五、详细设计（2026-12-14 · 乙方案：统一输入触发管线）
+
+> 依据：本文件「2026-12-14 源码复核」+ 用户 2026-12-14 拍板「就选乙方案吧，反正迟早都要做，给未来打一下地基」。
+> 一句话：**一个面板、两种触发源（`/` 命令、`@` 文件）**；`@` 插入纯文本，发送时不注入内容。
+> 参考：DSH（主）/ pi-web / codex 的逐条落点见 **5.0**；源码快照与行号绑文末「2026-12-14 源码复核」。
+
+### 5.0 参考映射（每个设计点落在谁身上）
+
+> 行号绑快照：DSH `0.2.3-alpha.4` / codex commit `12cca49` / pi-web `0.10.0`。改版后先用符号名 grep 定位，别照抄行号。
+
+| # | 设计点 | 抄谁（一手 file:line） | 我们的差异 / 理由 |
+|---|---|---|---|
+| 1 | 触发边界（行首/空白、`@"…"`） | DSH `packages/context/file-reference/src/grammar.ts:16-25`；pi-web `lib/file-fuzzy.ts:26-44` | 规则照抄；codex 更宽（`completion_target.rs:117-157`），我们抄严的那版 |
+| 2 | 一条管线 + 多个 source | DSH `packages/client/ui-input-trigger/src/types.ts:34,160-180`、`ui-reference/src/client/index.ts:92-97` | 我们只挂两个源（`/` 命令、`@` 文件）；技能本来就在命令源里，不另开 |
+| 3 | 面板形态（向上弹、高度 clamp、滚动跟随、`mousedown` 保焦点） | DSH `MenuView.tsx:28-35,62,74-78,161-178`；pi-web `components/ChatInput.tsx:2090-2178` | 视觉 token 与布局沿用我们自己的 `command-menu`；**不引入 contenteditable** |
+| 4 | 搜索信任模型（服务端按会话解析） | DSH `file-reference/src/index.ts:41-61`（`list(agent, …)`） | 我们 `sessionId → cwd`（`sessionManager.locate`）；**拒绝前端传 cwd**（pi-web 的 `?cwd=` 不照抄） |
+| 5 | 文件清单 | pi-web `app/api/file-index/route.ts:53-69`（`git ls-files --exclude-standard`）；DSH `file-reference-local/src/search.ts:31-47`（硬编码排除名） | git 优先、BFS 回退；不自己解析 `.gitignore`（同 pi-web） |
+| 6 | 打分阶梯 | DSH `search.ts:330-354`（1000/900/700/500/300 + 目录 +25）；pi-web `file-fuzzy.ts:97-137`（100/80/50/30/10 + 目录 +10） | 采用 DSH 的细档（它每个分支都有用例）；tie 规则也照 DSH |
+| 7 | 目录下钻 | DSH `ui-reference/src/client/index.ts:150-171`（`onPick(action:'drill')`）；pi-web `file-fuzzy.ts:157-166`（`@dir/` 不闭合） | 合成两家的：`Tab`/`→` 下钻、`Enter` 选中目录 |
+| 8 | 系统提示词 | DSH `file-reference/src/index.ts:17`（`FILE_REFERENCE_PROMPT`） | 改写：**不点名 read 工具**（守 C34「工具专属规矩住工具文件」） |
+| 9 | 不注入文件内容 | DSH 同上；codex `protocol/src/user_input.rs:16-58`（无 File 变体）；pi-web `components/AppShell.tsx:511-512` | 三家一致，采用；验收改为「消息原样 + 提示词有该段 + 轨迹可见 read」 |
+| 10 | **不抄** chip / 原子元素 | DSH `chip-node.tsx:29-41,147-150`；codex `chat_composer.rs:2772-2821` | 我们是 textarea，chip 归 **C31** 的片段模型 |
+| 11 | **不抄**「零防抖」 | DSH `controller.ts:539-566`（每击键 abort 上一条） | 它的前提是服务端成本 ≈ 读内存投影；我们每次要 IO，用 **150ms 防抖**（pi-web 服务端兜底同款 `ChatInput.tsx:1077-1099`） |
+| 12 | **不抄** 环绕 / 固定高度 | codex `mentions_v2/popup.rs:75-85`（环绕）、`render.rs:35`（固定 17 行、不翻转） | 沿用我们现有 `command-menu`：`↑↓` **夹取**、`max-height: 240px`，不顺手改行为 |
+| 13 | **不抄** 静默失败 | DSH `ui-input-trigger/src/core/menu.ts:137-144`（失败丢组、无错误条） | 我们给「没有匹配的文件」/「搜索中…」文案（pi-web `ChatInput.tsx:2125-2136` 同款） |
+| 14 | **不抄** 绝对路径 / 会话候选 | DSH `ui-reference/src/client/index.ts:160,210-215`（选中后固化绝对路径）、`:111-145`（会话候选） | V1 只回相对路径；会话引用拆到 **C105** |
+
+### 5.1 目标 / 非目标
+
+**目标**
+- 输入框打 `@` → 面板列出工作区文件/目录 → 选中插入 `@path`。
+- `/` 命令面板改用同一条管线、同一个面板组件，**行为与今天完全一致**（这是本方案最大的回归风险）。
+- 为未来的「技能 / 插件 / 会话引用（C105）」留出「加一个 source」的扩展点。
+
+**非目标（V1 明确不做）**
+- chip / 原子节点（归 C31）；行段 mention（`@path:12-18`）；会话引用（C105）；发送时注入内容；多选插入；拖拽插入。
+
+### 5.2 总体结构
+
+```
+<textarea>
+  onChange / onSelect / onClick / onKeyUp
+        │  维护 input + cursor
+        ▼
+  detectTrigger(input, cursor)                 ← 纯函数（app/lib/input-trigger）
+        │
+        ├── kind = "command" ──► 命令源：filterCommands(快照, query)  （本地，无请求）
+        └── kind = "mention" ──► 文件源：GET /api/file-search?sessionId=&q=  （150ms 防抖 + abort）
+        ▼
+  items = 扁平列表（组 = 命令 / 技能 / 文件）    ← 纯函数（app/lib/trigger-items）
+        ▼
+  <TriggerMenu>（一个面板：分组、↑↓ 高亮、滚动跟随、空态、加载态）
+        ▼
+  onPick：命令 → 走现有 pickCommand；文件 → replaceToken 插入 "@path "
+```
+
+关键点：**面板是共用组件，状态只有一个 `active token`**——同一时刻只可能有一个触发源在提供候选，所以没有「两个面板互斥」这件事。管线形状不是我们发明的：DSH 的 `InputTriggerSource` 注册表就是这一套（`ui-input-trigger/src/types.ts:34,160-180`；`@` 由 `ui-reference` 作为 source 注册，`:92-97`）。
+
+### 5.3 触发规则（纯函数，node 可测）
+
+> 规则来源：DSH `grammar.ts:16-25` 与 pi-web `lib/file-fuzzy.ts:26-44` **同源**（`(?:^|\s)@` + `@"…"` 引号）；我们只把它抽成带 cursor 的纯函数，规则一个字没松。
+
+```ts
+export type TriggerToken =
+  | { kind: "command"; start: 0; end: number; query: string }
+  | { kind: "mention"; start: number; end: number; query: string; quoted: boolean };
+
+export function detectTrigger(input: string, cursor: number): TriggerToken | null;
+```
+
+- **command**：`input.startsWith("/") && !/\s/.test(input.slice(1))`，`query = input.slice(1)`。
+  ⚠️ 与今天 `use-command-menu.ts:222-223` 的判据**逐字一致**（这是 `/` 回归的基准，不许顺手改）。
+- **mention**：从 `cursor` 向前找最近的 `@`；它必须在**行首或前一个字符是空白**（`\s`，含全角空格）；
+  - `@` 后第一个字符是 `"` → `quoted = true`，`query` = 到光标为止（**允许空白**）；若在光标前已经出现闭引号 ⇒ 没有活动 token；
+  - 否则 `query` = 到光标为止且**不含空白**；一旦出现空白 ⇒ 没有活动 token。
+- **优先级**：command 命中就不看 mention。`/a@` 归命令源（`@` 前是 `a`，本来也不满足边界）；
+  `@` 紧贴中文（如「请@foo」）不触发（与 DSH/pi-web 一致）——要触发就先打空格。
+- **光标位置**：`cursor` 来自 `textarea.selectionStart`；插入后由代码显式设回。
+- 另外两个纯函数：
+  - `replaceToken(input, token, insert): { text, cursor }`
+  - `formatFileMention(path, { isDir, quoted, keepOpen }): string`（`keepOpen = 目录下钻时不让引号闭合`）
+  - 路径含 `"` 或控制字符 ⇒ 返回 `null`，该候选不出现在面板里（DSH 的做法）。
+
+### 5.4 面板数据模型与组件
+
+> 形态对照：向上弹 / 可用高度 clamp / 滚动跟随高亮 / `mousedown` 保焦点，逐条来自 DSH `MenuView.tsx:28-35,62,74-78,161-178` 与 pi-web `ChatInput.tsx:2090-2178`；**视觉 token 仍用我们自己的**（`--plate` / `--feed-active` / `--r-lg`），不引入它们的样式体系。
+
+```ts
+export type TriggerItem = {
+  id: string;                     // 命令："/name"；文件：相对路径（目录带尾 /）
+  label: string;                  // 主文本（命令 `/name`；文件/目录只放名字，目录带尾 `/`）
+  hint?: string;                  // 命令描述 / 父目录（根目录条目不显示）
+  kind: "command" | "skill" | "file" | "dir";
+  payload: unknown;               // 命令描述符 / 文件路径
+};
+export type TriggerGroup = { title: string; items: TriggerItem[] };
+```
+
+- **新组件** `app/components/trigger-menu/`：`{ groups, activeIndex, onActiveChange, onPick, loading?, emptyText?, ref }`。
+  - 从 `command-menu` 泛化：分组渲染、组间细线、`role="listbox"/"option"`、`onMouseEnter` 移高亮、`onMouseDown` 阻止默认（保住 textarea 焦点）、滚动跟随 `scrollShiftToReveal`（C102，纯函数留在 `app/lib/command-panel` 复用）。
+  - 样式沿用 `command-menu.module.css` 的浮层语言：`--plate` 底、`--line` 边、`--r-lg` 圆角、`bottom: calc(100% + 6px)`、`max-height: 240px`、高亮 `--feed-active`（C35）。
+  - 行是「主文本 + 弱化的 hint」；文件/目录用 `ui/icons` 里的图标（若缺，按 11.10 从 lucide 抄路径补，禁止业务组件内联 svg）。
+- **空态**：`loading` → 「搜索中…」；无候选 → 「没有匹配的文件」/「没有匹配的命令或技能」。
+- **命令分组**沿用今天：`app/lib/command-panel` 的 `groupCommands` + `filterCommands`（命令在上、技能在下；别名只认不显/关掉的技能名字淡一档，仍由 `data-dormant` 管）。
+
+### 5.5 客户端管线（hook 拆分）
+
+今天 `use-command-menu.ts`（428 行）把「输入 / 草稿 / 命令快照 / 面板 / 键盘 / 提交」全揽了。拆法：
+
+- **保留** `use-command-menu.ts` 作为组合根：草稿、命令快照、提交、`armedSkill`、`seedDraft` 全部不动。
+- **新增** `app/lib/use-input-trigger.ts`：只负责面板——`detectTrigger` 的结果、候选、`activeIndex`、`loading`、`dismissedKey`、`onKeyDown`、`onBlur`、`insertText`。
+  - 入参：`{ input, cursor, sessionId, commands, commandsLoaded, writeInput, inputRef, onPickCommand }`。
+  - 出参：`{ open, groups, flatItems, activeIndex, setActiveIndex, onKeyDown, onBlur, menuRef, insertAtToken }`。
+- `use-command-menu.ts` 内部调用它，并把返回值并进 `CommandMenuState`（Composer 的 `command: CommandMenuState` 形状只加字段、不改结构）。
+- `handleInputChange` 签名从 `(value)` 改成 `(value, cursor)`；Composer 传 `event.target.selectionStart`。
+- **键盘仲裁**（顺序固定）：
+  1. `e.nativeEvent.isComposing` ⇒ 全部放行（IME 组合期不抢 ↑↓/Enter；这条抄 pi-web `ChatInput.tsx:1320-1327,1408-1429`）；
+  2. 面板打开时 `onKeyDown` 先处理 `↑ ↓ Esc Enter`（`Enter` 只在有候选时 pick）；
+  3. 未处理 ⇒ 落回今天的 `submit()`（Enter 发送 / Shift+Enter 换行 / 未知命令报错路径**原样保留**）。
+  ⚠️ `↑↓` 保持今天的**夹取**（不环绕），不许在 C14 里顺手改成环绕（那是行为变化）。
+- **Esc 粘性**：关闭时记 `dismissedKey = `${token.start}:${token.query}``；同一 token 文本不变就不再自动弹，改字才重开（DSH 的 `DismissedToken` 同款）。
+- **插入后光标**：`writeInput(next)` 后 `requestAnimationFrame(() => inputRef.current?.setSelectionRange(pos, pos))`（受控 textarea 的值更新后才是新长度）。
+- **文件候选请求**：**打开面板就先请求一次**（`q` 为空 ⇒ 服务端回前 20 条）；`query` 变化 → 150ms 防抖 → `fetch('/api/file-search?sessionId=…&q=…')`；新请求先 `abort()` 上一条；`loading` 期间**保留旧候选**（不闪空）。
+
+### 5.6 服务端接口与索引
+
+**接口**：`GET /api/file-search?sessionId=<id>&q=<text>` ⇒ `{ matches: [{ path, isDir }], truncated: boolean }`
+
+> 分工：**信任模型**（服务端按会话解析、不信浏览器）抄 DSH `file-reference/src/index.ts:41-61`；**清单方式**（`git ls-files --exclude-standard`）抄 pi-web `route.ts:53-69`；**打分**抄 DSH `search.ts:330-354`。
+
+- 参数校验：`sessionId` 必填 + `isValidSessionId`；`q` 截到 200 字符。
+- **cwd 只由服务端解析**：`sessionManager.locate(sessionId)` → 拿 `location.cwd`（`lib/session/manager/index.ts:238`）；会话不存在 ⇒ 404。**不接受前端传 cwd**（pi-web 的 `?cwd=` 形态不照抄）。
+- 文件清单（`app/api/file-search/_lib/listing/`）：
+  1. 先试 `git ls-files --cached --others --exclude-standard -z`（`execFile`，10s 超时，64MB 上限）⇒ 天然尊重 `.gitignore`；
+  2. 失败（非 git 仓库 / 没有 git）⇒ BFS 遍历，排除目录名集合 `{.git, node_modules, .next, dist, build, out, coverage, .turbo, .venv, __pycache__, target}`，深度 ≤ 8，条目上限 50,000；**不跟随目录软链接**（防环）；
+  3. git 清单上限 200,000，超出截断。
+  4. 缓存：模块级 `Map<cwd, { files, expiresAt }>` 挂 `globalThis`（抗 Next 热重载），TTL 10s、最多 20 个 cwd（pi-web 同款）。
+- **排序/过滤**（`app/lib/file-search/index.ts`，纯函数）：
+  - `buildEntriesFromFiles(files)`：文件 + 由路径前缀推导出的目录，按「层级浅 → 字典序」；
+  - `scoreEntry`：名精确 1000 / 名前缀 900 / 名包含 700 / 路径包含 500 / 子序列 300+；**目录 +25**；tie：目录优先 → 路径短 → 字典序；
+  - `filterEntries(entries, query, limit = 20)`；空 query 返回前 20 条（浅层优先）。
+  - 查询含 `/` 时按**全路径**打分（这是「输入 `@src/` 后继续下钻」能工作的关键）。
+- 错误：400（参数）/ 404（会话）/ 500（列出失败）；响应不放绝对路径。
+
+### 5.7 插入与提交
+
+> 插入形态逐条来自：DSH `grammar.ts:35-45`（`@path` / `@"path"` / 目录尾 `/` / 拒控制字符）与 `ui-reference/src/client/index.ts:150-171`（目录下钻与「选中目录」是两种动作）；pi-web `file-fuzzy.ts:157-166`（下钻的 `@dir/` **不闭合**，光标留在 `/` 后）。
+
+- 文件：`@path `（**尾空格闭合 token**）；含空白 ⇒ `@"path" `。
+- 目录：`Tab` / `→` = **下钻**：替换成 `@dir/`（引号形态 `@"dir/`，不闭合），面板保持打开，新 query 就是 `dir/`；`Enter` = **选中目录**：`@dir/ `（闭合）并关面板。
+- 文件行：`Tab` 与 `Enter` 都 = 选中并关闭（与原型一致）；**命令/技能行不抢 Tab**（保持今天「Tab 移焦点」的 parity）。
+- 选中文件后关面板、光标停在尾空格之后；连续插入多个 mention 靠尾空格分隔。
+- **提交时不做任何解析**：`@path` 原样进消息（用户 2026-12-14「不注入。也不应该注入」）。
+
+### 5.8 系统提示词
+
+> 这段是 DSH `FILE_REFERENCE_PROMPT`（`file-reference/src/index.ts:17`）的改写：去掉「use the read tool」这个**工具名**，按 C34 把工具专属规矩留在工具文件里（`read_file` 自己的 `guidelines`），提示词只留输入层语义。
+
+在 `app/api/chat/_pipeline/prompt/index.ts` 的 `buildSystemPrompt()` 里加一段**通用**规矩（不点名工具——工具专属规矩归该工具的 `guidelines`，C34 的边界）：
+
+```
+用户可能用 @ 前缀点名文件或目录（如 @src/app.ts、@"docs/设计 说明.md"、@src/）。
+这表示"我指的是这个路径"：相对路径从工作空间根解析，以 / 结尾是目录；
+需要内容时按需读取，不要凭空声称已经读过。
+```
+
+⚠️ 验收时用 C87 的「请求观察」页确认这段真的进了系统提示词——**这是「不注入」方案唯一的确定性保障**。
+
+### 5.9 文件清单
+
+| 类别 | 路径 | 作用 |
+|---|---|---|
+| 新增 | `app/lib/input-trigger/index.ts` + `index.test.ts` | 触发检测 / 替换 / 格式化（纯函数） |
+| 新增 | `app/lib/file-search/index.ts` + `index.test.ts` | 文件条目构建、打分、过滤（纯函数） |
+| 新增 | `app/lib/trigger-items/index.ts` + `index.test.ts` | 命令/文件候选 → 扁平项 + 分组（纯函数） |
+| 新增 | `app/api/file-search/route.ts` | GET 接口（sessionId → cwd → 搜索） |
+| 新增 | `app/api/file-search/_lib/listing/index.ts` + `index.test.ts` | git ls-files / BFS 回退 + 缓存 |
+| 新增 | `app/components/trigger-menu/index.tsx` + `index.module.css` | 通用面板（从 command-menu 泛化） |
+| 新增 | `app/lib/use-input-trigger.ts` | 面板状态与键盘（薄 hook，逻辑下沉纯函数） |
+| 改 | `app/lib/use-command-menu.ts` | 加 `cursor`、调 `useInputTrigger`、`insertAtToken` |
+| 改 | `app/components/composer/index.tsx` | 渲染 `TriggerMenu`、传 `selectionStart` |
+| 改 | `app/api/chat/_pipeline/prompt/index.ts` | 加 `@` 语义那段 |
+| 改/迁 | `app/components/command-menu/` → `app/components/trigger-menu/` | 组件泛化；`git mv` 保留历史 |
+
+⚠️ 不碰红线文件 `lib/agent/index.ts`；不动 `lib/tools/**`。
+
+### 5.10 实施顺序（每批可独立提交、独立验收）
+
+| 批 | 内容 | 出口判据 |
+|---|---|---|
+| **P1** | `input-trigger` / `file-search` / `trigger-items` 三个纯函数模块 + 单测 | 单测绿，未接任何 UI（零回归风险） |
+| **P2** | `listing` + `/api/file-search` + 单测（临时目录夹具） | 接口可按 sessionId 返回 ≤20 条；非 git 回退可用 |
+| **P3** | `TriggerMenu` 泛化；`/` 命令改走新组件（**只换壳，不加 @**） | `/` 行为与今天逐条等价（真机 parity 清单见 6.2） |
+| **P4** | `use-input-trigger` 接入 + 文件源 + 插入/下钻/Esc/IME | 6.1 功能验收全过 |
+| **P5** | 提示词 + 真机验收 + 文档收尾 | 6.3–6.6 全过 |
+
+### 5.11 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| `/` 命令面板回归（它是已验收功能） | P3 单独一批、只换壳；6.2 的 parity 清单逐条真机过；`command-panel` 的纯函数测试不动 |
+| 受控 textarea 光标还原不准 | 插入后 `requestAnimationFrame` 里 `setSelectionRange`；真机覆盖「插入后继续打字」「中文输入」 |
+| git 不可用 / 非仓库 | 10s 超时 + 回退 BFS；BFS 有排除集合与深度/条目上限 |
+| 大仓库卡顿 | 服务端缓存 10s + 上限 20 条 + 结果按 20 截断；查询 200 字符上限 |
+| 缓存过期（刚改名/删文件） | 10s TTL；发送时以模型 `read_file` 的真实结果为准（错误可见） |
+| 中文 / 空格路径 | `@"…"` 引号形态 + 单测；路径含 `"`/控制字符的候选不出现 |
+| 面板抢焦点 | `onMouseDown` + `preventDefault`；blur 只认面板 ref（今天 `commandMenuRef` 同款） |
+| `@` 与 `/` 抢同一段文本 | `detectTrigger` 的优先级固定（command 先），`/a@`、`@ ` 各有用例 |
+
+---
+
+## 六、验收（V1）
+
+### 6.1 功能（`@` 文件提及）
+
+1. `@` 在**行首或空白后**弹出面板；`foo@bar.com` 不弹；「请@foo」不弹（中文紧贴）。
+2. `@` 后为空也弹面板，显示浅层优先的前 20 条（含目录，目录名带 `/`）。
+3. 继续输入实时过滤（150ms 内出结果）；输入 `src/` 只剩 `src/` 下的条目，且 `src` 目录本身不再出现。
+4. 无匹配显示「没有匹配的文件」；请求中显示「搜索中…」且**旧候选不消失**。
+5. `@"my dir/"` 引号形态可跨空格继续输入；路径含空格的文件插入后形如 `@"project files/design brief.md" `。
+6. 选中文件插入 `@path `，光标在尾空格后；连续插入两个 mention 以空格分隔、不粘连。
+7. `Tab` / `→` 在目录行 = 下钻（插 `@dir/`、面板不关、query 变为 `dir/`）；`Enter` 在目录行 = 选中并关闭（`@dir/ `）。
+8. `Esc` 关闭且对同一 token 粘性；改一个字后重新弹出。
+9. IME（输入法）组合期按 ↑↓/Enter 不抢键、不发送。
+10. 面板在输入框上方，超出 240px 滚动，高亮跟随（`scrollShiftToReveal`）；鼠标点击项不会先失焦关面板。
+
+### 6.2 命令面板回归（parity，P3 的出口）
+
+逐条与改造前一致：
+1. `/` 打开面板；命令在上、技能在下，空组不显示标题；组间细线。
+2. 子序列过滤（`/cr` 出 `code-review`）；别名能命中、只显示主名；关掉的技能名字淡一档（`data-dormant`）。
+3. `↑↓` 夹取（到头不动，**不环绕**）；滚动跟随；鼠标 hover 移高亮。
+4. `Enter` 选中命令 → 有参数的命令填回输入框补参数；`/compact` 直接执行；`/export` 触发下载。
+5. 选中技能 → 提交走聊天、行首出现 chip（`armedSkill`）；chip 的 `×` 清掉后保留后面打的要求。
+6. 未知命令 → 报错「未知命令或技能：/…」、不进模型；快照未就绪时跳过前端校验、交后端判。
+7. `Esc` 关闭；面板打开时 `Enter` 有候选则 pick、无候选则走发送（未知命令路径不变）。
+8. 命令提交后草稿清空、`/reload` 后刷新技能快照。
+
+### 6.3 提交与提示词（「不注入」的证据链）
+
+1. 发送后的会话日志里，用户消息文本与输入框**逐字一致**（`@path` 原样保留，没有展开）。
+2. C87「请求观察」页里系统提示词包含 5.8 那段；工具清单不变。
+3. 轨迹里能看到模型随后调用 `read_file`（若模型不读，也算观察到的行为，不算验收失败——「不注入」的代价已记录）。
+
+### 6.4 接口与安全
+
+1. 缺 `sessionId` / 非法 id → 400；会话不存在 → 404。
+2. 响应只有工作区相对路径（POSIX `/`），不泄露绝对路径 / 数据根。
+3. 请求体只读：接口不写任何文件；`git ls-files` 失败时回退 BFS，不抛 500。
+4. 非 git 目录：`node_modules/.next/dist/...` 不出现在结果里；目录软链接不跟随、不卡死。
+5. 缓存：同一 cwd 10s 内重复请求不重新遍历（可用日志/计时观察）。
+
+### 6.5 质量闸门
+
+1. `node node_modules/typescript/bin/tsc --noEmit` 退出码 0。
+2. `pnpm lint` 0 error 0 warning（含 `max-lines` / `max-params`）。
+   ⚠️ 若撞 pnpm 11/10 的 store 版本（`runDepsStatusCheck`），改用用户级 pnpm：`& 'C:\Users\25082\AppData\Local\pnpm\pnpm.CMD' lint`。
+3. `pnpm test` 全绿；新增纯函数模块的单测覆盖：触发边界、打分阶梯、条目分组、插入格式化。
+4. `git diff --name-only` **不含** `lib/agent/index.ts`。
+5. 每个新增实现文件都有同目录 `index.test.ts`（AGENTS 6.5）。
+
+### 6.6 真机验收（dev server + 浏览器）
+
+1. 新建/切换会话 → `@` 面板列出**该会话工作空间**的文件（换一个工作空间再看，清单跟着变）。
+2. 输入 `composer` → 命中 `app/components/composer/index.tsx`；选中后发送 → 请求观察页里用户消息是 `@app/components/composer/index.tsx `。
+3. 目录下钻：`@app/` → Tab → `@app/components/` → Tab → 选中文件；中文/空格路径各来一次。
+4. 无匹配、加载中、Esc、IME 中文输入各一次。
+5. `/` 命令面板按 6.2 清单抽 4 条回归（至少含 `/compact` 与一个技能）。
+6. 在**非 git 目录**的工作空间里 `@` 可用（BFS 回退）。
+
+### 6.7 明确不做（V1 范围外）
+
+- chip / 原子节点（C31）；行段 `:12-18`；会话引用（C105）；发送时注入；多选/拖拽插入；`@` 后紧贴中文自动触发（要求先打空格，与三家一致）。
