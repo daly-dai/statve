@@ -22,7 +22,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type KeyboardEvent,
 } from "react";
 import { fetchCommands, downloadSessionFile } from "@/app/services/chat";
@@ -32,13 +31,13 @@ import {
   validateSubmission,
 } from "@/lib/commands/parse";
 import type { CommandDescriptor } from "@/lib/commands";
-import { filterCommands } from "@/app/lib/command-panel";
 import {
   draftOf,
   dropDraft,
   setDraft,
   type Drafts,
 } from "@/app/lib/draft-store";
+import { useInputTrigger } from "./use-input-trigger";
 import {
   eraseDraft,
   readAllDrafts,
@@ -71,6 +70,8 @@ export function useCommandMenu({
   // 现在：`drafts[sessionId]`，**换会话不需要任何"清空/恢复"的 effect**。
   // （把不可能的状态变成画不出来的：一份"不属于任何会话的输入"根本不存在了。）
   const [drafts, setDrafts] = useState<Drafts>({});
+  // 光标（textarea.selectionStart）：触发探测按它截断，必须和草稿同源
+  const [cursor, setCursor] = useState(0);
   // ⚠️ 必须包一层 useMemo：直接写 `draftOf(drafts, sessionId)` 会让 React Compiler
   // 放弃分析整个 hook（它无法确认这个跨模块调用是纯的，而 `input` 又是下面几个
   // useCallback 的依赖 ⇒ 报一串 "Existing memoization could not be preserved"）。
@@ -90,9 +91,11 @@ export function useCommandMenu({
 
   /** 写当前会话的草稿：内存 + 盘（空串 = 删键，不留空壳） */
   const writeInput = useCallback(
-    (next: string) => {
+    (next: string, nextCursor?: number) => {
       setDrafts((state) => setDraft(state, sessionId, next));
       writeDraft(sessionId, next);
+      // 插入类操作用：草稿与光标必须同一次更新，否则下一次探测用的是旧光标
+      if (nextCursor !== undefined) setCursor(nextCursor);
     },
     [sessionId],
   );
@@ -146,11 +149,8 @@ export function useCommandMenu({
   const refreshCommands = useCallback(() => {
     setReloadToken((token) => token + 1);
   }, []);
-  const [commandMenuOpen, setCommandMenuOpen] = useState(false);
-  const [commandActiveIndex, setCommandActiveIndex] = useState(0);
-  const commandMenuRef = useRef<HTMLDivElement>(null); // 失焦关闭判定用
   const inputRef = useRef<HTMLTextAreaElement>(null); // 聚焦/自适应高度用
-
+  const menuRef = useRef<HTMLDivElement>(null); // 面板失焦判定用
   // 快照跟着会话走：换会话 = 换工作空间 = 换技能清单，必须重取
   useEffect(() => {
     // 还没选中会话（页面刚起 / 刚删干净）时没有"这个会话的命令清单"可拉 ——
@@ -182,14 +182,6 @@ export function useCommandMenu({
     box.style.height = `${box.scrollHeight}px`;
   }, [input]);
 
-  // ---- 过滤（slashCatalog 快照只过滤不重查）----
-  const commandPrefix = input.startsWith("/") ? input.slice(1) : "";
-  const filteredCommands = useMemo(
-    // 模糊匹配（子序列）：打 `cr` 能出 `code-review` —— 见 app/lib/command-panel
-    () => (commandMenuOpen ? filterCommands(commands, commandPrefix) : []),
-    [commands, commandMenuOpen, commandPrefix],
-  );
-
   /**
    * 行首挂着一个**技能**吗 —— R4-1 的 chip 数据源（`⌘ 名字 ×`）。
    *
@@ -205,34 +197,38 @@ export function useCommandMenu({
 
   /** 点 chip 的 ×：只摘掉行首那个 `/名字`（+ 紧跟的一个空格），**保留你后面打的要求** */
   const clearArmedSkill = useCallback(() => {
-    writeInput(input.replace(/^\/\S+\s?/, ""));
+    const next = input.replace(/^\/\S+\s?/, "");
+    writeInput(next, next.length);
     inputRef.current?.focus();
   }, [input, writeInput]);
 
   /**
-   * textarea onChange：更新输入 + 命令形态（/ 开头、行首无空格）弹面板。
+   * textarea onChange：写入草稿与光标。
    *
-   * ⚠️ 面板只在**还在打名字**时开（C8 T6）：名字打完之后（出现空白）就收起。
-   * 不加这条的话，选中技能后输入框是 `/code-review `，你接着打「帮我评审」——
-   * 每一个字都会重新弹出一个空面板（名字已经不匹配任何东西了），纯属打扰。
+   * 面板开不开由 `useInputTrigger` 按「光标处的触发词」派生，这里不再维护布尔值 ——
+   * 原来「/ 开头且首 token 无空白」的判据搬进了 `detectTrigger`（逐字保留）。
    */
   const handleInputChange = useCallback(
-    (value: string) => {
-      writeInput(value);
-      const prefix = value.startsWith("/") ? value.slice(1) : "";
-      setCommandMenuOpen(isSlashCommandLine(value) && !/\s/.test(prefix));
-      setCommandActiveIndex(0);
+    (value: string, nextCursor: number) => {
+      writeInput(value, nextCursor);
     },
     [writeInput],
+  );
+
+  /** 点击 / 方向键之后同步光标（冒泡面板需要知道光标在哪） */
+  const handleCursorMove = useCallback(
+    (nextCursor: number) => {
+      setCursor(nextCursor);
+    },
+    [setCursor],
   );
 
   /** 选中命令：接受参数（/model gpt-4o）→ 填回输入框补参数；
    *  无参数命令（/compact）→ 直接执行（验收：选 /compact → 压缩卡片出现） */
   const pickCommand = useCallback(
     (command: CommandDescriptor) => {
-      setCommandMenuOpen(false);
       if (command.supportsInlineArgs) {
-        writeInput(`/${command.name} `);
+        writeInput(`/${command.name} `, `/${command.name} `.length);
         inputRef.current?.focus();
         return;
       }
@@ -250,13 +246,24 @@ export function useCommandMenu({
     [onRunCommand, sessionId, writeInput, clearInput],
   );
 
+  // ---- 统一触发面板（C14 乙方案）：`/` 命令与 `@` 文件共用一个状态机 ----
+  const panel = useInputTrigger({
+    input,
+    cursor,
+    sessionId,
+    commands,
+    writeInput,
+    inputRef,
+    menuRef,
+    onPickCommand: pickCommand,
+  });
+
   /** 提交（表单 / 回车都走这里）：命令硬边界校验 + 普通消息回落。
    *  用原始文本判命令形态（行首空格是退出符，trim 会吃掉它） */
   const submit = useCallback(() => {
     if (!input.trim() || disabled) return;
     const raw = input;
     clearInput();
-    setCommandMenuOpen(false);
     if (isSlashCommandLine(raw)) {
       // 先解析：/ 开头但解析不出名字 = 路径（/foo/bar）、只有斜杠（/）、
       // 大写/数字开头——都不是命令，按普通消息发（详案补记1：
@@ -323,76 +330,36 @@ export function useCommandMenu({
     refreshCommands,
   ]);
 
-  /** textarea onKeyDown：面板打开时 ↑↓ 移高亮 / Enter 选中 / Esc 关闭；
-   *  否则回车发送（Shift+Enter 换行；中文输入法选词的回车不算发送） */
+  /** textarea onKeyDown：面板先吃键（↑↓ / Enter / Esc / Tab），没吃就落回发送。
+   *  Shift+Enter 换行；中文输入法选词的回车不算发送。 */
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (commandMenuOpen) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          setCommandActiveIndex((i) =>
-            Math.min(i + 1, filteredCommands.length - 1),
-          );
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setCommandActiveIndex((i) => Math.max(i - 1, 0));
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          setCommandMenuOpen(false);
-          return;
-        }
-        if (
-          e.key === "Enter" &&
-          !e.shiftKey &&
-          !e.nativeEvent.isComposing &&
-          filteredCommands.length > 0
-        ) {
-          e.preventDefault();
-          pickCommand(filteredCommands[commandActiveIndex]);
-          return;
-        }
-        // 无匹配的命令形态 → 落到下方发送逻辑（submit 会报未知命令）
-      }
+      if (panel.handleKeyDown(e)) return;
       if (e.key !== "Enter" || e.shiftKey) return;
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       submit();
     },
-    [
-      commandMenuOpen,
-      filteredCommands,
-      commandActiveIndex,
-      pickCommand,
-      submit,
-    ],
+    [panel, submit],
   );
 
-  /** textarea onBlur：焦点移到补全面板内（点命令项）不算失焦；移出则关闭 */
-  const handleBlur = useCallback((e: FocusEvent<HTMLTextAreaElement>) => {
-    if (!commandMenuRef.current?.contains(e.relatedTarget as Node)) {
-      setCommandMenuOpen(false);
-    }
-  }, []);
+  /** textarea onBlur：焦点移到面板里（点候选）不算失焦；移出则收起 */
+  const handleBlur = panel.handleBlur;
 
   return {
     input,
     inputRef,
-    commandMenuOpen,
-    commandActiveIndex,
-    setCommandActiveIndex, // CommandMenu onActiveChange（onMouseEnter 移高亮）
-    commandMenuRef,
-    filteredCommands,
+    /** 统一触发面板（C14 乙）：命令与 @ 文件共用一个状态机 */
+    panel,
+    /** 面板失焦判定用的 ref（放在顶层，避免把 ref 塞进 panel 对象） */
+    menuRef,
     /** 行首挂着的技能（有值就渲染 R4-1 的 chip） */
     armedSkill,
     clearArmedSkill,
     handleInputChange,
+    handleCursorMove,
     handleKeyDown,
     handleBlur,
-    pickCommand,
     submit,
     /** C59：会话被删时把它的草稿一起扔掉（页面在删会话的三条路径上调） */
     forgetDraft,

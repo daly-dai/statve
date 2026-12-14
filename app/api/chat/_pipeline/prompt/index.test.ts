@@ -392,6 +392,13 @@ describe("buildSystemPrompt —— 工作空间路径（C74）", () => {
     expect(prompt).toContain(`你的工作空间是 ${WORKSPACE}。`);
   });
 
+  it("带 @ 语义（C14）：@ 是用户点名的路径，读之前不许声称读过", () => {
+    const prompt = buildSystemPrompt({ now: FIXED, workspaceRoot: WORKSPACE });
+    expect(prompt).toContain("@src/app.ts");
+    expect(prompt).toContain("以 / 结尾是目录");
+    expect(prompt).toContain("不要凭空声称已经读过");
+  });
+
   it("⭐ 回归：提示词里不再出现 workspace/（那个目录 2026-11-11 起就不存在了）", () => {
     const prompts = [
       buildSystemPrompt({ now: FIXED }),

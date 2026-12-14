@@ -184,7 +184,6 @@
 |---|---|---|---|
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — |
 | C12 | move_file / read_image | Reasonix move_file / DSH read_image | — |
-| C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` |
 | B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
 | C4 | 定时任务 | DSH schedule | — |
 | C5 | 遥测/分析面板 | pi usage-totals / DSH feedback；← 延伸自 A3（已完成） | — |
@@ -194,6 +193,7 @@
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
 | C25 | **多模型支持**（2026-09-14 目的变更后**从「暂缓」翻为「要做」**）：接第二家 provider，**验证 `TeachingModel` 接缝真的能换** | pi `packages/ai`（pi-ai 包，多 provider 抽象）；我们的 `config.provider` + `TeachingModel` 接缝已留（A5 的两次调用已证明端点可分开） | `doc/plan/c25-multi-provider.md`（材料已归位 · 未定案） |
 | C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
+| C105 | **`@` 菜单里的「会话引用」候选**：选一条历史会话引入当前对话 | DSH 的 `@` 菜单同框返回文件 + 会话候选、codex 的 task mention（`@标题` → `thread://id`，提交时要求模型先 `read_thread`）；**用户 2026-12-14 定「先做文件引用，会话候选后面再说」⇒ 入池**。⚠️ 卡点不是 UI 而是**纯文本装不下会话 id**：文件路径本身唯一，标题会重名/被改，V1 只能走 `@会话:<id>` 这类文本约定，或等 C31 的片段模型把 id 装进去；模型侧还需要一把 `read_session`（现在没有） | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
@@ -344,6 +344,7 @@
 | C104 | **侧栏会话：分批展开 + 收起**：组内 >5 条时先露 5 条；点「展开」**每次多露 10 条**（5 → 15 → 25…）直到全部，按钮始终写「展开其余 N 个」（N = 还没露出的数量，点一次 N 减 10）；全部露完后底部同一个位置变成「收起」，点它回前 5 条；组内 **≤5 条两个按钮都不出现**；档位只记在页面里（切会话保留、刷新回 5）；**「展开 / 收起」的文字左沿与会话标题对齐**（同一条竖线，32px） | 用户 2026-12-14 原话「侧边对话 目前只有展开 没有收起的功能 … 每次点击展开的时候 默认展开10条 展示完全部之后 底部展示收起按钮，点击收起 默认只展示当前会话的前五条 当时会话不找过五条 展开收起都不展示」+ 同日四问四答（步长 10 / 收起替换展开 / 只收当前组 / 页面内记住）。现状：`foldGroup` 只有两态（`app/lib/session-groups/index.ts:68-84`）、`expandedGroups: Set`（`session-list/index.tsx:63-69`）、按钮是一行 12px 文字（`workspace-group/index.module.css:120-138`）。⚠️ **参考项目没有可抄的分批展开**（DSH / pi-web grep 零命中）⇒ 交互是我们自己定的 | 交付证据：见该文件 五（纯函数 8 条 + 闸门 + 真机 9 条）+ 七 实施记录（`53bb9ed`） ｜ `doc/plan/c104-session-expand.md`（设计 + 验收已齐并**已交付**；实施记录见该文件 七 —— 步长按第二遍原话定为每次 +10、文案只留「展开其余 N 个」） |
 | C30 | **改名：`Teaching Agent` / `agent-learn` → `statve`**（2026-09-16 用户拍板；「观测台」一并清理） | `workspace/agent命名-欧洲小语种候选.md` §5.5（占用矩阵，RDAP 实测）+ §2.1（词义） | 交付证据：✅ 代码 / UI / 文档全落地（`package.json` name · `app/layout.tsx` 标题 · `nameplate` wordmark · 提示词自称 · 护栏消息 · User-Agent）；旧三串 0 命中（2026-09-18 复核） ｜ `doc/plan/rename-statve.md`（补记 3：仓库名已改） |
 | C42 | **`PLAN.md` 池子表结构收缩：6 列 → 4 列（`ID / 做什么 / 依据 / 去向`）+ 文末「已交付」区**（2026-09-18 定） | 2026-09-18 实测（列数 / 字符数）+ C19 的干跑先例 | 交付证据：✅ 2026-12-14 落地 —— 6 列 → **4 列**、状态从「一格」改成「小节」、`check-plan` 重写成「7 查 1 提示」（新增头号检查：**一个 ID 只能出现一次**）；未交付池子 45,689 → **17,033 字符（−63%）**，已交付的 69 项独立成 `7.3.7`；130 行 / 520 格做过子串自检（丢字 0 处） ｜ `doc/plan/c42-pool-table-shrink.md` |
+| C14 | **@ 文件匹配**（file mention）：输入 `@` 触发文件模糊搜索（文件+文件夹）→ 选中注入模型上下文（代码编写时点名要读的代码/配置；用户 08-27 提，**排在 C13 之后做**） | Codex `mention_codec`/`fuzzy_file_search` + pi `file-processor`（已实读） | `doc/plan/c14-file-mention.md` ｜ **交付证据（2026-12-14）**：乙方案落地 —— 统一触发面板（`/` 与 `@` 共用）、`@path` 纯文本、**不注入内容**（与池子原文假设不同，见详案 2026-12-14 节）；三笔 `7928e38` / `1cf0529` / `b4efdb5`；单测 **1423 通过 / 2 跳过**，tsc·eslint·prettier·check-icons·check-plan 全 0；用户真机确认可提交 |
 
 ### 7.4 落地原则（核心规则）
 
