@@ -35,11 +35,13 @@ function recorder(report: Partial<ReloadReport> = {}) {
 }
 
 describe("createReloadCommand", () => {
-  it("元数据：顶层命令、允许行内参数（force）", () => {
+  it("元数据：顶层命令、`force` 只是**可选**参数 ⇒ 面板选中即执行（不补空格）", () => {
     const command = createReloadCommand({ run: recorder().run });
     expect(command.name).toBe("reload");
     expect(command.source).toBe("builtin");
-    expect(command.supportsInlineArgs).toBe(true);
+    // C85：这个字段的含义是"选中后要不要补空格"，判据 = 必须有参数吗。
+    // `/reload` 的 force 是可选的 ⇒ false。曾经是 true，导致"打全 /reload 回车只补空格"。
+    expect(command.supportsInlineArgs).toBe(false);
     expect(command.inputHint).toMatch(/force/);
   });
 
