@@ -500,3 +500,24 @@ export type TriggerGroup = { title: string; items: TriggerItem[] };
 - 列表缓存 10s：刚删除/改名的文件可能短暂出现；发送后以模型 `read_file` 的真实结果为准。
 - 非 git 目录不解析 `.gitignore`（BFS 只排除 11 个目录名、深度 8、5 万条上限）。
 - **不注入内容**：模型可能不读（三家的共同取舍）；我们只保证「消息原样 + 提示词有语义」。
+
+### 7.5 性能加固（2026-12-14 晚 · `ed98219`）
+
+背景：用户问「公司电脑卡、16G 内存，文件搜索性能怎么保证」。拿 DSH 仓库实测（25,279 文件 / 28,849 条目）：
+
+| 指标 | 加固前 | 加固后 |
+|---|---|---|
+| 冷启动（首次，含 git） | 224ms | 224ms（10s 才付一次） |
+| **暖缓存每次请求** | **120ms**（重建条目 94 + 过滤 26） | **24ms**（只过滤） |
+| **裸 `@`（空 query）** | **26ms**（重排 2.8 万条） | **0ms**（条目表已排序，直接切片） |
+| 一个 cwd 内存 | ~18MB | ~18MB（entries 同缓存） |
+| 缓存 cwd 数 | 20（最坏 ~360MB） | **5**（最坏 ~90MB） |
+
+改动：
+
+- **A**：`listing` 缓存 `entries`（懒构建、与 `files` 同 TTL）；`route.ts` 改走 `loadWorkspaceIndex`，不再每次 `buildEntriesFromFiles`；
+- **A′**：`filterEntries` 空 query 直接 `entries.slice(0, limit)`（条目表已由 `buildEntriesFromFiles` 排好）；
+- **B**：`CACHE_MAX_CWDS` 20 → 5，超出按插入顺序淘汰；
+- 附：同一 cwd 的并发请求用 `inflight` 去重，不重复 spawn git。
+
+低配机按 2–3× 估：暖请求 **240–360ms → 50–70ms**。新增 2 条用例（条目表第二次返回同一数组、空 query 不重排）；全量 **1425 通过 / 2 跳过**。
