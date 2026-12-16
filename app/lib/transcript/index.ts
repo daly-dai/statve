@@ -34,18 +34,20 @@ export type ToolCategory =
   | "search"
   | "write"
   | "command"
+  | "code"
   | "fetch"
   | "ask"
   | "plan"
   | "skill"
   | "other";
 
-/** 类别在摘要里的固定顺序（读/搜/写/命令/取/问/计划/技能/其他） */
+/** 类别在摘要里的固定顺序（读/搜/写/命令/代码/取/问/计划/技能/其他） */
 export const CATEGORY_ORDER: readonly ToolCategory[] = [
   "read",
   "search",
   "write",
   "command",
+  "code",
   "fetch",
   "ask",
   "plan",
@@ -53,34 +55,27 @@ export const CATEGORY_ORDER: readonly ToolCategory[] = [
   "other",
 ];
 
+const TOOL_CATEGORY: Record<string, ToolCategory> = {
+  read_file: "read",
+  list_files: "read",
+  find: "read",
+  grep: "search",
+  web_search: "search",
+  write_file: "write",
+  edit_file: "write",
+  delete_file: "write",
+  write_note: "write",
+  bash: "command",
+  codemode: "code",
+  web_fetch: "fetch",
+  ask_user_question: "ask",
+  todo_write: "plan",
+  skill: "skill",
+};
+
 /** 工具名 → 类别。工具集是固定的（lib/tools/*），没见过的名字落到 other，不猜 */
 export function toolCategoryOf(name: string): ToolCategory {
-  switch (name) {
-    case "read_file":
-    case "list_files":
-    case "find":
-      return "read";
-    case "grep":
-    case "web_search":
-      return "search";
-    case "write_file":
-    case "edit_file":
-    case "delete_file":
-    case "write_note":
-      return "write";
-    case "bash":
-      return "command";
-    case "web_fetch":
-      return "fetch";
-    case "ask_user_question":
-      return "ask";
-    case "todo_write":
-      return "plan";
-    case "skill":
-      return "skill";
-    default:
-      return "other";
-  }
+  return TOOL_CATEGORY[name] ?? "other";
 }
 
 export type ProcessStep =

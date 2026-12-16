@@ -493,6 +493,7 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 20. 检索索引只覆盖工具名 + 描述（v1）：按参数名 / 参数描述搜不保证命中（例：`city` 只在参数里 ⇒ 搜不到）；仍可用 `server` 列举或 `api()` 看完整参数（这是已拍范围，不是回归）。
 21. 观察页的 `codemode` 工具标为「MCP · 宿主」；codemode 档的隐藏 MCP 工具不出现在工具清单里。
 22. 配置弹窗不出现 exposure 档位说明或内部词（`direct` / `deferred` / `codemode` / `tool_search` / `工具列表`）：server 行只显示名称、描述、命令/地址、测试按钮和开关。
+23. 会话转录里 `codemode` 的工具行用花括号（Braces）类别图标；回合摘要说「执行了 N 段脚本」，不再落到 `other` 的圆点 / 「调了 N 个工具」。
 
 **真机**：
 1. 用真实 server（weather）跑一次"批量查 N 个城市天气"的脚本，一次调用完成
@@ -553,5 +554,6 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 - **第二刀：exposure 三档（后端）**：`lib/mcp/config` 接受 `codemode`、默认改 `codemode`（显式 `direct` / `deferred` 保留为 opt-in）；`lib/mcp/runtime` 把 `codemode` 档工具排除出模型清单和 `tool_search`，暂以 problem 明确说「脚本执行器还没实现（C69 后续切片）」；`mcp_connect` 对 `codemode` 档不再走可见激活；`app/services/config/types.ts` 的 exposure 联合类型加上 `codemode`。全量单测 **1439 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
 - **第三刀：提示词按 exposure 分组（4.10 决策 ⑮ / 第 10 条）**：`McpServerReadout` 增加 `exposure`（来自配置，不是连接状态）；`lib/mcp/prompt` 按 `direct` / `deferred` / `codemode` 三组渲染，每组带一句调用引导（direct 直接调；deferred 先 `tool_search`；codemode 脚本里 `api()` / `searchTools()` 查 + `tools.<名字>(args)` 调），每组只列该档 server；页脚 `mcp_status` 与「描述来自外部 server」两句在整节 4096 上限内也保留。新增分组单测 2 条，全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
 - **第四刀：配置弹窗去掉 exposure 档位说明（2026-12-17 拍 B）**：按 AGENTS 11.8 先读 `frontend-design`、token 与现有组件，产出静态 demo `workspace/prototype-codemode-exposure-label.html`；用户先选 A（人话版）后看 demo 改选 B（「用户很多都是不会编程的」）——删掉 `app/components/config-dialog/index.tsx` 里的档位说明 `span`，server 行只留名称、描述、命令/地址；不动布局、按钮、开关与后端配置。全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
+- **第五刀：codemode 的会话图标（2026-12-17）**：`toolCategoryOf` 改为表驱动（新增 `code` 不超 ESLint 圈复杂度 15）；`ToolCategory` / `CATEGORY_ORDER` 加 `code`；`tool-row.tsx` 的 `CATEGORY_ICON.code = BracesIcon`；`process-group.tsx` 摘要加「执行了 N 段脚本」。`BracesIcon` 走 `app/components/ui/icons/index.tsx` 唯一出口（`npm pack lucide-static@1.75.0` 里的 `icons/braces.svg`，ISC 署名沿用文件头，未装 `lucide-react`）；icons 测试表补 `BracesIcon`，transcript 测试补 `codemode → code`。demo 见 `workspace/prototype-codemode-icon.html`。全量单测 **1442 passed / 2 skipped**、`tsc --noEmit`、ESLint、`check-icons` 通过。
 - **还没做（接着来）**：公共调用流水线（红线，须先精读 pi → 对比 → 展示 → 用户确认）；硬闸门；QuickJS 探针 P1–P3。
-- 第一刀已提交 `cc84109`；第二刀已提交 `a96e822`；第三刀已提交 `d625b21`；第四刀改动**尚未提交**（等着展示确认）。
+- 第一刀已提交 `cc84109`；第二刀已提交 `a96e822`；第三刀已提交 `d625b21`；第四刀已提交 `612155d`；第五刀改动**尚未提交**（等着展示确认）。

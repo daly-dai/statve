@@ -250,6 +250,16 @@ export function LightbulbIcon(props: IconProps) {
   );
 }
 
+/** `code` 类别（codemode）：Lucide 的 `braces`，v1.75.0 路径原样抄自 `icons/braces.svg` */
+export function BracesIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
+      <path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1" />
+    </StrokeIcon>
+  );
+}
+
 /** 兜底类别（`other`）：一个点。它不是"没图标"，是"这一笔没有归类" */
 export function DotIcon(props: IconProps) {
   return (
