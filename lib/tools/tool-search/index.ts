@@ -72,7 +72,7 @@ export function createToolSearchTool(
         query: {
           type: "string",
           description:
-            "关键词，**英文**效果最好（工具名和描述大多是英文）：比如 `issue create`、`read file`、`calendar`。",
+            "关键词：工具描述是英文时用英文（如 `issue create`、`read file`），是中文时用中文（如 `天气`）。跨语言时把查询翻成描述的语言，或改用 server 列举。",
         },
         server: {
           type: "string",
@@ -136,7 +136,7 @@ function byQuery(input: LookupInput & { query: string }): ToolResult {
       .map((item) => `- ${item.server}（${item.count} 把）`)
       .join("\n");
     return result(
-      `没有匹配「${query}」的工具。\n两种做法：① 换成**英文**关键词再试（工具名和描述大多是英文，中文检索对不上）；② 用 server 列举，比如 {"server": "名字"}。\n现有 server：\n${servers}`,
+      `没有匹配「${query}」的工具。\n两种做法：① 换一组更贴近工具描述的关键词再试（描述是英文就用**英文**，是中文就用中文）；② 用 server 列举，比如 {"server": "名字"}。\n现有 server：\n${servers}`,
     );
   }
 

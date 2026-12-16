@@ -221,7 +221,9 @@ describe("createMcpHost —— 配置与工具装配", () => {
       const messages = [
         {
           role: "toolResult",
-          content: [{ type: "text", text: "[activated: mcp__fs__read_file]" }],
+          toolName: "tool_search",
+          content: [{ type: "text", text: "找到 1 把" }],
+          details: { activated: ["mcp__fs__read_file"] },
         },
       ];
       const request = host.toolsForRequest(messages);

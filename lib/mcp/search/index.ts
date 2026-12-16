@@ -10,10 +10,10 @@
 // 词在**多少**工具里出现过（越普遍越不值钱）和工具**长短**（长描述不该因为字多
 // 就占便宜）。参数取常见的 k1=1.5 / b=0.75。
 //
-// ⚠️ 已知限制（写进能力声明）：**中文查询召回不了英文工具名**。`Intl.Segmenter`
-// 能把中文切词，但"发个 issue"切出来的词和 `create_issue` 对不上。真实链路是
-// **模型自己把查询写成英文关键词**；做不到时它该退回按 server 列举。
-// 这条是 C69 标的「最容易漏测、漏了最安静」那一格 —— 所以单测里有一条专门钉它。
+// 中文用 `Intl.Segmenter`（JavaScript 自带的按语言规则切词）切成词，这样中文
+// 描述能按中文关键词召回（C69）。⚠️ 但仍**不承诺中文查询命中纯英文描述**：
+// "读文件"切出来的中文词和 `read_file` 对不上。真实链路是模型自己翻译关键词，
+// 或按 server 列举 —— 单测分别钉住"中文描述能搜到"和"跨语言不硬猜"。
 // ============================================================
 
 /** 索引里的一条：**只用得到**的字段（不许把 execute 之类塞进来，否则没法复用） */
@@ -52,6 +52,9 @@ const NAME_WEIGHT = 3;
 
 /** 默认一次最多给几条（抄 pi 的 limit 8 —— 再多模型也读不过来） */
 export const DEFAULT_SEARCH_LIMIT = 8;
+
+/** 中文用：按词切分；复用同一个实例，别每处理一个 token 就新建一次 */
+const WORD_SEGMENTER = new Intl.Segmenter("zh", { granularity: "word" });
 
 /** 按 server 列举时默认最多列几条 */
 export const DEFAULT_LIST_LIMIT = 50;
@@ -171,12 +174,28 @@ function scoreEntry(
  *
  * 为什么连 `_` 也切：公开名是 `mcp__fs__read_file`，不切的话整串是一个 token，
  * 模型查 "read" 永远命中不了。切开之后 `mcp` / `fs` / `read` / `file` 各自成词。
- * ⚠️ 中文会被切成单字（`\u4e00-\u9fff` 留在字符集里），能跟中文描述对上，
- * 但**对不上英文工具名** —— 这是上面说的已知限制。
+ * 含中文的 token 再交给 `Intl.Segmenter` 切成词；英文 token 不付这份成本。
  */
 function tokenize(text: string): string[] {
-  return text
+  const tokens = text
+    .normalize("NFC")
     .toLowerCase()
     .split(/[^a-z0-9\u4e00-\u9fff]+/)
     .filter((token) => token.length > 0);
+
+  // 纯 ASCII 继续保持原来的切法（`_` / `__` 已经在上面切开）；含 CJK 的 token
+  // 才走分词器 —— 它比 split 慢，按 pi 的做法只在需要时付这份成本。
+  return tokens.flatMap((token) =>
+    /[^\x00-\x7f]/.test(token) ? segmentWords(token) : [token],
+  );
+}
+
+/** 中文本身不用空格分词，`Intl.Segmenter` 负责把它切成"天气""文件"这样的词 */
+function segmentWords(token: string): string[] {
+  const words = [...WORD_SEGMENTER.segment(token)]
+    .filter((part) => part.isWordLike)
+    .map((part) => part.segment.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+  // 分词器万一对某些字符不给 isWordLike，退回原来的整段 token，别静默丢掉。
+  return words.length > 0 ? words : [token];
 }
