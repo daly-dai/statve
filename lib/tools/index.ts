@@ -91,6 +91,19 @@ export class ToolRegistry {
   }
 
   /**
+   * 所有已注册工具（**含隐藏**）的只读快照，按名字排好序。
+   *
+   * 给 codemode 的脚本目录用：脚本能调用的集合 = 注册表里除 `codemode` 自身外的
+   * 全部工具（C69 决策 ②）—— 所以不能只读 `definitions()`（那份只有模型可见的）。
+   * 顺序固定，避免 `api()` / `searchTools()` 的结果随注册顺序抖动。
+   */
+  allTools(): RegisteredTool[] {
+    return [...this.tools.values()].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+  }
+
+  /**
    * **活视图**：同一个数组实例，运行期 `register` 之后下一轮就能看见。
    *
    * 只给"每轮都会重新读它"的消费者（引擎）。别拿它当快照存起来 —— 见 `view` 的注释。

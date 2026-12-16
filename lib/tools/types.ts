@@ -32,7 +32,32 @@ export type ToolExecutorOptions = {
   signal?: AbortSignal;
   /** 工具执行中逐块吐数据（bash 的 stdout/stderr 用）；其他工具忽略 */
   onChunk?: (text: string) => void;
+  /**
+   * C69：走同一条审批 / 执行流水线的嵌套工具调用入口。
+   *
+   * 只有**引擎当前正在执行某次模型工具调用**时才会给；脚本（codemode）拿它
+   * 调 `tools.<名字>(args)`。调用方必须保证它经过 beforeToolCall + 公共执行函数，
+   * 不许工具自己再实现一套审批（否则会出现一条能过、一条能绕的第二条路径）。
+   */
+  nestedToolCall?: NestedToolCall;
 };
+
+/** 嵌套调用：`signal` 由调用它的工具传下来（run 取消 / 脚本结束都会 abort） */
+export type NestedToolCallInput = {
+  name: string;
+  args: Record<string, unknown>;
+  signal?: AbortSignal;
+};
+
+/** 嵌套调用的结果：复用内部 ToolResult，不另造一套工具结果协议 */
+export type NestedToolCallResult = {
+  result: ToolResult;
+  isError: boolean;
+};
+
+export type NestedToolCall = (
+  input: NestedToolCallInput,
+) => Promise<NestedToolCallResult>;
 
 export type ToolExecutor = (
   args: Record<string, unknown>,

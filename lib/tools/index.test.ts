@@ -322,4 +322,16 @@ describe("ToolRegistry —— 隐藏注册（C69）", () => {
       reg.liveDefinitions().some((def) => def.name === "toggle_tool"),
     ).toBe(false);
   });
+
+  it("allTools() 含隐藏工具、按名字排序（脚本目录要看到可调用的全部工具）", () => {
+    const reg = registry();
+    reg.register(hiddenTool("zeta_hidden"), { visible: false });
+    reg.register(hiddenTool("alpha_hidden"), { visible: false });
+
+    const names = reg.allTools().map((tool) => tool.name);
+    expect(names).toContain("zeta_hidden");
+    expect(names).toContain("alpha_hidden");
+    expect(names).toContain("read_file"); // 可见内置工具也在
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
+  });
 });
