@@ -296,6 +296,37 @@ codemode 与 MCP 引入的那一个提交 `8562bcf66a` 里，`packages/agent`（
 
 **还没验证、留给探针的**：① Next.js 服务端打包后能否加载 wasm 与 worker 文件；② `quickjs-wasi` 四处 API（内存上限 / 中断 / 异步宿主函数 / 加载 wasm）在本机 Windows + Node 22 的实测；③ 启动开销读数（用来定 4.7 的数字）。
 
+### 2.17 探针结果（2026-12-17）
+
+环境：Windows、Node **v22.22.0**、`quickjs-wasi@3.6.2`（内含 QuickJS 0.17.0）；只加载核心 `quickjs.wasm`（637,405 字节），没有加载任何 `.so` 扩展。探针脚本是临时文件，跑完即删。
+
+#### P1 · Next.js 生产构建能加载 wasm 与 worker
+
+- 在仓库的一个隔离副本里放了一条临时 Route Handler（路由处理函数：`app/api/.../route.ts` 里导出 `GET` 的 HTTP 接口），用**与仓库相同的 Next.js 16.5.0（Turbopack）**跑 `next build`：退出码 0；再用 `next start` 起服务，`GET /api/codemode-probe` 返回 **HTTP 200**。
+- 走通的加载方式：主线程用 `createRequire(join(process.cwd(), "package.json"))` 解析 `quickjs-wasi` 的入口与 `quickjs.wasm` 路径；主线程读 wasm 并 **`WebAssembly.compile` 一次**；每次脚本调用用 `new Worker(source, { eval: true, workerData: { ... } })` 起一个 Node 工作线程（worker thread：同一进程里的另一个 JS 线程，能单独杀掉，不会卡住主线程）；**把编译好的 `WebAssembly.Module` 通过 `workerData` 传进 worker**（12/12 次成功，证明可结构化克隆）；worker 里用**文件 URL 动态 `import()`** 加载包入口，再用这个 Module 建 QuickJS。worker 的源码是内联字符串，**不用 Turbopack 静态打包 worker 文件或 wasm 资源**。
+- 这次 Route 的读数：解析路径 0.74ms、主线程编译 wasm 1.59ms、worker 启动到返回 `1+2` 39.57ms、整个 GET 45.20ms。访客里 `typeof require` 与 `typeof process` 都是 `"undefined"`。
+- ⚠️ 边界：只验证了「`next start` 的工作目录 = 项目根、`node_modules` 在项目根旁边」这一种形态；**没有验证** `output: "standalone"`、cwd 不是项目根、或部署到另一台机器后 `node_modules` 被搬走的情况。v1 的本地 Windows + 仓库内 `next start` 在这个范围内；以后要部署到别的形态，要重跑这一条。
+
+#### P2 · 四处 API（本机实测）
+
+| 能力 | 实测 | 备注 |
+|---|---|---|
+| 加载 wasm | 从 `wasm` 字节创建（create）一次约 8.37–9.64ms；**复用编好的 `WebAssembly.Module`**：create 中位数 **0.87–1.00ms**（范围 0.68–2.16ms），首次 eval 中位数 0.04–0.06ms，create + eval 中位数 0.93–1.10ms（15 次） | 主线程可只编译一次，每次调用只创建 VM（虚拟机实例：这里指一份 QuickJS 实例，含自己的全局对象与堆）。 |
+| 内存上限 | `memoryLimit: 8 MiB` 时，循环分配大字符串触发 **`JSException` / InternalError `out of memory`**；异常后同一 VM 仍能算 `40 + 2` → 42 | 异常前 `mallocSize` 75,128 字节；异常后 8,186,588 / 8,388,608 字节（**几乎顶满**，只剩约 200KB 余量，给错误整理/回传用的空间也要算进去）。 |
+| 中断 | `interruptHandler` 在 `performance.now() - start > 100` 时返回 true ⇒ `while(true){}` 在 **100.24 / 100.33ms** 被停，抛 `JSException` / InternalError `interrupted`；之后同一 VM 算 `6 * 7` → 42 | 每秒约多少次回调没测；文档说大约每条字节码指令调用一次，handler 要快。 |
+| 异步宿主函数 | 宿主 `newFunction` 返回 `vm.newPromise()`，Node 定时器 250ms 后 `deferred.resolve(...)` + `vm.executePendingJobs()`；访客 `await` 两次，120ms 预算下**成功**返回 `{ first: "result:weather", second: "result:time" }` | 实测算计算时间 **1.78ms**、墙钟 **527.54ms**：中间约 526ms 是等宿主，没被算进 120ms 预算。验证了「脚本超时只算 QuickJS 计算时间」的时钟模型可行（跨每次 `evalCode` / `executePendingJobs` 分片计时）。 |
+| 隔离表面 | 新建 VM 里 `require` / `process` / `fetch` / `fs` / `WebAssembly` / `setTimeout` 全是 `undefined`；`require('fs')` 抛 `ReferenceError: require is not defined` | 只加载核心 wasm、不装任何扩展。隔离性还需要更完整的专门用例（见验收第 9 条）。 |
+
+⚠️ 两个脚本形状的坑：① **顶层 `return` 不是合法脚本**（`SyntaxError: return not in a function`）；② 用 `EvalFlags.ASYNC` 也只是允许顶层 await，并不会让 `return` 合法。实现要把用户脚本包进 `(async () => { <用户脚本> })()`，再把调用返回的 Promise 交给宿主等待。探针里的异步成功用例就是包成这个形状跑的。
+
+#### P3 · 启动开销与内存
+
+- **纯 Node worker 端到端**（起 worker → 动态 import → QuickJS.create → `evalCode("1+2")` → 回消息，12 次）：传编好的 Module 中位数 **41.03ms**（39.89–56.91ms）；传 wasm 字节（worker 里每次重新编译）中位数 **42.79ms**（39.63–47.56ms）。worker 内 `import + create` 的中位数分别 12.12 / 13.46ms；其余约 29ms 是 worker 自身启动与消息往返。
+- **Next 生产路由里**的 worker 段 39.57ms、整条 GET 45.20ms（见 P1）——与纯 Node 的 41ms 同一量级。
+- **内存**：4 个 worker 同时存活时，主进程 RSS（Working Set，进程实际占用的物理内存）从约 54.7MB 涨到约 107.2MB，平均 **约 13.1MB / worker**；terminate 后回到约 60.5MB。QuickJS 自身 `mallocSize` 空载约 75,128 字节（32MiB 上限下）。⇒ 设计默认值时，**限制并发 worker 数比限制单个 VM 的内存更直接影响整机占用**。
+
+**探针带来的实现决定（技术默认，2026-12-17）**：每次 `codemode` 调用起一个新 worker；主线程缓存编译好的 `WebAssembly.Module` 并传进去；worker 用文件 URL 动态 import 包入口；路径解析用项目根的 `createRequire`。**每次调用约 40ms 启动开销可接受**；同时能跑的脚本数要有上限（每个 worker 约 13MB RSS，不能按调用次数无限起 worker）。具体超时 / 输出 / 调用次数 / 并发数字在切片 2 写执行器时落成常量并补进下文。
+
 ## 三、原状态格原文存档
 
 （无 —— C69 是 2026-11-27 新入池，没有从池子搬过旧状态位。）
@@ -555,5 +586,12 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 - **第三刀：提示词按 exposure 分组（4.10 决策 ⑮ / 第 10 条）**：`McpServerReadout` 增加 `exposure`（来自配置，不是连接状态）；`lib/mcp/prompt` 按 `direct` / `deferred` / `codemode` 三组渲染，每组带一句调用引导（direct 直接调；deferred 先 `tool_search`；codemode 脚本里 `api()` / `searchTools()` 查 + `tools.<名字>(args)` 调），每组只列该档 server；页脚 `mcp_status` 与「描述来自外部 server」两句在整节 4096 上限内也保留。新增分组单测 2 条，全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
 - **第四刀：配置弹窗去掉 exposure 档位说明（2026-12-17 拍 B）**：按 AGENTS 11.8 先读 `frontend-design`、token 与现有组件，产出静态 demo `workspace/prototype-codemode-exposure-label.html`；用户先选 A（人话版）后看 demo 改选 B（「用户很多都是不会编程的」）——删掉 `app/components/config-dialog/index.tsx` 里的档位说明 `span`，server 行只留名称、描述、命令/地址；不动布局、按钮、开关与后端配置。全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
 - **第五刀：codemode 的会话图标（2026-12-17）**：`toolCategoryOf` 改为表驱动（新增 `code` 不超 ESLint 圈复杂度 15）；`ToolCategory` / `CATEGORY_ORDER` 加 `code`；`tool-row.tsx` 的 `CATEGORY_ICON.code = BracesIcon`；`process-group.tsx` 摘要加「执行了 N 段脚本」。`BracesIcon` 走 `app/components/ui/icons/index.tsx` 唯一出口（`npm pack lucide-static@1.75.0` 里的 `icons/braces.svg`，ISC 署名沿用文件头，未装 `lucide-react`）；icons 测试表补 `BracesIcon`，transcript 测试补 `codemode → code`。demo 见 `workspace/prototype-codemode-icon.html`。全量单测 **1442 passed / 2 skipped**、`tsc --noEmit`、ESLint、`check-icons` 通过。
-- **还没做（接着来）**：公共调用流水线（红线，须先精读 pi → 对比 → 展示 → 用户确认）；硬闸门；QuickJS 探针 P1–P3。
-- 第一刀已提交 `cc84109`；第二刀已提交 `a96e822`；第三刀已提交 `d625b21`；第四刀已提交 `612155d`；第五刀改动**尚未提交**（等着展示确认）。
+- 第一刀已提交 `cc84109`；第二刀已提交 `a96e822`；第三刀已提交 `d625b21`；第四刀已提交 `612155d`；第五刀已提交 `a1c2f68`。
+
+### 2026-12-17 · 探针 P1–P3 通过
+
+- 装好钉死版本的依赖：`package.json` / `pnpm-lock.yaml` 增加 **`quickjs-wasi: 3.6.2`**（用本地 pnpm 10.34.4 安装；首次 `pnpm add` 卡在连 npm registry 的元数据请求，改 `--offline --ignore-scripts` 后完成）。没有装 `@earendil-works/pi-codemode`，也没有装任何扩展。
+- 按 2.16 的三个问题跑了临时探针（P1 生产构建 + `next start` 实调；P2 创建 / 内存 / 中断 / 异步宿主；P3 worker 启动与内存），细节和读数写进 **2.17**。**三条都通过**：Next 生产构建可以起 worker 加载 QuickJS；`memoryLimit`、中断、异步宿主函数都可用；worker 启动约 40ms、每个 worker 约 13MB RSS。
+- 同时确认了两个实现约束：用户脚本要包成 `(async () => { ... })()`（顶层 `return` 非法）；`memoryLimit` 触发后 VM 虽可重用但余量很小（8MiB 上限时只剩约 200KB）。
+- 探针文件都写在仓库外 / 隔离副本，读数落盘后已删除；不提交这些临时文件。
+- 下一步（切片 2）：写 `lib/codemode/` 薄执行器（worker + QuickJS 生命周期、最小脚本环境 `searchTools` / `api` / `text` / `tools.*` 的宿主桥、限额、取消）。公共调用流水线 + 硬闸门仍要按红线流程停一次，先精读 pi → 对比 → 展示 → 你确认。
