@@ -248,3 +248,78 @@ describe("ToolRegistry —— 运行期注册（C86）", () => {
     ).toBe("覆盖版");
   });
 });
+
+describe("ToolRegistry —— 隐藏注册（C69）", () => {
+  function hiddenTool(
+    name = "hidden_tool",
+  ): Parameters<ToolRegistry["register"]>[0] {
+    return {
+      name,
+      description: "只给脚本调用的工具",
+      parameters: { type: "object", properties: {} },
+      async execute() {
+        return { content: [] };
+      },
+    };
+  }
+
+  it("visible:false ⇒ 不进模型清单，但 execute / annotationsOf 照样找得到", async () => {
+    const reg = registry();
+    const live = reg.liveDefinitions();
+    const before = live.length;
+    let ran = false;
+
+    reg.register(
+      {
+        ...hiddenTool(),
+        annotations: { readOnlyHint: true },
+        async execute() {
+          ran = true;
+          return { content: [] };
+        },
+      },
+      { visible: false },
+    );
+
+    expect(live.length).toBe(before);
+    expect(reg.liveDefinitions()).toBe(live);
+    expect(reg.definitions().some((def) => def.name === "hidden_tool")).toBe(
+      false,
+    );
+    expect(reg.annotationsOf("hidden_tool")?.readOnlyHint).toBe(true);
+    await reg.execute("hidden_tool", {});
+    expect(ran).toBe(true);
+  });
+
+  it("隐藏工具的专属规矩不进 guidelines()（不向提示词泄漏）", () => {
+    const reg = registry();
+    reg.register(
+      { ...hiddenTool(), guidelines: ["隐藏工具自己的规矩"] },
+      { visible: false },
+    );
+
+    expect(
+      reg.guidelines().some((item) => item.text === "隐藏工具自己的规矩"),
+    ).toBe(false);
+  });
+
+  it("同名工具可从隐藏切回可见，且模型清单里不会出现两份", () => {
+    const reg = registry();
+    const before = reg.liveDefinitions().length;
+
+    reg.register(hiddenTool("toggle_tool"), { visible: false });
+    expect(reg.liveDefinitions().length).toBe(before);
+
+    reg.register(hiddenTool("toggle_tool"));
+    expect(reg.liveDefinitions().length).toBe(before + 1);
+    expect(
+      reg.liveDefinitions().filter((def) => def.name === "toggle_tool"),
+    ).toHaveLength(1);
+
+    reg.register(hiddenTool("toggle_tool"), { visible: false });
+    expect(reg.liveDefinitions().length).toBe(before);
+    expect(
+      reg.liveDefinitions().some((def) => def.name === "toggle_tool"),
+    ).toBe(false);
+  });
+});

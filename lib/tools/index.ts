@@ -32,6 +32,11 @@ import { createWebFetchTool } from "./web-fetch";
 import { createWebSearchTool } from "./web-search";
 import { createSkillTool } from "./skill";
 
+/** `register` 的可选行为：默认可见；`visible: false` = 进可调用表但不进模型清单。 */
+export type ToolRegisterOptions = {
+  visible?: boolean;
+};
+
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>();
 
@@ -45,15 +50,24 @@ export class ToolRegistry {
    */
   private readonly view: ToolDefinition[] = [];
 
-  register(tool: RegisteredTool): void {
+  /**
+   * 登记一把工具。默认会进 `view`（模型可见清单）；传 `{ visible: false }`
+   * 只进可调用表 —— codemode 档的工具要让脚本能调、又不给模型看（C69）。
+   */
+  register(tool: RegisteredTool, options: ToolRegisterOptions = {}): void {
     this.tools.set(tool.name, tool);
-    // 同名覆盖：重复注册不该在模型那儿出现两份定义
     const definition = {
       name: tool.name,
       description: tool.description,
       parameters: tool.parameters,
     };
     const at = this.view.findIndex((item) => item.name === tool.name);
+    if (options.visible === false) {
+      // 同名工具从可见转为隐藏时要移出 view；`tools` 表里的执行函数已经更新
+      if (at >= 0) this.view.splice(at, 1);
+      return;
+    }
+    // 同名覆盖：重复注册不该在模型那儿出现两份定义
     if (at >= 0) this.view[at] = definition;
     else this.view.push(definition);
   }
@@ -96,8 +110,11 @@ export class ToolRegistry {
    */
   guidelines(): Array<{ name: string; text: string }> {
     const collected: Array<{ name: string; text: string }> = [];
+    const visibleNames = new Set(this.view.map((item) => item.name));
 
     for (const tool of this.tools.values()) {
+      // 隐藏工具的规矩也不能漏进提示词（否则工具名/规矩会抢先出现在系统提示词里）
+      if (!visibleNames.has(tool.name)) continue;
       for (const text of tool.guidelines ?? []) {
         collected.push({ name: tool.name, text });
       }
