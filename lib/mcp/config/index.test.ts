@@ -63,7 +63,7 @@ describe("loadMcpConfig —— 文件层面", () => {
 });
 
 describe("loadMcpConfig —— 一台 server 的字段", () => {
-  it("只给 command：args=[]、env={}、exposure 默认 deferred、enabled 默认 true", () => {
+  it("只给 command：args=[]、env={}、exposure 默认 codemode、enabled 默认 true", () => {
     // 真实状态：最省事的写法（`npx` 一行命令），也是文档里 hello-world 的形态。
     const result = loadMcpConfig(writeConfig(configWith('{"command": "npx"}')));
     expect(result.problems).toEqual([]);
@@ -74,7 +74,7 @@ describe("loadMcpConfig —— 一台 server 的字段", () => {
         command: "npx",
         args: [],
         env: {},
-        exposure: "deferred",
+        exposure: "codemode",
         enabled: true,
       },
     ]);
@@ -198,14 +198,21 @@ describe("loadMcpConfig —— 坏一台不连累别的（软降级）", () => {
   });
 });
 
-describe("loadMcpConfig —— exposure：不静默降级（6.11 的警告）", () => {
-  it("`codemode` 是**认得但不实现**的档 ⇒ 说清「没实现」，不是「不认识」", () => {
+describe("loadMcpConfig —— exposure：三档与 opt-in", () => {
+  it("`codemode` 是可配置的档（2026-12-17 起）", () => {
     const result = loadMcpConfig(
       writeConfig(configWith('{"command": "npx", "exposure": "codemode"}')),
     );
-    expect(result.servers).toEqual([]);
-    expect(result.problems[0].message).toMatch(/没实现/);
-    expect(result.problems[0].message).toMatch(/不会静默降级/);
+    expect(result.problems).toEqual([]);
+    expect(result.servers[0].exposure).toBe("codemode");
+  });
+
+  it("显式 `deferred` 仍是合法值（默认改了，但 opt-in 不变）", () => {
+    const result = loadMcpConfig(
+      writeConfig(configWith('{"command": "npx", "exposure": "deferred"}')),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.servers[0].exposure).toBe("deferred");
   });
 
   it.each(["model-only", "hidden"])("`%s` 同样报「没实现」", (exposure) => {
@@ -238,7 +245,7 @@ describe("远程 HTTP server（C78）—— 写 url 就是远程，写 command �
         transport: "http",
         url: "https://mcp.deepwiki.com/mcp",
         headers: {},
-        exposure: "deferred",
+        exposure: "codemode",
         enabled: true,
       },
     ]);

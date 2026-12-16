@@ -212,22 +212,34 @@ export function createMcpHost(options?: {
     });
     problems.push(...toolset.problems);
 
-    // MCP 工具**按每台的 exposure 分流**（6.9-11）：
-    //   · `direct`   —— 直接平铺进 tools（工具少的 server，省掉一次 tool_search）
-    //   · `deferred` —— 只给 tool_search，激活后才进 tools（工具多的 server）
-    // ⚠️ 别把 `direct` 静默当 `deferred`：那会让"我配了 direct 怎么还要搜"变成
-    //    查不到的谜 —— 和"不许静默降级成 direct"是同一条纪律的两面。
-    const directServers = new Set(
-      activeServers
-        .filter((server) => server.exposure === "direct")
-        .map((server) => server.name),
-    );
+    // MCP 工具**按每台的 exposure 分三路**（C69）：
+    //   · `direct`   —— 直接平铺进 tools
+    //   · `deferred` —— 只给 tool_search，激活后才进 tools
+    //   · `codemode` —— 不进模型工具清单、也不进 tool_search（由脚本调，执行器在后续切片）
+    // ⚠️ codemode 的执行器还没落地时要**明确报未实现**，不能静默当 deferred 喂给模型。
+    const directServers = serverNamesWithExposure(activeServers, "direct");
+    const deferredServers = serverNamesWithExposure(activeServers, "deferred");
+    const codemodeServers = serverNamesWithExposure(activeServers, "codemode");
     const directTools = toolset.tools.filter((tool) =>
       directServers.has(serverOfPublicName(tool.name)),
     );
-    const deferredTools = toolset.tools.filter(
-      (tool) => !directServers.has(serverOfPublicName(tool.name)),
+    const deferredTools = toolset.tools.filter((tool) =>
+      deferredServers.has(serverOfPublicName(tool.name)),
     );
+    const codemodeTools = toolset.tools.filter((tool) =>
+      codemodeServers.has(serverOfPublicName(tool.name)),
+    );
+    for (const server of activeServers) {
+      if (server.exposure !== "codemode") continue;
+      const count = codemodeTools.filter(
+        (tool) => serverOfPublicName(tool.name) === server.name,
+      ).length;
+      if (count === 0) continue;
+      problems.push({
+        server: server.name,
+        message: `exposure = "codemode" 的脚本执行器还没实现（C69 后续切片）；这台的 ${count} 把工具暂时不能给模型用`,
+      });
+    }
 
     const activatedNames = collectActivatedNames(messages);
     const activated = pickActivated(deferredTools, activatedNames);
@@ -291,6 +303,19 @@ export function createMcpHost(options?: {
             .snapshot()
             .find((server) => server.name === serverName);
           if (!snapshot || snapshot.tools.length === 0) return [];
+          const configured = servers.find(
+            (server) => server.name === serverName,
+          );
+          if (configured?.exposure === "codemode") {
+            // codemode 档的连接不能走可见注册（否则工具从模型清单泄漏）；
+            // 执行器落地后这里要换成刷新脚本可调用目录。
+            problems.push({
+              server: serverName,
+              message:
+                'exposure = "codemode" 的脚本执行器还没实现（C69 后续切片）；这台的工具暂时不能给模型用',
+            });
+            return [];
+          }
           const generated = createMcpTools({
             servers: [snapshot],
             callTool: manager.callTool,
@@ -483,6 +508,17 @@ function serverOfPublicName(publicName: string): string {
     : publicName;
   const separator = withoutPrefix.indexOf("__");
   return separator >= 0 ? withoutPrefix.slice(0, separator) : withoutPrefix;
+}
+
+function serverNamesWithExposure(
+  servers: readonly McpServerConfig[],
+  exposure: McpServerConfig["exposure"],
+): Set<string> {
+  return new Set(
+    servers
+      .filter((server) => server.exposure === exposure)
+      .map((server) => server.name),
+  );
 }
 
 // --- 单例（挂 globalThis，见文件头） ---

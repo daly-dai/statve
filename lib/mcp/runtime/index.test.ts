@@ -262,7 +262,7 @@ describe("createMcpHost —— 配置与工具装配", () => {
     }
   });
 
-  it("默认 deferred ⇒ 只给 tool_search（两档行为必须不同）", async () => {
+  it("显式 deferred ⇒ 只给 tool_search（两档行为必须不同）", async () => {
     const configPath = writeConfig({ fs: serverBody() });
     const host = createMcpHost({
       configPath,
@@ -276,6 +276,32 @@ describe("createMcpHost —— 配置与工具装配", () => {
         "mcp_status",
         "mcp_connect",
       ]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("默认 codemode ⇒ 远端工具与 tool_search 都不给，并明确报执行器未实现", async () => {
+    const configPath = writeConfig({
+      fs: { command: "npx", args: ["-y", "fake"], env: {} },
+    });
+    const host = createMcpHost({
+      configPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+      const request = host.toolsForRequest([]);
+      expect(request.tools.map((tool) => tool.name)).toEqual([
+        "mcp_status",
+        "mcp_connect",
+      ]);
+      expect(
+        request.problems.some((problem) =>
+          /codemode.*脚本执行器还没实现/.test(problem.message),
+        ),
+      ).toBe(true);
     } finally {
       await host.dispose();
     }
@@ -579,7 +605,7 @@ describe("C94 —— 两个入口、一个能力", () => {
     const record = recordingConnect(FS_TOOLS);
     const host = createMcpHost({
       configPath: writeConfig({
-        weather: { command: "npx", args: ["-y", "fake"] },
+        weather: { command: "npx", args: ["-y", "fake"], exposure: "deferred" },
       }),
       connect: record.connect,
     });

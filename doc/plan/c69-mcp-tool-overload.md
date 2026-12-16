@@ -548,5 +548,6 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 
 - 记录复盘与分工（见七）；`C69` 从 `7.3.4` 搬到 `7.3.1`（`node scripts/plan-move.mjs C69 --to doing --write`）；从 `main` 拉分支 **`feat/c69-codemode`**。
 - **第一刀：`ToolRegistry` 隐藏注册（4.10 第 1 条的前半）**：`register(tool, { visible: false })` 仍写可调用的 `tools` 表（`execute` / `annotationsOf` 读得到），但不进 `view`；`definitions()` / `liveDefinitions()` 不列它；`guidelines()` 只收可见工具；同名工具可在隐藏 ↔ 可见间切换（不会出现两份）。单测 3 条（`lib/tools/index.test.ts` 19 passed）、`tsc --noEmit`、ESLint 通过。
-- **下一步**：公共调用流水线（红线，须先精读 pi → 对比 → 展示 → 用户确认）、硬闸门、exposure 三档（含 UI 标签，按 AGENTS 11.8 先出静态 demo）、QuickJS 探针 P1–P3。
-- 文档与本刀代码**尚未提交**（等着展示确认）。
+- **第二刀：exposure 三档（后端）**：`lib/mcp/config` 接受 `codemode`、默认改 `codemode`（显式 `direct` / `deferred` 保留为 opt-in）；`lib/mcp/runtime` 把 `codemode` 档工具排除出模型清单和 `tool_search`，暂以 problem 明确说「脚本执行器还没实现（C69 后续切片）」；`mcp_connect` 对 `codemode` 档不再走可见激活；`app/services/config/types.ts` 的 exposure 联合类型加上 `codemode`。全量单测 **1439 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
+- **还没做（接着来）**：提示词按 exposure 分组（4.10 决策 ⑮ / 第 10 条）；配置弹窗里 `codemode` 的标签展示（按 AGENTS 11.8 **先做静态 demo 给用户看**，用户确认后才改 `app/components/config-dialog`）；公共调用流水线（红线，须先精读 pi → 对比 → 展示 → 用户确认）；硬闸门；QuickJS 探针 P1–P3。
+- 第一刀已提交 `cc84109`；第二刀改动**尚未提交**（等着展示确认）。
