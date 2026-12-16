@@ -384,11 +384,7 @@ function McpPane(input: {
                   <div className={styles.desc}>{server.description}</div>
                 ) : null}
                 <div className={styles.meta}>
-                  <span>
-                    {server.exposure === "direct"
-                      ? "direct · 直接进工具列表"
-                      : "deferred · 用 tool_search 取"}
-                  </span>
+                  {/* exposure 是给配置/排障看的内部档位，不给客户看（C69） */}
                   <span className={styles.metaCommand}>{server.endpoint}</span>
                 </div>
                 {error ? <div className={styles.rowError}>{error}</div> : null}
