@@ -176,7 +176,13 @@ describe("describeRequest —— 请求观察页的数据", () => {
         toolsForRequest: () => ({
           tools: mcpTools,
           servers: [
-            { name: "weather", state: "ready", toolCount: 1, enabled: true },
+            {
+              name: "weather",
+              exposure: "deferred",
+              state: "ready",
+              toolCount: 1,
+              enabled: true,
+            },
           ],
           problems: [],
           stale: false,
@@ -315,6 +321,7 @@ describe("describeRequest —— 请求观察页的数据", () => {
 
     const weather = {
       name: "weather",
+      exposure: "deferred" as const,
       state: "ready" as const,
       toolCount: 1,
       enabled: true,

@@ -184,7 +184,14 @@ export function createMcpHost(options?: {
    * 明明有一台 —— 用户会以为配置丢了。读数面板宁可说"关着"，不能说"没有"。
    */
   function readouts(): McpServerReadout[] {
-    const live = manager.snapshot().map(toReadout);
+    const exposureByName = new Map(
+      servers.map((server) => [server.name, server.exposure]),
+    );
+    const live = manager
+      .snapshot()
+      .map((runtime) =>
+        toReadout(runtime, exposureByName.get(runtime.name) ?? "codemode"),
+      );
     const disabled = servers
       .filter((server) => !server.enabled)
       .map(toDisabledReadout);
@@ -473,9 +480,13 @@ export function createMcpHost(options?: {
 }
 
 /** 连接对象 → 读数（对外只出去掉连接细节的那一份） */
-function toReadout(runtime: McpServerRuntime): McpServerReadout {
+function toReadout(
+  runtime: McpServerRuntime,
+  exposure: McpServerConfig["exposure"],
+): McpServerReadout {
   return {
     name: runtime.name,
+    exposure,
     state: runtime.state,
     toolCount: runtime.tools.length,
     enabled: true,
@@ -494,6 +505,7 @@ function toReadout(runtime: McpServerRuntime): McpServerReadout {
 function toDisabledReadout(server: McpServerConfig): McpServerReadout {
   return {
     name: server.name,
+    exposure: server.exposure,
     state: "stopped",
     toolCount: 0,
     enabled: false,
