@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { buildCodemodeCatalog } from "../../codemode";
 import type { McpConnection, RemoteTool } from "../manager";
 import { createMcpHost, getMcpHost, resetMcpHost } from ".";
 
@@ -273,17 +274,23 @@ describe("createMcpHost —— 配置与工具装配", () => {
     try {
       host.toolsForRequest([]);
       await waitFor(() => host.manager.snapshot()[0].state === "ready");
-      expect(host.toolsForRequest([]).tools.map((tool) => tool.name)).toEqual([
+      const request = host.toolsForRequest([]);
+      expect(request.tools.map((tool) => tool.name)).toEqual([
         "tool_search",
         "mcp_status",
         "mcp_connect",
+      ]);
+      // 激活前也以隐藏身份交给调用方：脚本可调用全部已注册工具（C69 决策 ②）
+      expect(request.hiddenTools.map((tool) => tool.name)).toEqual([
+        "mcp__fs__read_file",
+        "mcp__fs__write_file",
       ]);
     } finally {
       await host.dispose();
     }
   });
 
-  it("默认 codemode ⇒ 远端工具与 tool_search 都不给，并明确报执行器未实现", async () => {
+  it("默认 codemode ⇒ 模型可见清单有 codemode，没有远端工具与 tool_search；隐藏工具单独给出", async () => {
     const configPath = writeConfig({
       fs: { command: "npx", args: ["-y", "fake"], env: {} },
     });
@@ -296,14 +303,51 @@ describe("createMcpHost —— 配置与工具装配", () => {
       await waitFor(() => host.manager.snapshot()[0].state === "ready");
       const request = host.toolsForRequest([]);
       expect(request.tools.map((tool) => tool.name)).toEqual([
+        "codemode",
         "mcp_status",
         "mcp_connect",
       ]);
-      expect(
-        request.problems.some((problem) =>
-          /codemode.*脚本执行器还没实现/.test(problem.message),
-        ),
-      ).toBe(true);
+      // 模型可见清单里一把远端工具都没有；它们只作为隐藏注册交给调用方
+      expect(request.tools.some((tool) => tool.name.startsWith("mcp__"))).toBe(
+        false,
+      );
+      expect(request.tools.map((tool) => tool.name)).not.toContain(
+        "tool_search",
+      );
+      expect(request.hiddenTools.map((tool) => tool.name)).toEqual([
+        "mcp__fs__read_file",
+        "mcp__fs__write_file",
+      ]);
+      expect(request.problems).toEqual([]);
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it("⭐ codemode 工具能按当前目录发现隐藏工具（getCodemodeCatalog 执行时读）", async () => {
+    const configPath = writeConfig({
+      fs: { command: "npx", args: ["-y", "fake"], env: {} },
+    });
+    const host = createMcpHost({
+      configPath,
+      connect: fakeConnect(FS_TOOLS),
+    });
+    try {
+      host.toolsForRequest([]);
+      await waitFor(() => host.manager.snapshot()[0].state === "ready");
+      let scriptCatalog = buildCodemodeCatalog([]);
+      const request = host.toolsForRequest([], {
+        getCodemodeCatalog: () => scriptCatalog,
+      });
+      scriptCatalog = buildCodemodeCatalog(request.hiddenTools);
+      const codemode = request.tools.find((tool) => tool.name === "codemode");
+      expect(codemode).toBeDefined();
+      const result = await codemode!.execute({
+        code: 'const hits = await searchTools("读文件"); return hits.map((h) => h.name);',
+      });
+      const body =
+        result.content[0]?.type === "text" ? result.content[0].text : "";
+      expect(body).toContain("mcp__fs__read_file");
     } finally {
       await host.dispose();
     }
@@ -636,6 +680,51 @@ describe("C94 —— 两个入口、一个能力", () => {
     ]);
     expect(body).toContain("[activated: mcp__weather__read_file");
     await host.dispose();
+  });
+
+  it("⭐ codemode 档 mcp_connect：只走隐藏注册，不发起可见激活", async () => {
+    const record = recordingConnect(FS_TOOLS);
+    const host = createMcpHost({
+      configPath: writeConfig({
+        weather: {
+          command: "npx",
+          args: ["-y", "fake"],
+          exposure: "codemode",
+        },
+      }),
+      connect: record.connect,
+    });
+    try {
+      const hidden: string[] = [];
+      const activated: string[] = [];
+      const request = host.toolsForRequest([], {
+        onActivate: (tool) => activated.push(tool.name),
+        onHidden: (tool) => hidden.push(tool.name),
+      });
+      const connectTool = request.tools.find(
+        (tool) => tool.name === "mcp_connect",
+      );
+      expect(connectTool).toBeDefined();
+
+      const result = await connectTool!.execute({ server: "weather" });
+      const body = result.content
+        .map((block) =>
+          typeof block === "object" && block !== null && "text" in block
+            ? String((block as { text: unknown }).text)
+            : "",
+        )
+        .join("");
+
+      expect(activated).toEqual([]);
+      expect(hidden).toEqual([
+        "mcp__weather__read_file",
+        "mcp__weather__write_file",
+      ]);
+      expect(body).toContain("codemode 档");
+      expect(body).not.toContain("[activated:");
+    } finally {
+      await host.dispose();
+    }
   });
 
   it("⭐ 旧代码建的宿主会被重建 —— 否则新方法不存在，新路由直接 500", async () => {

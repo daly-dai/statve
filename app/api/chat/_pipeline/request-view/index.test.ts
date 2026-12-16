@@ -54,6 +54,7 @@ function makeContext(workspaceRoot: string): ToolContext {
 
 const EMPTY_MCP: McpRequestTools = {
   tools: [],
+  hiddenTools: [],
   servers: [],
   problems: [],
   stale: false,
@@ -175,6 +176,7 @@ describe("describeRequest —— 请求观察页的数据", () => {
       host: {
         toolsForRequest: () => ({
           tools: mcpTools,
+          hiddenTools: [],
           servers: [
             {
               name: "weather",
@@ -312,6 +314,7 @@ describe("describeRequest —— 请求观察页的数据", () => {
         host: {
           toolsForRequest: () => ({
             tools: [],
+            hiddenTools: [],
             servers,
             problems: [],
             stale: false,
