@@ -89,6 +89,31 @@
   --pen-signal-ink: #8a5a12; /* 同一支笔的文字版，保证对比度 */
   --pen-error: #a32d1f; /* 错误 */
 
+  /* Trace Viewer v2（C20）的 DeepSeek 浅色主题。只由 trace-viewer 的 .viewer
+     作用域映射到通用的 --paper / --ink / --pen-* 名字，不外溢到其他界面。
+     色值抄自 chat.deepseek.com 线上浅色 CSS（2026-12-17）：
+     deepseek 500 / 400 / 600 = 指令 / 输出 / 工具；红 600、琥珀 500 / 600
+     仍是错误 / 信号。文字 #353638 是 neutral-bluish-800，避免整页压成纯黑。 */
+  --trace-paper: #ffffff;
+  --trace-plate: #ffffff;
+  --trace-recorder: #f9fafb;
+  --trace-chrome: #f5f6f7;
+  --trace-feed-hover: rgba(38, 49, 72, 0.06);
+  --trace-feed-selected: rgba(38, 49, 72, 0.1);
+  --trace-ink: #0f1115;
+  --trace-ink-hover: #353638;
+  --trace-ink-mid: #61666b;
+  --trace-ink-faint: #81858c;
+  --trace-line-soft: rgba(0, 0, 0, 0.04);
+  --trace-line: rgba(0, 0, 0, 0.1);
+  --trace-line-strong: rgba(0, 0, 0, 0.16);
+  --trace-pen-user: #3964fe;
+  --trace-pen-model: #679efe;
+  --trace-pen-tool: #4868b2;
+  --trace-pen-signal: #f59e0b;
+  --trace-pen-signal-ink: #dd8629;
+  --trace-pen-error: #ec1313;
+
   /* 字体栈：全系统字体（2026-08-26 起）。
      原先是 next/font/google 注入的 var(--font-mono-latin) 优先 + 系统回退；
      但 next/font/google 编译期要访问 Google Fonts，国内网络编译失败

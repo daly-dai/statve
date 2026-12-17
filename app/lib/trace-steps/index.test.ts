@@ -134,6 +134,67 @@ describe("foldTrace：用户与模型记录", () => {
     });
   });
 
+  it("记录记下起止墙钟时间：流式模型从首段到 message_end，用户只有同一刻", () => {
+    const { records } = foldTrace([
+      run(0, [
+        entry(1, { type: "turn_start", turn: 1 }, 100),
+        entry(2, { type: "message_start", message: user("问") }, 110),
+        entry(
+          3,
+          { type: "message_update", message: assistant("一"), delta: "一" },
+          120,
+        ),
+        entry(
+          4,
+          { type: "message_update", message: assistant("一二"), delta: "二" },
+          140,
+        ),
+        entry(5, { type: "message_end", message: assistant("一二", 12) }, 160),
+      ]),
+    ]);
+
+    expect(records[0]).toMatchObject({
+      kind: "user",
+      startedAt: 110,
+      endedAt: 110,
+    });
+    expect(records[1]).toMatchObject({
+      kind: "model",
+      startedAt: 120,
+      endedAt: 160,
+    });
+  });
+
+  it("⭐ 用户消息早于第一条 turn_start：归入这一轮并补上大纲预览", () => {
+    const { records, outline } = foldTrace([
+      run(0, [
+        entry(1, { type: "message_start", message: user("先到的指令") }, 1_000),
+        entry(2, { type: "turn_start", turn: 1 }, 1_020),
+        entry(3, { type: "message_end", message: assistant("回答", 3) }, 1_100),
+      ]),
+    ]);
+
+    expect(records[0]).toMatchObject({ id: "0:1", kind: "user", turn: 1 });
+    expect(outline.turns).toEqual([
+      {
+        turn: 1,
+        runIndex: 0,
+        id: "0:2",
+        prompt: "先到的指令",
+        response: "回答",
+      },
+    ]);
+  });
+
+  it("整份轨迹都没有 turn_start 时，记录保持 turn 0（不猜轮次）", () => {
+    const { records, outline } = foldTrace([
+      run(0, [entry(1, { type: "message_start", message: user("半截轨迹") })]),
+    ]);
+
+    expect(records[0]).toMatchObject({ turn: 0 });
+    expect(outline.turns).toEqual([]);
+  });
+
   it("助手 message_start 不算指令（只有人类消息进记录）", () => {
     const { records } = foldTrace([
       run(0, [
@@ -200,6 +261,8 @@ describe("foldTrace：工具配对", () => {
       label: "read_file",
       argsText: '{"path":"a.ts"}',
       resultText: "内容",
+      startedAt: 1_000,
+      endedAt: 1_250,
       durationMs: 250,
     });
   });

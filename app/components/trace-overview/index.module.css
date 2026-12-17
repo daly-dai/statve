@@ -1,0 +1,142 @@
+/* TraceOverview —— 三条泳道的时间总览（形态按 C20 已确认原型）。 */
+
+.overview {
+  flex: none;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.head b {
+  font-weight: 600;
+  color: var(--ink-mid);
+}
+
+.hint {
+  color: var(--ink-faint);
+}
+
+.lanes {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 0;
+}
+
+.laneName {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.lane {
+  position: relative;
+  height: 14px;
+  min-width: 0;
+}
+
+.tick {
+  --pen-color: var(--ink-faint);
+  position: absolute;
+  top: 2px;
+  height: 10px;
+  min-width: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--pen-color) 52%, var(--paper));
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 10px;
+  color: var(--ink);
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tick:hover {
+  background: color-mix(in srgb, var(--pen-color) 68%, var(--paper));
+}
+
+.tick[data-tone="user"] {
+  --pen-color: var(--pen-user);
+  top: 1px;
+  height: 12px;
+}
+
+.tick[data-tone="model"] {
+  --pen-color: var(--pen-model);
+}
+
+.tick[data-tone="tool"] {
+  --pen-color: var(--pen-tool);
+  top: 1px;
+  height: 12px;
+  background: var(--pen-color);
+  color: var(--paper);
+}
+
+.tick[data-tone="tool"]:hover {
+  background: color-mix(in srgb, var(--pen-color) 84%, var(--ink));
+}
+
+.tick[data-tone="error"] {
+  --pen-color: var(--pen-error);
+}
+
+.tick[data-tone="signal"] {
+  --pen-color: var(--pen-signal-ink);
+}
+
+.tick.selected {
+  z-index: 2;
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.tickLabel {
+  padding-left: 6px;
+}
+
+.needle {
+  position: absolute;
+  z-index: 3;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--ink);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.needle::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -2px;
+  width: 5px;
+  height: 5px;
+  background: var(--ink);
+  transform: rotate(45deg);
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0;
+  padding-left: 34px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
