@@ -54,6 +54,11 @@ export type TraceRecord = {
   chars?: number;
   tokens?: number;
   durationMs?: number;
+  /**
+   * 嵌套调用的父记录 id（即父工具那条 TraceRecord.id）。
+   * 顶层记录没有这个字段；只用于视图分组，不改变记录的时间顺序。
+   */
+  parentId?: string;
 };
 
 export type TraceTurn = {
@@ -277,6 +282,7 @@ function openTool(params: {
   startedAt: number;
 }): void {
   const { state, event, id, startedAt } = params;
+  const parentId = parentRecordId(state, event.parentToolCallId);
   const record: TraceRecord = {
     id,
     kind: "tool",
@@ -284,6 +290,7 @@ function openTool(params: {
     turn: state.turn,
     label: event.toolName,
     argsText: compactJson(event.args),
+    ...(parentId ? { parentId } : {}),
   };
   state.records.push(record);
   state.openTools.set(`${state.runIndex}:${event.toolCallId}`, {
@@ -328,6 +335,7 @@ function foldPermission(
   id: string,
 ): void {
   if (event.action === "allow" && !event.reason) return;
+  const parentId = parentRecordId(state, event.parentToolCallId);
 
   state.records.push({
     id,
@@ -336,7 +344,18 @@ function foldPermission(
     turn: state.turn,
     label: PERMISSION_LABELS[event.action],
     text: [event.toolName, event.reason].filter(Boolean).join(" · "),
+    ...(parentId ? { parentId } : {}),
   });
+}
+
+/** 把运行时的 toolCallId 换成父工具那条记录的 id（找不到就按顶层处理）。 */
+function parentRecordId(
+  state: FoldState,
+  parentToolCallId: string | undefined,
+): string | undefined {
+  if (!parentToolCallId) return undefined;
+  return state.openTools.get(`${state.runIndex}:${parentToolCallId}`)?.record
+    .id;
 }
 
 // ------------------------------------------------------------

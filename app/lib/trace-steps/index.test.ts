@@ -437,3 +437,122 @@ describe("foldTrace：空输入", () => {
     });
   });
 });
+
+describe("foldTrace：嵌套调用的父子关系（C69）", () => {
+  it("子工具记录带 parentId 指向父记录，耗时仍按自己的 start/end 配对", () => {
+    const { records, outline } = foldTrace([
+      run(0, [
+        entry(
+          1,
+          {
+            type: "tool_execution_start",
+            toolCallId: "call_a",
+            toolName: "codemode",
+            args: { code: "await tools.hidden_echo({})" },
+          },
+          1_000,
+        ),
+        entry(
+          2,
+          {
+            type: "tool_execution_start",
+            toolCallId: "call_a#1",
+            toolName: "hidden_echo",
+            args: { value: "x" },
+            parentToolCallId: "call_a",
+          },
+          1_100,
+        ),
+        entry(
+          3,
+          {
+            type: "tool_execution_end",
+            toolCallId: "call_a#1",
+            toolName: "hidden_echo",
+            result: toolResult("ok"),
+            isError: false,
+            parentToolCallId: "call_a",
+          },
+          1_350,
+        ),
+        entry(
+          4,
+          {
+            type: "tool_execution_end",
+            toolCallId: "call_a",
+            toolName: "codemode",
+            result: toolResult("结果：ok"),
+            isError: false,
+          },
+          1_500,
+        ),
+      ]),
+    ]);
+
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ label: "codemode", id: "0:1" });
+    expect(records[0].parentId).toBeUndefined();
+    expect(records[1]).toMatchObject({
+      label: "hidden_echo",
+      id: "0:2",
+      parentId: "0:1",
+      durationMs: 250,
+    });
+    expect(records[0].durationMs).toBe(500);
+    expect(outline.errors).toEqual([]);
+  });
+
+  it("嵌套调用出错：错误坐标指向子记录；嵌套审批信号也挂在父记录下", () => {
+    const { records, outline } = foldTrace([
+      run(0, [
+        entry(1, {
+          type: "tool_execution_start",
+          toolCallId: "call_a",
+          toolName: "codemode",
+          args: {},
+        }),
+        entry(2, {
+          type: "tool_execution_start",
+          toolCallId: "call_a#1",
+          toolName: "danger",
+          args: {},
+          parentToolCallId: "call_a",
+        }),
+        entry(3, {
+          type: "tool_permission",
+          toolCallId: "call_a#1",
+          toolName: "danger",
+          action: "block",
+          reason: "审批拦截",
+          originalArgs: {},
+          args: {},
+          parentToolCallId: "call_a",
+        }),
+        entry(4, {
+          type: "tool_execution_end",
+          toolCallId: "call_a#1",
+          toolName: "danger",
+          result: toolResult("blocked"),
+          isError: true,
+          parentToolCallId: "call_a",
+        }),
+        entry(5, {
+          type: "tool_execution_end",
+          toolCallId: "call_a",
+          toolName: "codemode",
+          result: toolResult("fail"),
+          isError: false,
+        }),
+      ]),
+    ]);
+
+    const child = records.find((record) => record.label === "danger");
+    const permission = records.find((record) => record.label === "审批拦截");
+    expect(child?.kind).toBe("error");
+    expect(child?.parentId).toBe("0:1");
+    expect(permission?.parentId).toBe("0:1");
+    expect(outline.errors).toEqual([child?.id]);
+    // 平铺 records 仍有全部三条；层级由 trace-layout 派生，不在这里丢顺序
+    expect(records.map((record) => record.id)).toEqual(["0:1", "0:2", "0:3"]);
+  });
+});
