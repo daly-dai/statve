@@ -334,6 +334,61 @@
   color: var(--pen-error);
 }
 
+/* ---------- 嵌套调用：父行摘要 + 分支轨 ---------- */
+/* 父行摘要里的计数不抢主信息：工具名仍是第一眼，计数只是提示里有子树。 */
+.childRead {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+.childFail {
+  color: var(--pen-error);
+}
+
+/* 分支轨：主轨是会话时间线，这条短线才是某一次工具调用的内部时间线。
+   同一套 --line / 字号阶，不新增颜色。 */
+.branch {
+  position: relative;
+  margin: 2px 0 10px 12px;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+}
+
+.child {
+  display: block;
+}
+
+.child > .row {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 0 10px;
+  padding: 6px 8px 6px 0;
+}
+
+.child > .row .label {
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.child .tool {
+  font-size: 12px;
+}
+
+.child .io .v {
+  font-size: 11px;
+}
+
+.child .more {
+  margin: 2px 0 8px;
+}
+
+.child .more pre {
+  font-size: 11px;
+}
+
 /* 入参/出参摘要：**常驻**，不展开也能看到关键值（根因往往就在这） */
 .io {
   display: flex;
