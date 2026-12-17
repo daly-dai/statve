@@ -9,24 +9,16 @@ import type {
 import type { TeachingModel } from "../model";
 import type { ToolRegistry } from "../tools";
 import { createAssistantMessage, text } from "../message";
+import {
+  createNestedToolCallRunner,
+  runToolCall,
+  type BeforeToolCall,
+  type ToolCallOutcome,
+} from "./tool-call";
 
-// ------------------------------------------------------------
-// 审批决策：模型想调用工具时，由使用端决定「放行 / 拦截 / 改写参数」。
-// 这是一个三选一的联合类型，靠 action 字段区分：
-//   allow   放行（执行原参数）
-//   block   拦截（不执行，生成一条 isError 的工具结果回给模型）
-//   rewrite 改写（用新参数执行）
-// ------------------------------------------------------------
-export type ToolDecision =
-  | { action: "allow"; reason?: string }
-  | { action: "block"; reason: string }
-  | { action: "rewrite"; args: Record<string, unknown>; reason?: string };
-
-// beforeToolCall 是一个「钩子函数」：引擎在真正执行工具前先问一下使用端。
-// 可以同步返回，也可以异步返回（所以是 Promise | 值）。
-export type BeforeToolCall = (
-  call: ToolCallContent,
-) => Promise<ToolDecision> | ToolDecision;
+// 审批类型从公共执行模块再导出：调用方继续从 `@/lib/agent` 拿，
+// 执行本身则归 `./tool-call`（模型直调与脚本嵌套共用）。
+export type { ToolDecision, BeforeToolCall } from "./tool-call";
 
 // 运行 Agent 循环的选项。model / toolRegistry 都是「接口依赖」，
 // 引擎不关心它们的具体实现，这叫依赖倒置：换模型、换工具都不用改引擎。
@@ -68,64 +60,16 @@ function emitMessageLifecycle(
   emit({ type: "message_end", message });
 }
 
-// ------------------------------------------------------------
-// 当审批结果为 block 时，不真正执行工具，而是「伪造」一条错误结果回给模型。
-// 这样模型能继续往下走（看到"被拦截了"），而不是卡住。
-// ------------------------------------------------------------
-function createBlockedToolResult(
-  toolCall: ToolCallContent,
-  reason: string,
-): ToolResultMessage {
+function toolResultMessage(outcome: ToolCallOutcome): ToolResultMessage {
   return {
     role: "toolResult",
-    toolCallId: toolCall.id,
-    toolName: toolCall.name,
-    content: [text(`Tool call blocked: ${reason}`)],
-    details: { blocked: true, reason },
-    isError: true,
+    toolCallId: outcome.toolCall.id,
+    toolName: outcome.toolCall.name,
+    content: outcome.result.content,
+    details: outcome.result.details,
+    isError: outcome.isError,
     timestamp: Date.now(),
   };
-}
-
-// ------------------------------------------------------------
-// 真正执行工具，并把结果包装成 ToolResultMessage。
-// 关键：无论成功还是抛错，都「不抛出异常」，
-// 而是把错误也变成一个 isError=true 的 toolResult 返回给模型——
-// 这样循环不会因为一个工具失败而整个崩掉。
-// ------------------------------------------------------------
-async function executeToolCall(
-  toolCall: ToolCallContent,
-  toolRegistry: ToolRegistry,
-  toolOptions?: {
-    signal?: AbortSignal;
-    onChunk?: (text: string) => void;
-  },
-): Promise<ToolResultMessage> {
-  try {
-    const result = await toolRegistry.execute(
-      toolCall.name,
-      toolCall.arguments,
-      toolOptions, // 原样透传：signal（取消）+ onChunk（bash 流式输出）
-    );
-    return {
-      role: "toolResult",
-      toolCallId: toolCall.id,
-      toolName: toolCall.name,
-      content: result.content,
-      details: result.details,
-      isError: false,
-      timestamp: Date.now(),
-    };
-  } catch (error) {
-    return {
-      role: "toolResult",
-      toolCallId: toolCall.id,
-      toolName: toolCall.name,
-      content: [text(error instanceof Error ? error.message : String(error))],
-      isError: true,
-      timestamp: Date.now(),
-    };
-  }
 }
 
 // ------------------------------------------------------------
@@ -153,18 +97,6 @@ function createLoopGuardrailMessage(maxTurns: number): AssistantMessage {
     timestamp: Date.now(),
     errorMessage: "max_turns_exceeded",
   };
-}
-
-// ------------------------------------------------------------
-// 审批的「默认值补齐」：如果使用端没传 beforeToolCall，就默认全部放行。
-// 这一步很重要——它保证 decision 永远有值，后面代码就能放心用 decision.action，
-// 而不需要处处写 `decision?.action`（可选链）。
-// ------------------------------------------------------------
-async function decideToolCall(
-  toolCall: ToolCallContent,
-  beforeToolCall: BeforeToolCall | undefined,
-): Promise<ToolDecision> {
-  return beforeToolCall ? await beforeToolCall(toolCall) : { action: "allow" };
 }
 
 // ============================================================
@@ -272,65 +204,55 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<{
     const toolResults: ToolResultMessage[] = [];
 
     for (const toolCall of toolCalls) {
-      // --- 审批（allow / block / rewrite）---
-      const decision = await decideToolCall(toolCall, options.beforeToolCall);
-
-      // 只有"非放行"（block / rewrite）才发审计事件；
-      // allow 太普通，不发，避免刷屏。
-      if (decision.action !== "allow") {
-        emit({
-          type: "tool_permission",
-          toolCallId: toolCall.id,
-          toolName: toolCall.name,
-          action: decision.action,
-          reason: decision.reason,
-          originalArgs: toolCall.arguments,
-          args:
-            decision.action === "rewrite" ? decision.args : toolCall.arguments,
-        });
-      }
-
-      // block：不执行，伪造一条 isError 结果回给模型，然后跳到下一个工具
-      if (decision.action === "block") {
-        const blockedResult = createBlockedToolResult(
-          toolCall,
-          decision.reason,
-        );
-
-        toolResults.push(blockedResult);
-        context.push(blockedResult);
-        newMessages.push(blockedResult);
-
-        emitMessageLifecycle(blockedResult, emit);
-        continue;
-      }
-
-      // allow / rewrite：确定最终要用的工具调用。
-      // rewrite 时用新参数覆盖原参数，其余字段（id/name）不变。
-      const executableToolCall =
-        decision.action === "rewrite"
-          ? { ...toolCall, arguments: decision.args }
-          : toolCall;
-
-      // 发射"工具开始执行"事件（args 只传参数，不是整个 toolCall 对象）
-      emit({
-        type: "tool_execution_start",
-        toolCallId: toolCall.id,
-        toolName: toolCall.name,
-        args: executableToolCall.arguments,
+      // 每把顶层工具各有一个嵌套调用处理器：父 id 与 #序号 是这次调用的局部状态。
+      // 只有 codemode 会用 options.nestedToolCall；其他工具收到也忽略。
+      const nestedToolCall = createNestedToolCallRunner({
+        parentToolCallId: toolCall.id,
+        toolRegistry: options.toolRegistry,
+        getTools: () => options.toolRegistry.allTools(),
+        beforeToolCall: options.beforeToolCall,
+        signal: options.signal,
+        emit,
       });
+      let started = false;
 
-      // 真正执行工具。toolOptions：signal（取消）+ onChunk（bash 流式
-      // 输出 → 引擎不懂它，只是把它转给使用端的 onToolOutput）。
-      // 业务 hooks 不在这里——它们已由 route.ts 组装时闭包烙进工具的 execute。
-      const toolResult = await executeToolCall(
-        executableToolCall,
-        options.toolRegistry,
-        {
-          signal: options.signal,
-          onChunk: (text) => options.onToolOutput?.(toolCall.id, text),
+      const outcome = await runToolCall({
+        toolCall,
+        // 模型只能调这次真正给它的工具清单里的工具（隐藏工具硬闸门）。
+        // 注意传活数组引用：tool_search 在本轮激活的工具下一轮就生效。
+        tools: options.tools,
+        toolRegistry: options.toolRegistry,
+        beforeToolCall: options.beforeToolCall,
+        signal: options.signal,
+        nestedToolCall,
+        onChunk: (chunk) => options.onToolOutput?.(toolCall.id, chunk),
+        onPermission: (decision, original) => {
+          emit({
+            type: "tool_permission",
+            toolCallId: original.id,
+            toolName: original.name,
+            action: decision.action,
+            reason: decision.reason,
+            originalArgs: original.arguments,
+            args:
+              decision.action === "rewrite"
+                ? decision.args
+                : original.arguments,
+          });
         },
-      );
+        onStart: (executableToolCall) => {
+          started = true;
+          emit({
+            type: "tool_execution_start",
+            toolCallId: toolCall.id,
+            toolName: toolCall.name,
+            args: executableToolCall.arguments,
+          });
+        },
+        unavailableToolMessage: (name) =>
+          unavailableTopLevelToolMessage(options.toolRegistry, name),
+      });
+      const toolResult = toolResultMessage(outcome);
 
       // 关键：工具结果必须 push 进 context，模型下一轮才能"看到"它，
       // 这就是 ReAct 的短期记忆机制。
@@ -338,17 +260,20 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<{
       context.push(toolResult);
       newMessages.push(toolResult);
 
-      // 先发"工具执行结束"，再发这条 toolResult 的消息生命周期事件
-      emit({
-        type: "tool_execution_end",
-        toolCallId: toolCall.id,
-        toolName: toolCall.name,
-        result: {
-          content: toolResult.content,
-          details: toolResult.details,
-        },
-        isError: toolResult.isError,
-      });
+      // 先发"工具执行结束"，再发这条 toolResult 的消息生命周期事件。
+      // block / 隐藏工具 / 取消都没有 started：保持既有语义，不发 start/end。
+      if (started) {
+        emit({
+          type: "tool_execution_end",
+          toolCallId: toolCall.id,
+          toolName: toolCall.name,
+          result: {
+            content: toolResult.content,
+            details: toolResult.details,
+          },
+          isError: toolResult.isError,
+        });
+      }
 
       emitMessageLifecycle(toolResult, emit);
     }
@@ -365,4 +290,15 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<{
   emit({ type: "agent_end", messages: newMessages });
 
   return { newMessages, events };
+}
+
+function unavailableTopLevelToolMessage(
+  toolRegistry: ToolRegistry,
+  name: string,
+): string {
+  const registered = toolRegistry
+    .allTools()
+    .some((candidate) => candidate.name === name);
+  if (!registered) return `Tool not found: ${name}`;
+  return `Tool call blocked: 工具「${name}」当前不可直接调用。deferred 档工具请先用 tool_search 搜索并激活；codemode 档工具只能在 codemode 脚本里通过 tools.<名字>(args) 调用。`;
 }
