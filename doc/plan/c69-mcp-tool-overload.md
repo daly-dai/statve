@@ -405,6 +405,8 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 ⚠️ 具体数字**未定**，等 2.16 的探针给出 `quickjs-wasi` 的启动开销 / 内存实测后再拍。
 另有两个待定的运行约束（2026-12-15 补查）：**同时能跑几个脚本**（并发上限）；**worker 的清理**——正常结束 / 超时 / 取消 / 请求结束时都要 terminate，不能留悬空线程。
 
+> **2026-12-17 已落成常量**：脚本计算预算默认 **30s**、最多 **120s**；内存上限 **64 MiB**；输出上限 **20,000 字符**；每次脚本最多 **50 次工具调用**；同时最多 **4 个脚本**。`api()` 单次最多 **6,000 字符**；`searchTools()` 默认最多 6 条、最多 50 条。实现与测试见「实施记录」。
+
 ### 4.8 v1 明确不做
 
 确定性重放 / seed / `store`+`load` / TS 声明渲染 / 脚本内并行 / 脚本间共享状态。
@@ -595,3 +597,21 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 - 同时确认了两个实现约束：用户脚本要包成 `(async () => { ... })()`（顶层 `return` 非法）；`memoryLimit` 触发后 VM 虽可重用但余量很小（8MiB 上限时只剩约 200KB）。
 - 探针文件都写在仓库外 / 隔离副本，读数落盘后已删除；不提交这些临时文件。
 - 下一步（切片 2）：写 `lib/codemode/` 薄执行器（worker + QuickJS 生命周期、最小脚本环境 `searchTools` / `api` / `text` / `tools.*` 的宿主桥、限额、取消）。公共调用流水线 + 硬闸门仍要按红线流程停一次，先精读 pi → 对比 → 展示 → 你确认。
+
+### 2026-12-17 · 切片 2–5 落地并收尾
+
+- **检索与激活防伪（`c96418a`）**：中文分词改用 `Intl.Segmenter`（浏览器 / Node 自带的按词切分接口），中文描述的工具能按中文词搜到；不承诺中文查询直接命中纯英文描述（按已拍方案 A，靠英文关键词或按 server 列举）。激活重放不再扫描文本里的 `[activated: …]`（codemode 脚本也能打印它），只读 `tool_search` 结果的结构化 `details.activated`。
+- **沙箱执行器（`8d03574`）**：`lib/codemode/` 用 worker thread + `quickjs-wasi` 3.6.2 跑脚本；只加载 QuickJS 核心，不加载扩展。脚本里有 `api()` / `searchTools()` / `text()` / `tools.<名字>(args)`，结果统一转成 `{ text, details?, isError }`（`details` 原样保留；工具失败返回 `isError: true`，不抛进脚本）。只有 `api()` / `searchTools()` 能发现工具；脚本看不到 `codemode` 自身。
+- **接入装配与隐藏注册（`7e01788`）**：`toolsForRequest` 把 `codemode` 档工具有效地注册为隐藏（模型看不见、`tool_search` 搜不到、`guidelines()` 不收，但 `execute` / `annotationsOf` 找得到）。只要有一台启用的 `codemode` 档 server（连接中 / 失败也算），就注册 `codemode` 工具；脚本的工具目录在执行时从 `ToolRegistry.allTools()` 现取（包含内置工具、隐藏 MCP 工具，只排除 `codemode`），所以运行期 `mcp_connect` 连上的工具也能立刻看到。`mcp_connect` 对 `codemode` 档只做隐藏注册、不写 `[activated: …]`。观察接口不在工具清单里泄漏隐藏工具，`codemode` 标成 `origin: "mcp"`、没有 server（界面显示「MCP · 宿主」）。
+- **公共调用流水线（`22a09be`）与红线接入（`29c04f9`，独立 commit）**：`lib/agent/tool-call/` 的 `runToolCall` 统一做工具查找、审批、执行、错误包装，本身不发事件、不写消息；它接收一份「本次调用允许的工具清单」。顶层调用传模型可见清单，嵌套调用传 `allTools()`；因此隐藏工具只能经 codemode 脚本调用，顶层直接发 `tool_call` 会在 `beforeToolCall` 之前被拒绝并回 `isError`。`lib/agent/index.ts` 的改动先对照 pi 的 `runToolCall` 形态、展示给用户确认后再落，沿用原有顶层事件顺序。
+- **取消清理（`88aae66`）**：把挂起审批的逻辑抽到 `app/api/chat/_pipeline/approval/pending/index.ts`（独立可测）；run 级取消时清掉挂起审批、计时器和监听器，不留悬空。嵌套审批 / 参数改写带 `parentToolCallId`，与顶层走同一条公共流水线。
+- **嵌套轨迹（`3c655ca` → `8de62c6` → `325ffae`）**：子工具记录用 `openTools` 找回父记录 id，写入 `TraceRecord.parentId`（嵌套审批信号同样带父 id；顶层没有）。布局层按 `parentId` 建森林，只认排在当前之前的父记录（坏数据里的环退化成顶层，不丢整棵树）；「只看错误」保留出错记录的所有祖先；`run.shown` 按可见节点计。视图递归渲染子记录（`#1 / #2 …`、分支轨），父行正文显示「↳ 内部调用 N 次 · M 失败」（只数工具记录，不数审批信号）；「下一个错误」先展开所有祖先 `<details>` 再滚动。
+- **观察页验收测试**：`app/api/chat/_pipeline/request-view/index.test.ts` 新增一条真实组件渲染用例 —— 隐藏的 codemode 档工具不进工具清单、不出现在系统提示词里；`codemode` 的 `origin` 是 `mcp` 且没有 `server`；真实 `ToolsSection` 渲染出「MCP · 宿主」且不含隐藏工具名。
+- **验证**：全量单测 `node node_modules/vitest/vitest.mjs run --maxWorkers=4` → **1504 通过 / 2 跳过**；`node node_modules/typescript/bin/tsc --noEmit`、受影响文件 ESLint / Prettier、`node scripts/check-icons.mjs`、`node scripts/check-motion.mjs` 通过。默认并发全量曾在既有的 `request-view`「1000 条消息」用例 5 秒超时；单文件跑和 `--maxWorkers=4` 全量通过，判为既有 timing flake（测试时序抖动），与本次改动无关。
+
+#### 真机与验收
+
+- **真实 weather MCP 冒烟（不经真实模型）**：从用户配置复制 `weather` 到临时目录，起真实 `@dangahagan/weather-mcp`；6 把工具全部隐藏注册，脚本一次查北京、上海当前天气，两个嵌套调用的 `isError` 都为 `false`。审批钩子收到顶层 `codemode` + 2 次 `mcp__weather__get_current_conditions`；嵌套事件 `call_weather#1` / `#2` 各有 start/end、`parentToolCallId` 正确；总耗时约 16.8s。`host.dispose()` 后无新增 weather 子进程，临时测试文件已删除。
+- **真实模型 + 页面数据（weather）**：sdesign 工作空间会话 `s_2026-12-17T07-35-47-739Z_4ksp64`，问首尔→东京明天的天气和穿搭。1 次运行、5 轮、31.4s；顶层 4 次 `codemode`，嵌套 6 次 `mcp__weather__get_forecast`，0 错误。轨迹折叠出 16 条记录（1 指令 + 5 输出 + 10 工具）：第 1 条 `codemode` 只是 `api("weather")` 列工具、没有子调用；后三条各挂 2 个子调用，名字、入参、出参、耗时都在。`Promise.all` 两个孩子结束顺序与开始顺序相反时仍按 id 正确配对。最终回答给出了两城真实预报与分层穿搭建议。用户确认「目前来看的话 应该是满足预期的」。
+- **真实模型回归（内置工具不受影响）**：sdesign 会话 `s_2026-12-17T07-59-59-277Z_b83a3g`，让模型介绍项目、讲亮点与不足。19 轮、64 次顶层工具调用（`read_file` 55 / `bash` 8 / `list_files` 1），0 次 `codemode`、0 条嵌套事件、0 错误；轨迹折叠出 1 次运行 / 19 轮 / 84 条记录（1 指令 + 19 输出 + 64 工具），无 `parentId`。`/api/request` 现算的可见工具 18 把（含 `codemode`），weather 的 6 把不在清单里，提示词里按档列 server。这符合「内置工具始终可见、可直接调」的验收第 18 条；也说明 codemode 只是可选项、不是所有任务的默认路径。代价是读 55 个文件使最后一次请求输入 58,925 tokens、19 轮累计输入约 64.3 万 tokens —— 这是本地读文件的开销，不属于 C69 治理的 MCP 工具定义膨胀。
+- **验收终态**：设计、五个切片、行为级 23 条验收均落地；自动用例覆盖 1–23 的主路径，真机覆盖 weather 双城（脚本 → 工具调用 → 嵌套轨迹）与 sdesign 项目分析（内置工具直调回归）。审批弹窗、取消、超时、改写等边界由单测覆盖，未在真实模型会话里逐条手验。明确不做的项（确定性重放、TS 声明渲染、脚本内并行、跨调用状态等）按设计保留；拆出的 C107–C114 已入 `PLAN.md` 需求池。

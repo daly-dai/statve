@@ -9,6 +9,8 @@
 // 工厂造，和真管道同源，不是我手拼的对象。
 
 import { afterEach, describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +25,9 @@ import {
 } from "@/lib/message";
 import type { ToolContext } from "@/lib/tools";
 import type { McpRequestTools } from "@/lib/mcp/runtime";
+import { buildCodemodeCatalog } from "@/lib/codemode";
+import { createCodemodeTool } from "@/lib/tools/codemode";
+import { ToolsSection } from "@/app/components/request-pane/tools-section";
 import { describeRequest, prepareModelRequest } from ".";
 
 const cleanup: string[] = [];
@@ -208,6 +213,63 @@ describe("describeRequest —— 请求观察页的数据", () => {
     expect(status?.origin).toBe("mcp");
     expect(status?.server).toBeUndefined();
     expect(view.mcp.servers[0]?.name).toBe("weather");
+  });
+
+  it("C69：观察页把 codemode 标为 MCP · 宿主；隐藏的 codemode 档工具不进工具清单", async () => {
+    const { dir, store } = await makeStore();
+    const hidden = {
+      name: "mcp__weather__get_weather",
+      description: "查一个城市的天气",
+      parameters: {
+        type: "object",
+        properties: { city: { type: "string" } },
+      },
+      execute: async () => ({ content: [text("晴")] }),
+    };
+    const codemode = createCodemodeTool({
+      getCatalog: () => buildCodemodeCatalog([]),
+    });
+
+    const view = await describeRequest({
+      sessionId: "s_test",
+      store,
+      toolContext: makeContext(dir),
+      model: MODEL,
+      approval: "suggest",
+      host: {
+        toolsForRequest: () => ({
+          tools: [codemode],
+          hiddenTools: [hidden],
+          servers: [
+            {
+              name: "weather",
+              exposure: "codemode",
+              state: "ready",
+              toolCount: 1,
+              enabled: true,
+            },
+          ],
+          problems: [],
+          stale: false,
+        }),
+      },
+    });
+
+    const names = view.tools.items.map((tool) => tool.name);
+    expect(names).toContain("codemode");
+    expect(names).not.toContain("mcp__weather__get_weather");
+    expect(view.prompt.text).not.toContain("mcp__weather__get_weather");
+
+    const item = view.tools.items.find((tool) => tool.name === "codemode");
+    expect(item).toMatchObject({ origin: "mcp" });
+    expect(item?.server).toBeUndefined();
+
+    // 真实观察页组件也按这个数据把来源显示成「MCP · 宿主」
+    const html = renderToStaticMarkup(
+      createElement(ToolsSection, { tools: view.tools.items }),
+    );
+    expect(html).toContain("MCP · 宿主");
+    expect(html).not.toContain("mcp__weather__get_weather");
   });
 
   it("prepareModelRequest：systemPrompt 与 blocks 同源（观察页的根不变量）", async () => {
