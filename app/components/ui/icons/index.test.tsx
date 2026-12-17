@@ -14,6 +14,7 @@ import {
   AlertTriangleIcon,
   ArrowUpIcon,
   BookOpenIcon,
+  BracesIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -60,6 +61,7 @@ const STROKE_ICONS: Array<[string, (props: IconProps) => React.ReactElement]> =
     ["ListChecksIcon", ListChecksIcon],
     ["SparklesIcon", SparklesIcon],
     ["LightbulbIcon", LightbulbIcon],
+    ["BracesIcon", BracesIcon],
     ["DotIcon", DotIcon],
   ];
 

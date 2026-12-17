@@ -27,6 +27,7 @@ const CATEGORY_LABEL: Record<ToolCategory, (count: number) => string> = {
   search: (n) => `搜了 ${n} 次`,
   write: (n) => `写了 ${n} 个文件`,
   command: (n) => `跑了 ${n} 条命令`,
+  code: (n) => `执行了 ${n} 段脚本`,
   fetch: (n) => `取了 ${n} 页`,
   ask: (n) => `问了 ${n} 次`,
   plan: () => "更新了任务清单",

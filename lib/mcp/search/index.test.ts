@@ -108,9 +108,35 @@ describe("searchTools —— 基本召回", () => {
     expect(searchTools(buildIndex([]), "read")).toEqual([]);
   });
 
-  it("中文查询召回不到英文工具名（已知限制，钉住它别假装支持）", () => {
+  it("中文描述能被中文查询召回（Intl.Segmenter 切词）", () => {
+    // 修复前整段中文是一个 token，查「天气」对不上「查询指定城市的天气情况」。
+    const index = buildIndex([
+      {
+        name: "mcp__weather__forecast",
+        description: "查询指定城市的天气情况",
+        server: "weather",
+      },
+      {
+        name: "mcp__weather__alerts",
+        description: "查询指定城市的天气预警",
+        server: "weather",
+      },
+      {
+        name: "mcp__fs__read_file",
+        description: "Read the complete contents of a file.",
+        server: "fs",
+      },
+    ]);
+    expect(searchTools(index, "天气").map((hit) => hit.name)).toEqual([
+      "mcp__weather__alerts",
+      "mcp__weather__forecast",
+    ]);
+    expect(searchTools(index, "城市").length).toBe(2);
+  });
+
+  it("中文查询仍召回不到纯英文描述（不靠词典硬猜，跨语言交给模型翻译 / 按 server 列举）", () => {
     // 真实链路是「模型自己把查询转成英文关键词」；这条测试的意义是：
-    // 哪天有人给检索加了"中文友好"的魔法，这里会红，逼他重新想。
+    // 哪天有人给检索加了中英词典，这里会红，逼他重新想。
     const index = buildIndex(filesystemTools());
     expect(searchTools(index, "读文件")).toEqual([]);
   });

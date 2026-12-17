@@ -69,6 +69,7 @@ function fakeHost(init: FakeInit = {}) {
   const readouts = (): McpServerReadout[] =>
     servers.map((server) => ({
       name: server.name,
+      exposure: server.exposure,
       state:
         init.states?.[server.name] ?? (server.enabled ? "ready" : "stopped"),
       toolCount: server.enabled ? 3 : 0,

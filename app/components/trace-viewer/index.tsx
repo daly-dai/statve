@@ -18,6 +18,7 @@ import {
   buildTraceView,
   type RunSeparator,
   type TurnSeparator,
+  type TraceRecordNode,
   type TraceViewItem,
 } from "@/app/lib/trace-layout";
 import type {
@@ -64,7 +65,10 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
     setErrorCursor((cursor) => (cursor + 1) % ids.length);
 
     // 记录 id 形如 `0:3`（runIndex:seq）——放进带引号的属性选择器即可，无需转义
-    const node = reelRef.current?.querySelector(`[data-trace-id="${target}"]`);
+    const node = reelRef.current?.querySelector<HTMLElement>(
+      `[data-trace-id="${target}"]`,
+    );
+    if (node) openAncestorDetails(node);
     // C106：平滑滚动走唯一出口，配置关掉动效或系统减少动效时退回 auto
     node?.scrollIntoView({
       block: "center",
@@ -120,7 +124,20 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
 function renderItem(item: TraceViewItem, runs: Array<TraceMeta | undefined>) {
   if (item.kind === "run") return renderRun(item);
   if (item.kind === "turn") return renderTurn(item);
-  return renderRecord(item.record, runs[item.record.runIndex]);
+  return renderRecord({
+    record: item.record,
+    meta: runs[item.record.runIndex],
+    children: item.children,
+  });
+}
+
+/** 跳到嵌套错误前：先展开它的所有父级折叠块，否则滚到的是看不见的节点。 */
+function openAncestorDetails(node: Element): void {
+  let ancestor = node.parentElement?.closest("details");
+  while (ancestor) {
+    ancestor.open = true;
+    ancestor = ancestor.parentElement?.closest("details") ?? undefined;
+  }
 }
 
 /** run 分隔行：轴在这里断开（本行不画轴线），右端报这次运行的状态 */
@@ -162,11 +179,26 @@ const PEN_CLASS: Record<TraceRecordKind, string> = {
  * 摘要行的正文区，三种形态取一：
  *   工具/错误 → 入参 + 出参摘要；有正文 → 正文；只调工具没正文 → 占位说明。
  */
-function bodyOf(record: TraceRecord, isTool: boolean) {
+function bodyOf(
+  record: TraceRecord,
+  isTool: boolean,
+  childSummary?: { calls: number; errors: number },
+) {
   if (isTool) {
     return (
       <>
         <span className={styles.tool}>{record.label}</span>
+        {childSummary && childSummary.calls > 0 ? (
+          <span className={styles.childRead}>
+            ↳ 内部调用 {childSummary.calls} 次
+            {childSummary.errors > 0 ? (
+              <span className={styles.childFail}>
+                {" "}
+                · {childSummary.errors} 失败
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         <div className={styles.io}>
           <span className={styles.k}>入参</span>
           <span className={styles.v}>{record.argsText || "—"}</span>
@@ -190,24 +222,83 @@ function bodyOf(record: TraceRecord, isTool: boolean) {
   return <div className={styles.quiet}>（仅工具调用）</div>;
 }
 
-function renderRecord(record: TraceRecord, meta: TraceMeta | undefined) {
-  const isTool = record.kind === "tool" || record.kind === "error";
+type RenderRecordOptions = {
+  record: TraceRecord;
+  meta: TraceMeta | undefined;
+  children: TraceRecordNode[];
+  nested?: boolean;
+  label?: string;
+};
+
+function renderRecord(options: RenderRecordOptions) {
+  const { record, meta, children, nested = false, label } = options;
+  const isTool = isToolRecord(record);
+  const childSummary = summarizeChildren(children);
 
   return (
     <details
       key={record.id}
-      className={`${styles.rec} ${styles[PEN_CLASS[record.kind]]}`}
+      className={`${nested ? styles.child : styles.rec} ${styles[PEN_CLASS[record.kind]]}`}
     >
       <summary className={styles.row} data-trace-id={record.id}>
-        <span className={styles.label}>{labelOf(record)}</span>
+        <span className={styles.label}>{label ?? labelOf(record)}</span>
 
-        <div className={styles.body}>{bodyOf(record, isTool)}</div>
+        <div className={styles.body}>
+          {bodyOf(record, isTool, childSummary)}
+        </div>
 
         <span className={styles.data}>{dataOf(record, meta)}</span>
       </summary>
 
+      {children.length > 0 ? (
+        <div className={styles.branch}>{renderChildren(children, meta)}</div>
+      ) : null}
       {expanded(record, isTool)}
     </details>
+  );
+}
+
+function renderChildren(
+  children: TraceRecordNode[],
+  meta: TraceMeta | undefined,
+) {
+  let callNumber = 0;
+  return children.map((node) => {
+    const label = isToolRecord(node.record)
+      ? `#${(callNumber += 1)}`
+      : labelOf(node.record);
+    return renderRecord({
+      record: node.record,
+      meta,
+      children: node.children,
+      nested: true,
+      label,
+    });
+  });
+}
+
+function isToolRecord(record: TraceRecord): boolean {
+  return record.kind === "tool" || record.kind === "error";
+}
+
+/** 摘要行里的「内部调用 N 次 · M 失败」：只数工具记录，不把审批信号算成调用。 */
+function summarizeChildren(children: TraceRecordNode[]): {
+  calls: number;
+  errors: number;
+} {
+  return children.reduce(
+    (summary, node) => {
+      const nested = summarizeChildren(node.children);
+      return {
+        calls:
+          summary.calls + (isToolRecord(node.record) ? 1 : 0) + nested.calls,
+        errors:
+          summary.errors +
+          (node.record.kind === "error" ? 1 : 0) +
+          nested.errors,
+      };
+    },
+    { calls: 0, errors: 0 },
   );
 }
 

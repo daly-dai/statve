@@ -37,6 +37,8 @@ import type {
 } from "../types";
 import type { RegisteredTool, ToolExecutor } from "../tools/types";
 import { createToolSearchTool } from "../tools/tool-search";
+import { createCodemodeTool } from "../tools/codemode";
+import { buildCodemodeCatalog } from "../codemode";
 
 /** 造一条带 toolCall 的 assistant 消息 */
 function assistantWithToolCall(
@@ -598,5 +600,425 @@ describe("runAgentLoop —— 运行期注册（C86）", () => {
     // ⚠️ 注意：**执行其实仍是通的** —— 注册表里它是活的（`activate` 已经 register 过）。
     //    "看不见" ≠ "调不通"。这正是为什么只测执行拦不住这个 bug：
     //    真机坏掉的是"模型不知道自己有这工具"，于是它去抓网页。
+  });
+});
+
+describe("runAgentLoop —— 公共调用流水线与隐藏工具硬闸门（C69）", () => {
+  it("模型直接调隐藏工具：不审批、不执行，只回一条说明原因的 isError", async () => {
+    let executed = 0;
+    let approvalCalls = 0;
+    const model = new FakeModel([
+      assistantWithToolCall("call-hidden", "hidden_tool", { value: "x" }),
+      createAssistantMessage([text("完成")]),
+    ]);
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "hidden_tool",
+        description: "只给脚本用的工具",
+        parameters: { type: "object", properties: {} },
+        execute: async () => {
+          executed++;
+          return { content: [text("不应执行")] };
+        },
+      },
+      { visible: false },
+    );
+
+    const { newMessages, events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+      beforeToolCall: async () => {
+        approvalCalls++;
+        return { action: "allow" };
+      },
+    });
+
+    expect(executed).toBe(0);
+    expect(approvalCalls).toBe(0);
+    const result = newMessages.find(
+      (message): message is ToolResultMessage => message.role === "toolResult",
+    );
+    expect(result?.isError).toBe(true);
+    expect(messageText(result!)).toContain("不可直接调用");
+    expect(messageText(result!)).toContain("codemode");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "tool_execution_start" &&
+          event.toolName === "hidden_tool",
+      ),
+    ).toBe(false);
+    expect(
+      events.some(
+        (event) =>
+          event.type === "tool_execution_end" &&
+          event.toolName === "hidden_tool",
+      ),
+    ).toBe(false);
+    // 错误结果仍回给模型，循环继续到第二轮
+    expect(model.calls).toHaveLength(2);
+  });
+
+  it("模型调用不存在的工具：在审批前直接报 Tool not found", async () => {
+    let approvalCalls = 0;
+    const model = new FakeModel([
+      assistantWithToolCall("call-missing", "no_such_tool", {}),
+      createAssistantMessage([text("完成")]),
+    ]);
+    const registry = new ToolRegistry();
+
+    const { newMessages } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+      beforeToolCall: async () => {
+        approvalCalls++;
+        return { action: "allow" };
+      },
+    });
+
+    expect(approvalCalls).toBe(0);
+    const result = newMessages.find(
+      (message): message is ToolResultMessage => message.role === "toolResult",
+    );
+    expect(result?.isError).toBe(true);
+    expect(messageText(result!)).toBe("Tool not found: no_such_tool");
+  });
+
+  it("脚本经公共流水线调隐藏工具：真的执行、走同一审批、回脚本但不进消息", async () => {
+    const executedArgs: Record<string, unknown>[] = [];
+    const approvalCalls: Array<{ name: string; signal?: AbortSignal }> = [];
+    const childAbort = new AbortController();
+    const runAbort = new AbortController();
+    const registry = new ToolRegistry();
+
+    registry.register(
+      {
+        name: "hidden_echo",
+        description: "只给脚本用的回显工具",
+        parameters: { type: "object", properties: {} },
+        execute: async (args) => {
+          executedArgs.push(args);
+          return { content: [text(`hidden:${String(args.value)}`)] };
+        },
+      },
+      { visible: false },
+    );
+    registry.register({
+      name: "orchestrator",
+      description: "模拟 codemode 调两次嵌套工具",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, options) => {
+        const nested = options?.nestedToolCall;
+        if (!nested) throw new Error("没有拿到 nestedToolCall");
+        const first = await nested({
+          name: "hidden_echo",
+          args: { value: "one" },
+        });
+        const second = await nested({
+          name: "hidden_echo",
+          args: { value: "two" },
+          signal: childAbort.signal,
+        });
+        const resultText = (outcome: typeof first) =>
+          outcome.result.content.map((block) => block.text).join("\n");
+        return {
+          content: [text(`${resultText(first)}|${resultText(second)}`)],
+        };
+      },
+    });
+
+    const model = new FakeModel([
+      assistantWithToolCall("call-top", "orchestrator", {}),
+      createAssistantMessage([text("完成")]),
+    ]);
+    const { newMessages, events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+      signal: runAbort.signal,
+      beforeToolCall: async (call, signal) => {
+        approvalCalls.push({
+          name: call.name,
+          ...(signal ? { signal } : {}),
+        });
+        return { action: "allow" };
+      },
+    });
+
+    // 真实执行、隐藏工具也调得到
+    expect(executedArgs).toEqual([{ value: "one" }, { value: "two" }]);
+    // 同一审批入口：顶层一次 + 嵌套两次；嵌套的取消信号来自调用方
+    expect(approvalCalls.map((item) => item.name)).toEqual([
+      "orchestrator",
+      "hidden_echo",
+      "hidden_echo",
+    ]);
+    expect(approvalCalls[0].signal).toBe(runAbort.signal);
+    expect(approvalCalls[1].signal).toBe(runAbort.signal);
+    expect(approvalCalls[2].signal).toBe(childAbort.signal);
+
+    // 模型上下文里只有顶层 orchestrator 的结果；嵌套结果回给了调用它的工具
+    const toolResults = newMessages.filter(
+      (message): message is ToolResultMessage => message.role === "toolResult",
+    );
+    expect(toolResults).toHaveLength(1);
+    expect(toolResults[0].toolName).toBe("orchestrator");
+    expect(toolResults[0].isError).toBe(false);
+    expect(messageText(toolResults[0])).toBe("hidden:one|hidden:two");
+
+    // 嵌套事件的子 id / 父 id / 起止配对
+    const nestedStarts = events.filter(
+      (event): event is Extract<AgentEvent, { type: "tool_execution_start" }> =>
+        event.type === "tool_execution_start" &&
+        event.parentToolCallId === "call-top",
+    );
+    const nestedEnds = events.filter(
+      (event): event is Extract<AgentEvent, { type: "tool_execution_end" }> =>
+        event.type === "tool_execution_end" &&
+        event.parentToolCallId === "call-top",
+    );
+    expect(nestedStarts.map((event) => event.toolCallId)).toEqual([
+      "call-top#1",
+      "call-top#2",
+    ]);
+    expect(nestedEnds.map((event) => event.toolCallId)).toEqual([
+      "call-top#1",
+      "call-top#2",
+    ]);
+    expect(nestedEnds.map((event) => event.isError)).toEqual([false, false]);
+    expect(nestedStarts.map((event) => event.toolName)).toEqual([
+      "hidden_echo",
+      "hidden_echo",
+    ]);
+
+    const topStartIndex = events.findIndex(
+      (event) =>
+        event.type === "tool_execution_start" &&
+        event.toolCallId === "call-top",
+    );
+    const topEndIndex = events.findIndex(
+      (event) =>
+        event.type === "tool_execution_end" && event.toolCallId === "call-top",
+    );
+    const firstNestedIndex = events.findIndex(
+      (event) =>
+        event.type === "tool_execution_start" &&
+        event.toolCallId === "call-top#1",
+    );
+    expect(topStartIndex).toBeLessThan(firstNestedIndex);
+    expect(firstNestedIndex).toBeLessThan(topEndIndex);
+    expect(
+      events.some(
+        (event) =>
+          event.type === "tool_execution_start" &&
+          event.toolCallId === "call-top" &&
+          event.parentToolCallId !== undefined,
+      ),
+    ).toBe(false);
+  });
+
+  it("嵌套调用被拦截：返回 isError 给脚本，事件带父 id，工具不执行", async () => {
+    let executed = 0;
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "danger",
+        description: "会被拦的隐藏工具",
+        parameters: { type: "object", properties: {} },
+        execute: async () => {
+          executed++;
+          return { content: [text("不应执行")] };
+        },
+      },
+      { visible: false },
+    );
+    registry.register({
+      name: "orchestrator",
+      description: "调用 danger",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, options) => {
+        const outcome = await options!.nestedToolCall!({
+          name: "danger",
+          args: { value: "x" },
+        });
+        return {
+          content: [
+            text(
+              `${outcome.isError}:${outcome.result.content
+                .map((block) => block.text)
+                .join("")}`,
+            ),
+          ],
+        };
+      },
+    });
+    const model = new FakeModel([
+      assistantWithToolCall("call-top", "orchestrator", {}),
+      createAssistantMessage([text("完成")]),
+    ]);
+
+    const { events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+      beforeToolCall: async (call) =>
+        call.name === "danger"
+          ? { action: "block", reason: "脚本里也不能绕过审批" }
+          : { action: "allow" },
+    });
+
+    expect(executed).toBe(0);
+    const permission = events.find(
+      (event) =>
+        event.type === "tool_permission" && event.toolCallId === "call-top#1",
+    );
+    expect(permission).toMatchObject({
+      action: "block",
+      reason: "脚本里也不能绕过审批",
+      parentToolCallId: "call-top",
+    });
+    const end = events.find(
+      (event) =>
+        event.type === "tool_execution_end" &&
+        event.toolCallId === "call-top#1",
+    );
+    expect(end).toMatchObject({
+      isError: true,
+      parentToolCallId: "call-top",
+    });
+    expect(
+      events.some(
+        (event) =>
+          event.type === "tool_execution_start" &&
+          event.toolCallId === "call-top#1",
+      ),
+    ).toBe(true);
+  });
+
+  it("嵌套调用被改写参数：用新参数执行，权限事件带原始与改写后的 args", async () => {
+    const executedArgs: Record<string, unknown>[] = [];
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "hidden_echo",
+        description: "只给脚本用的工具",
+        parameters: { type: "object", properties: {} },
+        execute: async (args) => {
+          executedArgs.push(args);
+          return { content: [text(String(args.value))] };
+        },
+      },
+      { visible: false },
+    );
+    registry.register({
+      name: "orchestrator",
+      description: "调用 hidden_echo",
+      parameters: { type: "object", properties: {} },
+      execute: async (_args, options) => {
+        const outcome = await options!.nestedToolCall!({
+          name: "hidden_echo",
+          args: { value: "unsafe" },
+        });
+        return {
+          content: outcome.result.content,
+        };
+      },
+    });
+    const model = new FakeModel([
+      assistantWithToolCall("call-top", "orchestrator", {}),
+      createAssistantMessage([text("完成")]),
+    ]);
+
+    const { events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+      beforeToolCall: async (call) =>
+        call.name === "hidden_echo"
+          ? {
+              action: "rewrite",
+              args: { value: "safe" },
+              reason: "参数净化",
+            }
+          : { action: "allow" },
+    });
+
+    expect(executedArgs).toEqual([{ value: "safe" }]);
+    const permission = events.find(
+      (event) =>
+        event.type === "tool_permission" && event.toolCallId === "call-top#1",
+    );
+    expect(permission).toMatchObject({
+      action: "rewrite",
+      reason: "参数净化",
+      originalArgs: { value: "unsafe" },
+      args: { value: "safe" },
+      parentToolCallId: "call-top",
+    });
+  });
+
+  it("真实 codemode 脚本 → 引擎 → 隐藏工具：整条链路打通", async () => {
+    const executedArgs: Record<string, unknown>[] = [];
+    const registry = new ToolRegistry();
+    registry.register(
+      {
+        name: "hidden_echo",
+        description: "只给脚本用的回显工具",
+        parameters: { type: "object", properties: {} },
+        execute: async (args) => {
+          executedArgs.push(args);
+          return { content: [text(`mcp:${String(args.city)}`)] };
+        },
+      },
+      { visible: false },
+    );
+    registry.register(
+      createCodemodeTool({
+        getCatalog: () => buildCodemodeCatalog(registry.allTools()),
+      }),
+    );
+
+    const model = new FakeModel([
+      assistantWithToolCall("call-script", "codemode", {
+        code: [
+          'const result = await tools.hidden_echo({ city: "上海" });',
+          "text(result.text);",
+        ].join("\n"),
+      }),
+      createAssistantMessage([text("完成")]),
+    ]);
+    const { newMessages, events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.liveDefinitions(),
+    });
+
+    expect(executedArgs).toEqual([{ city: "上海" }]);
+    const toolResults = newMessages.filter(
+      (message): message is ToolResultMessage => message.role === "toolResult",
+    );
+    expect(toolResults).toHaveLength(1);
+    expect(toolResults[0].toolName).toBe("codemode");
+    expect(toolResults[0].isError).toBe(false);
+    expect(messageText(toolResults[0])).toContain("mcp:上海");
+
+    const nestedStart = events.find(
+      (event) =>
+        event.type === "tool_execution_start" &&
+        event.parentToolCallId === "call-script",
+    );
+    const nestedEnd = events.find(
+      (event) =>
+        event.type === "tool_execution_end" &&
+        event.parentToolCallId === "call-script",
+    );
+    expect(nestedStart).toMatchObject({
+      toolCallId: "call-script#1",
+      toolName: "hidden_echo",
+      parentToolCallId: "call-script",
+    });
+    expect(nestedEnd).toMatchObject({
+      toolCallId: "call-script#1",
+      toolName: "hidden_echo",
+      isError: false,
+      parentToolCallId: "call-script",
+    });
   });
 });

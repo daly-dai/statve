@@ -22,6 +22,7 @@ import type { ToolContext, ToolRegistry } from "@/lib/tools";
 import type { TraceRecorder } from "@/lib/trace";
 import type { ApprovalMode } from "@/lib/approvalMode";
 import { buildSkillCatalog, loadSkills, messageText } from "@/lib";
+import { buildCodemodeCatalog } from "@/lib/codemode";
 import {
   getMcpHost,
   type McpHost,
@@ -87,10 +88,17 @@ export async function prepareModelRequest(input: {
   });
 
   const host = input.host ?? getMcpHost();
-  // 和 pipeline 同一步、同一份入参（`buildContext()` 决定激活重放）
+  // 和 pipeline 同一步、同一份入参（`buildContext()` 决定激活重放）。
+  // C69：codemode 目录在**执行时**从同一个注册表现读（`allTools()` 含隐藏工具），
+  // 所以运行期 `mcp_connect` 连上的工具也能被脚本看到；装配点仍然只有这一个。
   const mcp = host.toolsForRequest(context, {
     onActivate: (tool) => toolRegistry.register(tool),
+    onHidden: (tool) => toolRegistry.register(tool, { visible: false }),
+    getCodemodeCatalog: () => buildCodemodeCatalog(toolRegistry.allTools()),
   });
+  for (const tool of mcp.hiddenTools) {
+    toolRegistry.register(tool, { visible: false });
+  }
   for (const tool of mcp.tools) toolRegistry.register(tool);
 
   const workspaceMemory = await readWorkspaceMemory(

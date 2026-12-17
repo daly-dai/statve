@@ -20,6 +20,8 @@ import { join } from "node:path";
 import type { RegisteredTool } from "../../tools/types";
 import { createToolSearchTool } from "../../tools/tool-search";
 import { createMcpConnectTool } from "../../tools/mcp-connect";
+import { createCodemodeTool } from "../../tools/codemode";
+import { buildCodemodeCatalog, type CodemodeCatalog } from "../../codemode";
 import { config } from "../../config";
 import { collectActivatedNames, pickActivated } from "../activation";
 import { appendMcpEvent } from "../event-log";
@@ -50,6 +52,12 @@ import type { ActivationMessage } from "../activation";
 export type McpRequestTools = {
   /** 这一代要注册进去的工具（`tool_search` + 激活过的远端工具） */
   tools: RegisteredTool[];
+  /**
+   * 当前不进模型清单、但脚本可以调用的工具：`deferred` 档（还没被 tool_search
+   * 激活）与 `codemode` 档。调用方必须用 `{ visible:false }` 注册，否则它们会
+   * 从模型工具清单里泄漏（C69 决策 ⑩ 的隐藏注册）。
+   */
+  hiddenTools: RegisteredTool[];
   servers: McpServerReadout[];
   problems: Array<McpConfigProblem | McpToolProblem>;
   /**
@@ -67,6 +75,16 @@ export type McpRequestToolsInput = {
    * 激活**等下一次请求**从 `messages` 重放才生效。
    */
   onActivate?: (tool: RegisteredTool) => void;
+  /**
+   * 隐藏注册回调：`mcp_connect` 在本轮里连上一台 codemode 档 server 时，把新工具
+   * 立刻交给调用方注册（`{visible:false}`）——脚本随后就能调它们。
+   */
+  onHidden?: (tool: RegisteredTool) => void;
+  /**
+   * 脚本目录：执行时才读（运行期 `mcp_connect` 新连上的工具也能被看到）。
+   * 装配层（`prepareModelRequest`）传的是注册表 `allTools()` 的目录。
+   */
+  getCodemodeCatalog?: () => CodemodeCatalog;
 };
 
 export type McpHost = {
@@ -184,7 +202,14 @@ export function createMcpHost(options?: {
    * 明明有一台 —— 用户会以为配置丢了。读数面板宁可说"关着"，不能说"没有"。
    */
   function readouts(): McpServerReadout[] {
-    const live = manager.snapshot().map(toReadout);
+    const exposureByName = new Map(
+      servers.map((server) => [server.name, server.exposure]),
+    );
+    const live = manager
+      .snapshot()
+      .map((runtime) =>
+        toReadout(runtime, exposureByName.get(runtime.name) ?? "codemode"),
+      );
     const disabled = servers
       .filter((server) => !server.enabled)
       .map(toDisabledReadout);
@@ -212,23 +237,20 @@ export function createMcpHost(options?: {
     });
     problems.push(...toolset.problems);
 
-    // MCP 工具**按每台的 exposure 分流**（6.9-11）：
-    //   · `direct`   —— 直接平铺进 tools（工具少的 server，省掉一次 tool_search）
-    //   · `deferred` —— 只给 tool_search，激活后才进 tools（工具多的 server）
-    // ⚠️ 别把 `direct` 静默当 `deferred`：那会让"我配了 direct 怎么还要搜"变成
-    //    查不到的谜 —— 和"不许静默降级成 direct"是同一条纪律的两面。
-    const directServers = new Set(
-      activeServers
-        .filter((server) => server.exposure === "direct")
-        .map((server) => server.name),
-    );
+    // MCP 工具**按每台的 exposure 分三路**（C69）：
+    //   · `direct`   —— 直接平铺进 tools
+    //   · `deferred` —— 只给 tool_search，激活后才进 tools
+    //   · `codemode` —— 不进模型工具清单、也不进 tool_search；注册为隐藏工具，
+    //     由 codemode 脚本经公共调用流水线调（C69 切片 2/3）。
+    const directServers = serverNamesWithExposure(activeServers, "direct");
+    const deferredServers = serverNamesWithExposure(activeServers, "deferred");
+    const codemodeServers = serverNamesWithExposure(activeServers, "codemode");
     const directTools = toolset.tools.filter((tool) =>
       directServers.has(serverOfPublicName(tool.name)),
     );
-    const deferredTools = toolset.tools.filter(
-      (tool) => !directServers.has(serverOfPublicName(tool.name)),
+    const deferredTools = toolset.tools.filter((tool) =>
+      deferredServers.has(serverOfPublicName(tool.name)),
     );
-
     const activatedNames = collectActivatedNames(messages);
     const activated = pickActivated(deferredTools, activatedNames);
 
@@ -256,6 +278,18 @@ export function createMcpHost(options?: {
               if (wanted.has(tool.name)) input?.onActivate?.(tool);
             }
           },
+        }),
+      );
+    }
+
+    // C69 决策 ③：配置里只要有已启用的 codemode 档 server（连接中 / 失败也算），
+    // 就注册 codemode 工具。它的 description 固定；脚本目录在**执行时**再读，
+    // 因此中途 mcp_connect 连上的工具也能看到。
+    if (codemodeServers.size > 0) {
+      tools.push(
+        createCodemodeTool({
+          getCatalog:
+            input?.getCodemodeCatalog ?? (() => buildCodemodeCatalog([])),
         }),
       );
     }
@@ -291,6 +325,20 @@ export function createMcpHost(options?: {
             .snapshot()
             .find((server) => server.name === serverName);
           if (!snapshot || snapshot.tools.length === 0) return [];
+          const configured = servers.find(
+            (server) => server.name === serverName,
+          );
+          if (configured?.exposure === "codemode") {
+            // codemode 档不能走可见注册（否则工具从模型清单泄漏）⇒ 隐藏注册，
+            // 并且不写 `[activated: …]`（它本来就不该进模型清单）。
+            const generated = createMcpTools({
+              servers: [snapshot],
+              callTool: manager.callTool,
+            });
+            problems.push(...generated.problems);
+            for (const tool of generated.tools) input?.onHidden?.(tool);
+            return [];
+          }
           const generated = createMcpTools({
             servers: [snapshot],
             callTool: manager.callTool,
@@ -303,7 +351,22 @@ export function createMcpHost(options?: {
       }),
     );
 
-    return { tools, servers: serversReadout, problems, stale };
+    // deferred 的工具在**激活前**也要以隐藏身份注册：C69 决策 ② 说脚本可调
+    // 「注册表里除 codemode 自身外的全部工具」，所以脚本目录不能只由可见工具组成。
+    // 激活时 `onActivate` 会把同一把工具重新 register 成可见（ToolRegistry 支持切换）。
+    const hiddenTools = toolset.tools.filter(
+      (tool) =>
+        deferredServers.has(serverOfPublicName(tool.name)) ||
+        codemodeServers.has(serverOfPublicName(tool.name)),
+    );
+
+    return {
+      tools,
+      hiddenTools,
+      servers: serversReadout,
+      problems,
+      stale,
+    };
   }
 
   /**
@@ -448,9 +511,13 @@ export function createMcpHost(options?: {
 }
 
 /** 连接对象 → 读数（对外只出去掉连接细节的那一份） */
-function toReadout(runtime: McpServerRuntime): McpServerReadout {
+function toReadout(
+  runtime: McpServerRuntime,
+  exposure: McpServerConfig["exposure"],
+): McpServerReadout {
   return {
     name: runtime.name,
+    exposure,
     state: runtime.state,
     toolCount: runtime.tools.length,
     enabled: true,
@@ -469,6 +536,7 @@ function toReadout(runtime: McpServerRuntime): McpServerReadout {
 function toDisabledReadout(server: McpServerConfig): McpServerReadout {
   return {
     name: server.name,
+    exposure: server.exposure,
     state: "stopped",
     toolCount: 0,
     enabled: false,
@@ -483,6 +551,17 @@ function serverOfPublicName(publicName: string): string {
     : publicName;
   const separator = withoutPrefix.indexOf("__");
   return separator >= 0 ? withoutPrefix.slice(0, separator) : withoutPrefix;
+}
+
+function serverNamesWithExposure(
+  servers: readonly McpServerConfig[],
+  exposure: McpServerConfig["exposure"],
+): Set<string> {
+  return new Set(
+    servers
+      .filter((server) => server.exposure === exposure)
+      .map((server) => server.name),
+  );
 }
 
 // --- 单例（挂 globalThis，见文件头） ---
@@ -509,7 +588,7 @@ const GLOBAL_KEY = "__statveMcpHost";
  *
  * 规则：**给 `McpHost` 加/删成员就 +1**。代价是一次重建（连接断一次，自己会重连）。
  */
-const HOST_SHAPE_VERSION = 2;
+const HOST_SHAPE_VERSION = 3;
 
 /** 一个宿主的槽位：宿主 + 它**创建时**看到的配置内容指纹 + 建它的代码形状 */
 type HostSlot = {

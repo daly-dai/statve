@@ -45,6 +45,13 @@ export type RecordItem = {
   kind: "record";
   key: string;
   record: TraceRecord;
+  /** 嵌套调用的直接子记录（工具调用 / 嵌套审批信号），按事件出现顺序 */
+  children: TraceRecordNode[];
+};
+
+export type TraceRecordNode = {
+  record: TraceRecord;
+  children: TraceRecordNode[];
 };
 
 export type TraceViewItem = RunSeparator | TurnSeparator | RecordItem;
@@ -68,7 +75,7 @@ export function buildTraceView(
   options: { onlyErrors?: boolean } = {},
 ): TraceView {
   const visible = options.onlyErrors
-    ? fold.records.filter((record) => record.kind === "error")
+    ? withErrorAncestors(fold.records)
     : fold.records;
 
   const recordsByRun = groupByRun(visible);
@@ -77,22 +84,24 @@ export function buildTraceView(
   const items: TraceViewItem[] = [];
   for (let runIndex = 0; runIndex < runMetas.length; runIndex++) {
     const records = recordsByRun.get(runIndex) ?? [];
+    const roots = buildForest(records);
 
     // 「只看错误」时，一条错都没有的 run 不占位——空分隔条只是噪音。
     // 不过滤时**哪怕 0 条也要出现**：崩掉的残 run（completed: false、没写几条）
     // 恰恰是最需要被看见的那种，不能因为它空就消失。
-    if (options.onlyErrors && records.length === 0) continue;
+    if (options.onlyErrors && roots.length === 0) continue;
 
     items.push({
       kind: "run",
       key: `run-${runIndex}`,
       runIndex,
       meta: runMetas[runIndex],
-      shown: records.length,
+      shown: countNodes(roots),
     });
 
     let lastTurn = -1;
-    for (const record of records) {
+    for (const node of roots) {
+      const record = node.record;
       // 轮次号在每个 run 内从 1 重来，所以 lastTurn 在 run 边界重置
       if (record.turn !== lastTurn) {
         lastTurn = record.turn;
@@ -104,7 +113,12 @@ export function buildTraceView(
           prompt: prompts.get(`${runIndex}:${record.turn}`) ?? "",
         });
       }
-      items.push({ kind: "record", key: record.id, record });
+      items.push({
+        kind: "record",
+        key: record.id,
+        record,
+        children: node.children,
+      });
     }
   }
 
@@ -131,6 +145,58 @@ function groupByRun(records: TraceRecord[]): Map<number, TraceRecord[]> {
     else grouped.set(record.runIndex, [record]);
   }
   return grouped;
+}
+
+/**
+ * 把扁平记录按 parentId 挂成树。
+ *
+ * 只认**排在当前记录之前**的父记录：真实事件里父工具一定先 start 再调子工具；
+ * 这样坏数据里的环（A→B→A）会退化成顶层记录，而不是让整棵树消失。
+ */
+function buildForest(records: TraceRecord[]): TraceRecordNode[] {
+  const nodes: TraceRecordNode[] = records.map((record) => ({
+    record,
+    children: [],
+  }));
+  const indexById = new Map(records.map((record, index) => [record.id, index]));
+  const roots: TraceRecordNode[] = [];
+
+  records.forEach((record, index) => {
+    const parentIndex = record.parentId
+      ? indexById.get(record.parentId)
+      : undefined;
+    if (parentIndex !== undefined && parentIndex < index) {
+      nodes[parentIndex].children.push(nodes[index]);
+    } else {
+      roots.push(nodes[index]);
+    }
+  });
+
+  return roots;
+}
+
+/** 「只看错误」时保留出错的记录及其所有祖先，作为上下文。 */
+function withErrorAncestors(records: TraceRecord[]): TraceRecord[] {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const visible = new Set<string>();
+
+  for (const record of records) {
+    if (record.kind !== "error") continue;
+    let current: TraceRecord | undefined = record;
+    while (current && !visible.has(current.id)) {
+      visible.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
+
+  return records.filter((record) => visible.has(record.id));
+}
+
+function countNodes(nodes: TraceRecordNode[]): number {
+  return nodes.reduce(
+    (total, node) => total + 1 + countNodes(node.children),
+    0,
+  );
 }
 
 /** `runIndex:turn` → 该轮指令预览（轮次号跨 run 重复，所以键必须带 runIndex） */

@@ -63,6 +63,8 @@ export type RunPipelineParams = {
   beforeToolCall: (request: {
     call: ToolCallContent;
     annotations?: ToolAnnotations;
+    /** run 级取消信号：审批等待要用它清理挂起请求（C69） */
+    signal?: AbortSignal;
   }) => Promise<ToolDecision>;
 };
 
@@ -168,12 +170,13 @@ export async function runPipeline(params: RunPipelineParams) {
     // 最大轮数
     maxTurns: config.agent.maxTurns,
     // 工具调用前审批钩子。
-    // ⚠️ 包一层：引擎只给 `call`，这里补上"这把工具声明了什么"（查注册表）。
+    // ⚠️ 包一层：引擎给 `call` 和取消信号，这里补上"这把工具声明了什么"（查注册表）。
     //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按「不问」处理（C83 4.3）。
-    beforeToolCall: (call) =>
+    beforeToolCall: (call, signal) =>
       params.beforeToolCall({
         call,
         annotations: toolRegistry.annotationsOf(call.name),
+        ...(signal ? { signal } : {}),
       }),
     // 取消信号
     signal,

@@ -102,6 +102,23 @@ describe("mcp_connect —— 给模型的那把「强制连一次」", () => {
     expect(connectCalls).toEqual([{ server: "weather", force: false }]);
   });
 
+  it("codemode 档：没有可见激活；提示去脚本目录用 api()/searchTools() 查看", async () => {
+    const { toolObject } = setup({
+      connect: async () => outcome({ ok: true, tools: [tool("get_forecast")] }),
+      activated: [],
+    });
+
+    const result = await toolObject.execute({ server: "weather" });
+    const body = textOf(result);
+
+    expect(body).toContain("codemode 档");
+    expect(body).toContain('api("weather")');
+    expect(body).toContain("searchTools");
+    expect(body).not.toContain("现在就能调用");
+    expect(body).not.toContain("[activated:");
+    expect(result.details).toMatchObject({ activated: [] });
+  });
+
   it("失败：把 server 自己说的原因原样贴出来，并明确「不下结论」", async () => {
     // 真实原因：`npx -y` 失败时进程起得来、真正的话在 stderr 里 —— 不贴原文模型只能瞎猜。
     const { toolObject } = setup({

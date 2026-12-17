@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 import type { TraceMeta } from "@/lib/trace";
 import type { TraceFold, TraceRecord } from "../trace-steps";
-import { buildTraceView } from "./index";
+import { buildTraceView, type RecordItem } from "./index";
 
 // ---- 造数据：只造 buildTraceView 真正读的字段 ----
 
@@ -279,5 +279,99 @@ describe("buildTraceView：行 key", () => {
 
     const keys = view.items.map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("buildTraceView：嵌套调用分组（C69）", () => {
+  const parent = record({
+    id: "0:2",
+    kind: "tool",
+    label: "codemode",
+  });
+  const childOk = record({
+    id: "0:3",
+    kind: "tool",
+    label: "mcp__weather__get_weather",
+    parentId: "0:2",
+  });
+  const childError = record({
+    id: "0:4",
+    kind: "error",
+    label: "mcp__weather__get_weather",
+    parentId: "0:2",
+  });
+
+  it("子记录不再占顶层行，挂到父记录 children；步骤总数仍含子调用", () => {
+    const view = buildTraceView(fold([parent, childOk, childError]), [
+      meta("run_a"),
+    ]);
+
+    expect(shape(view.items)).toEqual(["run:0(3)", "turn:0.1", "rec:0:2"]);
+    const item = view.items[2] as RecordItem;
+    expect(item.children.map((node) => node.record.id)).toEqual(["0:3", "0:4"]);
+    expect(view.counts).toEqual({ runs: 1, turns: 1, steps: 3, errors: 1 });
+  });
+
+  it("只看错误：保留父记录作上下文，只留出错的子分支", () => {
+    const view = buildTraceView(
+      fold([parent, childOk, childError]),
+      [meta("run_a")],
+      { onlyErrors: true },
+    );
+
+    expect(shape(view.items)).toEqual(["run:0(2)", "turn:0.1", "rec:0:2"]);
+    const item = view.items[2] as RecordItem;
+    expect(item.record.kind).toBe("tool");
+    expect(item.children.map((node) => node.record.id)).toEqual(["0:4"]);
+    expect(view.counts.errors).toBe(1);
+  });
+
+  it("多层嵌套：错误保留完整祖先链，健康兄弟被滤掉；缺父记录的孤儿回退顶层", () => {
+    const root = record({ id: "0:1", kind: "tool", label: "codemode" });
+    const middle = record({
+      id: "0:2",
+      kind: "tool",
+      label: "orchestrator",
+      parentId: "0:1",
+    });
+    const deepError = record({
+      id: "0:3",
+      kind: "error",
+      label: "deep_tool",
+      parentId: "0:2",
+    });
+    const healthy = record({
+      id: "0:4",
+      kind: "tool",
+      label: "healthy_tool",
+      parentId: "0:1",
+    });
+    const orphanError = record({
+      id: "0:5",
+      kind: "error",
+      label: "orphan",
+      parentId: "0:missing",
+    });
+
+    const view = buildTraceView(
+      fold([root, middle, deepError, healthy, orphanError]),
+      [meta("run_a")],
+      { onlyErrors: true },
+    );
+
+    // 根 → middle → deepError；healthy 不在可见集合里
+    expect(shape(view.items)).toEqual([
+      "run:0(4)",
+      "turn:0.1",
+      "rec:0:1",
+      "rec:0:5",
+    ]);
+    const rootItem = view.items[2] as RecordItem;
+    expect(rootItem.children.map((node) => node.record.id)).toEqual(["0:2"]);
+    expect(rootItem.children[0].children.map((node) => node.record.id)).toEqual(
+      ["0:3"],
+    );
+    // 父不在可见集合里的孤儿错误不能失踪：退回顶层行
+    expect((view.items[3] as RecordItem).record.id).toBe("0:5");
   });
 });

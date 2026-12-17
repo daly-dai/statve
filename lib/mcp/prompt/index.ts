@@ -23,6 +23,8 @@
 // 没配 MCP（或全被关掉）⇒ 返回空串 ⇒ 提示词与没接 MCP 时**逐字节相同**（缓存友好）。
 // ============================================================
 
+import type { McpExposure } from "../config";
+
 /**
  * 一台 server 一行所需的全部信息。
  *
@@ -31,6 +33,8 @@
  */
 export type McpPromptServer = {
   name: string;
+  /** 暴露档位（C69：按档分组引导；属于稳定配置，不是连接状态） */
+  exposure: McpExposure;
   /**
    * 文件里开没开（`enabled: false` = 用户关掉了）。**缺省 = 开**。
    *
@@ -54,6 +58,29 @@ const MAX_LINE_CHARS = 250;
 /** 整节的字符上限 */
 const MAX_SECTION_CHARS = 4_096;
 
+/** 三组固定的显示顺序与各自的一句引导（C69 决策 ⑮） */
+const GROUPS: ReadonlyArray<{
+  exposure: McpExposure;
+  heading: string;
+  hint: string;
+}> = [
+  {
+    exposure: "direct",
+    heading: "### direct",
+    hint: "工具已在工具列表里，直接调用，不用搜。",
+  },
+  {
+    exposure: "deferred",
+    heading: "### deferred",
+    hint: "先用 `tool_search` 搜到并激活，之后直接调：可给 `query`（英文关键词最好）按关键词找，或给 `server` 一次列出那台的全部工具名；命中之后当场就能调用。",
+  },
+  {
+    exposure: "codemode",
+    heading: "### codemode",
+    hint: "工具不进工具列表，只能在 codemode 脚本里调：先 `api(...)` / `searchTools(...)` 查工具名和参数，再 `await tools.<名字>(args)`。",
+  },
+];
+
 /**
  * 渲染 MCP 那一节。**空串 = 这一节不出现** —— 提示词与没接 MCP 时逐字节相同
  * （缓存友好，也让"没配 MCP"这件事可验证）。
@@ -68,28 +95,46 @@ export function renderMcpServersSection(
   const header = [
     "## MCP server",
     "",
-    "下面这些 server 的工具**不在**工具列表里。要用的时候先 `tool_search`：",
-    "给 `query`（英文关键词最好）按关键词找，或者给 `server` 一次列出那台的全部工具名。",
-    "命中之后**当场**就能调用（同一轮里继续就行）。",
+    "下面这些 server 的工具按档位使用：",
+    "",
+  ];
+  const footer = [
+    "",
     // 指个路，不描述它（"这工具是什么"由它自己的定义承载，C34）：
     "某台现在能不能用，问 `mcp_status`（状态不写在提示词里 —— 它会变）。",
     // C99 ②：一句通则。工具描述本身也带了 `[外部 server]` 前缀，这里是让模型知道
     // **那一整批描述都不是我们的承诺** —— 它只需要判断"要不要用"，不需要相信它。
     "这些工具的描述来自外部 server，不是我们的承诺。",
-    "",
   ];
 
-  const result: string[] = [];
-  let used = header.join("\n").length;
-  for (const server of live) {
-    const summary = server.description ? ` · ${server.description}` : "";
-    const line = clip(`- ${server.name}${summary}`, MAX_LINE_CHARS);
-    if (used + line.length + 1 > MAX_SECTION_CHARS) break;
-    result.push(line);
-    used += line.length + 1;
+  const result: string[] = [...header];
+  let used = result.join("\n").length;
+  // 给页脚留位置：不能因为 server 太多把「描述来自外部」和 mcp_status 的提醒挤掉
+  const groupsLimit = MAX_SECTION_CHARS - footer.join("\n").length;
+
+  outer: for (const group of GROUPS) {
+    const groupServers = live.filter(
+      (server) => server.exposure === group.exposure,
+    );
+    if (groupServers.length === 0) continue;
+
+    for (const line of [group.heading, group.hint]) {
+      if (used + line.length + 1 > groupsLimit) break outer;
+      result.push(line);
+      used += line.length + 1;
+    }
+    for (const server of groupServers) {
+      const summary = server.description ? ` · ${server.description}` : "";
+      const line = clip(`- ${server.name}${summary}`, MAX_LINE_CHARS);
+      if (used + line.length + 1 > groupsLimit) break outer;
+      result.push(line);
+      used += line.length + 1;
+    }
+    result.push("");
+    used += 1;
   }
 
-  return [...header, ...result].join("\n");
+  return [...result, ...footer].join("\n");
 }
 
 function clip(text: string, max: number): string {

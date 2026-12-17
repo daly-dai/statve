@@ -26,8 +26,8 @@ import { readFileSync } from "node:fs";
 import { MAX_SERVER_NAME_LENGTH, isValidServerName } from "../naming";
 
 /**
- * 五档暴露（6.9-11 的枚举）：**五档都认、只实现两档**。
- * 留五档是为了将来做 codemode 时不用改配置格式（那三条保险之一）。
+ * 五档暴露（6.9-11 的枚举）：**五档都认、实现三档**。
+ * `model-only` / `hidden` 仍只是认得的枚举，留给将来（不当成笔误）。
  */
 const EXPOSURE_VALUES = [
   "direct",
@@ -37,8 +37,8 @@ const EXPOSURE_VALUES = [
   "hidden",
 ] as const;
 
-/** 第一版**真的实现**的两档 */
-const IMPLEMENTED_EXPOSURES = ["direct", "deferred"] as const;
+/** 第一版**真的实现**的三档（C69 起加 codemode） */
+const IMPLEMENTED_EXPOSURES = ["direct", "deferred", "codemode"] as const;
 
 /** 配置里能写的 exposure（只有实现了的才算合法值） */
 export type McpExposure = (typeof IMPLEMENTED_EXPOSURES)[number];
@@ -47,7 +47,7 @@ export type McpExposure = (typeof IMPLEMENTED_EXPOSURES)[number];
 type McpServerCommon = {
   /** 别名：**我们自己起的**，用来拼公开名 `mcp__<别名>__<原始名>`（不用 server 自报的名字） */
   name: string;
-  /** 暴露方式（`deferred` = 不进 `tools` 清单，靠 `tool_search` 激活） */
+  /** 暴露方式（默认 `codemode`；`direct` / `deferred` 由用户显式 opt-in） */
   exposure: McpExposure;
   /**
    * 这台 server 现在开没开（`enabled: false` = 用户把它关了）。
@@ -474,12 +474,12 @@ function readDescription(
 }
 
 /**
- * 读 exposure。缺省 = `deferred`（6.9-11：MCP 默认不进 `tools`）。
+ * 读 exposure。缺省 = `codemode`（2026-12-16 拍，对齐 pi；MCP 默认不进 `tools`）。
  * ⚠️ **不静默降级**：不认识的、或认得不实现的，都返回 undefined 让调用方报错
  * —— 否则"我配了 deferred 怎么还全冒出来"会变成查不到的谜（6.11 的警告）。
  */
 function readExposure(raw: unknown): McpExposure | undefined {
-  if (raw === undefined) return "deferred";
+  if (raw === undefined) return "codemode";
   if (typeof raw !== "string") return undefined;
   return (IMPLEMENTED_EXPOSURES as readonly string[]).includes(raw)
     ? (raw as McpExposure)

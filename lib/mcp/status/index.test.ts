@@ -21,6 +21,7 @@ const CONFIG_PATH = "C:\\data\\mcp.json";
 function server(over: Partial<McpServerReadout> = {}): McpServerReadout {
   return {
     name: "fx",
+    exposure: "deferred",
     state: "ready",
     toolCount: 3,
     enabled: true,

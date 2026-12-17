@@ -48,7 +48,7 @@ export function createMcpConnectTool(options: McpConnectDeps): RegisteredTool {
     name: "mcp_connect",
     description: [
       "对**某一台** MCP server 强制连接一次，并如实报告结果（卡在哪一步、试的那条命令、原始报错）。",
-      "连上之后它的工具**当场可以调用**（同一轮里继续就行），不必等下一轮。",
+      '连上之后，direct / deferred 的工具**当场可以调用**（同一轮里继续就行）；codemode 档的工具会立刻进入脚本目录，在 codemode 脚本里用 `api("server")` 查看后调，不进直接工具列表。',
       "用在它没自动连上、或连上了却调不通的时候。要重读配置 / 重连所有 server 用 `/reload`；这里只连这一台。",
     ].join("\n"),
     guidelines: [
@@ -101,6 +101,11 @@ export function createMcpConnectTool(options: McpConnectDeps): RegisteredTool {
 
       if (names.length === 0) {
         lines.push("⚠️ 它连上了，但没有提供任何工具。");
+      } else if (activated.length === 0) {
+        // codemode 档：工具只进隐藏注册 / 脚本目录，不进模型清单（C69）
+        lines.push(
+          `它属于 codemode 档：工具不在直接工具列表里，但现在已经进入 codemode 脚本目录 —— 在脚本里先 \`await api(${JSON.stringify(server)})\` 或 \`await searchTools("关键词", { server: ${JSON.stringify(server)} })\` 查看，再 \`await tools.<名字>(args)\` 调。`,
+        );
       } else {
         lines.push(
           outcome.reused === "ready"

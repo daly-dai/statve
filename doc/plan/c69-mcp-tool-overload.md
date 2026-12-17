@@ -270,18 +270,75 @@ codemode 与 MCP 引入的那一个提交 `8562bcf66a` 里，`packages/agent`（
 
 ⚠️ **一处必须同时改的地方**：`tool_search` 的索引要**排除 codemode 档**（见 4.2）—— 否则模型会同时看到"搜工具"和"跑脚本"两条路，行为会飘。
 
+### 2.16 ⭐ 2026-12-15 预研：三家 code mode 对照 + 选 C 方案（只取引擎，自己组装）
+
+> **参考基准（2026-12-15 更新）**：pi 仓库已切到最新 —— 本地 `E:\agents-read\pi` HEAD `e5f16d57a36b477ccdb2b3b7f835a511d65628ec`（branch `main`）；`packages/codemode` 版本仍 1.10.0（其 CHANGELOG 的 `[Unreleased]` 为空），`coding-agent` 的 `[Unreleased]` 有其它改动。本次读到的 codemode 行为以这个快照为准；1.9.0 的 discovery 层（`api()` / `searchTools` / `describeTool` / `describeNamespace` / `CODEMODE_DESCRIPTION` / `codemodeSection`）与 1.10.0 的 pending namespaces 是最新值得参考的两块。
+
+（起因：用户问「codemode 是不是可以开始预研了」→「沙箱工程量大不大」→「参考 pi / DSH / codex 呢」→「初版只需要 Windows + Node，Bun 等暂时不支持」→「我们代码也不是和 pi 百分百相同，照抄没必要；pi 更新太频繁」→ 用户定 **C 方案**：**「省掉中间商，自己拿到核心工具自己组装成我们需要的成品，还可以借鉴他们踩过的坑，更自主一些」**。）
+
+**一手事实（2026-12-15 读本地快照 `E:\agents-read\`）**：
+
+- **pi**：codemode 已是独立包 `@earendil-works/pi-codemode` 1.10.0（MIT 许可；README 原话「It has no pi dependencies and can be used on its own」）。唯一运行时依赖 `quickjs-wasi` 3.6.2（MIT；`quickjs.wasm` 622KB，整包约 1.5MB）。要求 Node ≥22.19.0（本机 v22.22.0）。
+  - Node/Bun 后端 = `CodemodeSandbox`：**每次执行起一个 worker thread（工作线程）**，里面跑 QuickJS-WASI（QuickJS JS 引擎编译成的 WebAssembly 版本）；另有 `InlineCodemodeSandbox`（在调用线程里跑、会阻塞）与 `RemoteCodemodeSandbox`（Cloudflare Durable Object，Cloudflare 的可持久化执行对象）。
+  - 脚本环境只有 `tools.<名字>(args)` / `ALL_TOOLS` / `text()` / `image()` / `exit()` / `store()` / `load()`；README 明写「no timers, fetch, process, require, modules, or WebAssembly」。带 `timeoutMs` / `signal` / `memoryLimitBytes`；取消/关闭 = 直接终止 worker。README 还写：**打包后的宿主必须显式传 `wasm` 与 `workerUrl`**。
+  - 量：源码 19 文件 / 4,286 行 / 179KB；测试 10 文件 / 2,907 行；dist 70KB。另有接进 pi 自己 agent 的扩展层 `coding-agent/src/extensions/codemode/` 共 1,432 行（`execute.ts` 944 / `tool.ts` 253 / `renderer.ts` 156 / `index.ts` 71），接的是 pi 的注册表与 `runToolCall`，**不通用**。
+- **DSH**：`code-runtime` 接缝 + `worker-thread` 后端：每次跑一个 fresh worker，堆上限用 `resourceLimits.maxOldGenerationSizeMb`，并测事件循环忙时（`computeMs`）与墙钟（`wallTime`）预算，终止能停同步死循环。⚠️ **它自己写明这不是安全边界**（`packages/code-runtime/code-runtime-worker-thread/lib/index.js:452-457`）：「This is containment, not a security boundary: model code has bash-equivalent trust despite an empty environment, a heap cap, measured event-loop busy-time and wall-time budgets, and termination that also stops synchronous loops.」真正的隔离在另一个包 `packages/sandbox`（Linux 用 bwrap（bubblewrap：Linux 的进程隔离工具）/ Landlock（Linux 内核沙箱机制），macOS 用 Seatbelt（macOS 的沙箱机制），Windows 用受限令牌/ACL）——那是**给子进程（shell）的 OS 级沙箱**，不是 JS VM。
+- **codex**：`codex-rs/code-mode-{host,protocol,runtime}`（共 4 个 crate）；`code-mode-runtime/Cargo.toml` 依赖 `v8`（Chrome 用的 JS 引擎；开了 `v8_enable_sandbox`）与 `deno_core_icudata`，是 V8 + 独立 host/protocol 协议层。Rust 栈搬不过来。它的 `sandboxing` / `linux-sandbox` / `windows-sandbox-rs` / `mxc-sandbox` / `network-proxy` 是给 shell 命令的 OS 级沙箱（= C2 那一层），**不是 codemode 的 JS 沙箱**。
+
+**决策（2026-12-15，用户）**：**C 方案** ——
+
+1. **只依赖 `quickjs-wasi` 3.6.2**（钉精确版本；**不**加 `@earendil-works/pi-codemode`，也不抄 pi 源码）。
+2. **自己写薄执行器**（估 500–1,000 行，含测试）：worker thread 生命周期 + QuickJS 设内存上限/中断/异步宿主桥 + 最小脚本环境（`tools.<名字>(args)` / `api(...)` / `searchTools(...)` / `text()` / 返回值）+ 超时 / abort / 输出与调用次数上限。**不做**：`store`/`load`、TS 声明渲染、`@options` 文法、inline / remote / Cloudflare 后端、Bun 适配、跨平台承诺。
+3. **平台范围 v1 = Windows + Node（≥22.19.0）**；macOS / Linux / Bun / Cloudflare 不做也不承诺。
+4. **pi 只作参考**（读它的坑与测试场景清单，不搬源码；它更新不影响我们）；DSH 借「预算 + 诚实声明信任模型」的口径；codex 只借「宿主/运行时分离」的形状，v1 不引入多进程 / gRPC（Google 的远程过程调用协议）。
+5. **版本纪律**：依赖钉精确版本 + 锁文件一起提交；升级是单独的决定并跑验收。我们的承诺只有 §五 的行为级验收（条数以该节为准）。
+6. **安全边界仍靠 QuickJS**（脚本里没有 Node 的 `fs` / `net` / `process`）；worker thread 只负责「能杀掉死循环、不阻塞主线程」，**不是安全边界**（对齐 DSH 的实话）。
+
+**还没验证、留给探针的**：① Next.js 服务端打包后能否加载 wasm 与 worker 文件；② `quickjs-wasi` 四处 API（内存上限 / 中断 / 异步宿主函数 / 加载 wasm）在本机 Windows + Node 22 的实测；③ 启动开销读数（用来定 4.7 的数字）。
+
+### 2.17 探针结果（2026-12-17）
+
+环境：Windows、Node **v22.22.0**、`quickjs-wasi@3.6.2`（内含 QuickJS 0.17.0）；只加载核心 `quickjs.wasm`（637,405 字节），没有加载任何 `.so` 扩展。探针脚本是临时文件，跑完即删。
+
+#### P1 · Next.js 生产构建能加载 wasm 与 worker
+
+- 在仓库的一个隔离副本里放了一条临时 Route Handler（路由处理函数：`app/api/.../route.ts` 里导出 `GET` 的 HTTP 接口），用**与仓库相同的 Next.js 16.5.0（Turbopack）**跑 `next build`：退出码 0；再用 `next start` 起服务，`GET /api/codemode-probe` 返回 **HTTP 200**。
+- 走通的加载方式：主线程用 `createRequire(join(process.cwd(), "package.json"))` 解析 `quickjs-wasi` 的入口与 `quickjs.wasm` 路径；主线程读 wasm 并 **`WebAssembly.compile` 一次**；每次脚本调用用 `new Worker(source, { eval: true, workerData: { ... } })` 起一个 Node 工作线程（worker thread：同一进程里的另一个 JS 线程，能单独杀掉，不会卡住主线程）；**把编译好的 `WebAssembly.Module` 通过 `workerData` 传进 worker**（12/12 次成功，证明可结构化克隆）；worker 里用**文件 URL 动态 `import()`** 加载包入口，再用这个 Module 建 QuickJS。worker 的源码是内联字符串，**不用 Turbopack 静态打包 worker 文件或 wasm 资源**。
+- 这次 Route 的读数：解析路径 0.74ms、主线程编译 wasm 1.59ms、worker 启动到返回 `1+2` 39.57ms、整个 GET 45.20ms。访客里 `typeof require` 与 `typeof process` 都是 `"undefined"`。
+- ⚠️ 边界：只验证了「`next start` 的工作目录 = 项目根、`node_modules` 在项目根旁边」这一种形态；**没有验证** `output: "standalone"`、cwd 不是项目根、或部署到另一台机器后 `node_modules` 被搬走的情况。v1 的本地 Windows + 仓库内 `next start` 在这个范围内；以后要部署到别的形态，要重跑这一条。
+
+#### P2 · 四处 API（本机实测）
+
+| 能力 | 实测 | 备注 |
+|---|---|---|
+| 加载 wasm | 从 `wasm` 字节创建（create）一次约 8.37–9.64ms；**复用编好的 `WebAssembly.Module`**：create 中位数 **0.87–1.00ms**（范围 0.68–2.16ms），首次 eval 中位数 0.04–0.06ms，create + eval 中位数 0.93–1.10ms（15 次） | 主线程可只编译一次，每次调用只创建 VM（虚拟机实例：这里指一份 QuickJS 实例，含自己的全局对象与堆）。 |
+| 内存上限 | `memoryLimit: 8 MiB` 时，循环分配大字符串触发 **`JSException` / InternalError `out of memory`**；异常后同一 VM 仍能算 `40 + 2` → 42 | 异常前 `mallocSize` 75,128 字节；异常后 8,186,588 / 8,388,608 字节（**几乎顶满**，只剩约 200KB 余量，给错误整理/回传用的空间也要算进去）。 |
+| 中断 | `interruptHandler` 在 `performance.now() - start > 100` 时返回 true ⇒ `while(true){}` 在 **100.24 / 100.33ms** 被停，抛 `JSException` / InternalError `interrupted`；之后同一 VM 算 `6 * 7` → 42 | 每秒约多少次回调没测；文档说大约每条字节码指令调用一次，handler 要快。 |
+| 异步宿主函数 | 宿主 `newFunction` 返回 `vm.newPromise()`，Node 定时器 250ms 后 `deferred.resolve(...)` + `vm.executePendingJobs()`；访客 `await` 两次，120ms 预算下**成功**返回 `{ first: "result:weather", second: "result:time" }` | 实测算计算时间 **1.78ms**、墙钟 **527.54ms**：中间约 526ms 是等宿主，没被算进 120ms 预算。验证了「脚本超时只算 QuickJS 计算时间」的时钟模型可行（跨每次 `evalCode` / `executePendingJobs` 分片计时）。 |
+| 隔离表面 | 新建 VM 里 `require` / `process` / `fetch` / `fs` / `WebAssembly` / `setTimeout` 全是 `undefined`；`require('fs')` 抛 `ReferenceError: require is not defined` | 只加载核心 wasm、不装任何扩展。隔离性还需要更完整的专门用例（见验收第 9 条）。 |
+
+⚠️ 两个脚本形状的坑：① **顶层 `return` 不是合法脚本**（`SyntaxError: return not in a function`）；② 用 `EvalFlags.ASYNC` 也只是允许顶层 await，并不会让 `return` 合法。实现要把用户脚本包进 `(async () => { <用户脚本> })()`，再把调用返回的 Promise 交给宿主等待。探针里的异步成功用例就是包成这个形状跑的。
+
+#### P3 · 启动开销与内存
+
+- **纯 Node worker 端到端**（起 worker → 动态 import → QuickJS.create → `evalCode("1+2")` → 回消息，12 次）：传编好的 Module 中位数 **41.03ms**（39.89–56.91ms）；传 wasm 字节（worker 里每次重新编译）中位数 **42.79ms**（39.63–47.56ms）。worker 内 `import + create` 的中位数分别 12.12 / 13.46ms；其余约 29ms 是 worker 自身启动与消息往返。
+- **Next 生产路由里**的 worker 段 39.57ms、整条 GET 45.20ms（见 P1）——与纯 Node 的 41ms 同一量级。
+- **内存**：4 个 worker 同时存活时，主进程 RSS（Working Set，进程实际占用的物理内存）从约 54.7MB 涨到约 107.2MB，平均 **约 13.1MB / worker**；terminate 后回到约 60.5MB。QuickJS 自身 `mallocSize` 空载约 75,128 字节（32MiB 上限下）。⇒ 设计默认值时，**限制并发 worker 数比限制单个 VM 的内存更直接影响整机占用**。
+
+**探针带来的实现决定（技术默认，2026-12-17）**：每次 `codemode` 调用起一个新 worker；主线程缓存编译好的 `WebAssembly.Module` 并传进去；worker 用文件 URL 动态 import 包入口；路径解析用项目根的 `createRequire`。**每次调用约 40ms 启动开销可接受**；同时能跑的脚本数要有上限（每个 worker 约 13MB RSS，不能按调用次数无限起 worker）。具体超时 / 输出 / 调用次数 / 并发数字在切片 2 写执行器时落成常量并补进下文。
+
 ## 三、原状态格原文存档
 
 （无 —— C69 是 2026-11-27 新入池，没有从池子搬过旧状态位。）
 
-## 四、详细设计（2026-12-04 起骨架 · **仍 ⛔ 未定案**：沙箱选型未拍）
+## 四、详细设计（2026-12-17 定案；沙箱路线 2026-12-15 已拍 C，见 2.16）
 
-> 为什么只到"骨架"：门禁是「④详细设计 + ⑤验收 写完才算定案」，而这一项有**一个架构级未知**（沙箱怎么隔离执行，见 4.4）。把未知写清、标明它卡住哪几步，比假装写完有用。
+> 2026-12-17：用户确认设计并开始实施。详细设计 + 验收已齐；尚余**探针验证**与**具体上限数字**（§六 1 / 5 / 10）作为实施前的技术验证项，不阻塞不依赖沙箱的切片。
 
 ### 4.1 目标与非目标
 
 - **目标**：① 接的 server 再多，模型可见的工具定义**不随数量线性膨胀**；② 多步编排可以"写一段代码"完成；③ **轨迹里能看见每一步**（教学项目的底线）。
-- **非目标（v1）**：确定性重放（`start()` + seed）、`store`/`load` 跨调用状态、TS 声明渲染、脚本内并行。
+- **非目标（v1）**：确定性重放（`start()` + seed）、`store`/`load` 跨调用状态、TS 声明渲染、脚本内并行、**Bun / macOS / Linux / Cloudflare 兼容**（平台范围 = **Windows + Node ≥22.19.0**，见 2.16）。
 
 ### 4.2 三档分流（改哪里）
 
@@ -303,40 +360,52 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 
 ⚠️ "`tool_search` 索引排除 codemode"是本项**最容易漏**的一行 —— 漏了就是两条路同时可用，模型行为会飘，而且不报错。
 
+**默认档 = `codemode`（2026-12-16 拍，对齐 pi）**：没写 `exposure` 的 MCP server 按 `codemode`；`direct` / `deferred` 保留为**显式 opt-in**（需要给模型直接调的 server 自己配）。⚠️ 这是相对现状（默认 `deferred`）的行为变更：旧配置没写 `exposure` 的 server 升级后工具不再直接出现在模型清单，只能在脚本里调；想保留旧行为要显式写 `"exposure": "deferred"`。
+
+**适用范围（2026-12-16 拍 A，见决策 ⑱）**：`exposure` 只给 MCP server 配置用；内置工具始终可见、可直接调。底层的可见 / 隐藏注册机制是通用的，但 v1 不暴露成内置工具的配置。
+
 ### 4.3 模型看到的那把工具
 
-- **名字**：`codemode`（与 pi 对齐）还是 `execute`？**待定**（见 ⑥）。
+- **名字**：**`codemode`**（2026-12-16 拍，与 pi 对齐；不用 `execute`）。
 - **参数**：`{ code: string }`，可选 `{ timeoutMs }`。
-- **description**：说明"这是一段 JS，可以 `searchTools(query)` 找工具、`callTool(name, args)` 调它们"，**不塞工具清单**（清单交给 `searchTools`；把 200 把工具的声明塞进 description 正是我们要避免的膨胀）。
+- **description**：说明"这是一段 JS，可以用 `api(...)` / `searchTools(query)` 找工具名和参数、再用 `await tools.<名字>(args)` 调它们；每次调用返回固定的 `{ text, details?, isError }` 对象"，**再加一句引导**：脚本最后 `return` 尽量返回精简、结构化的结果（别把大段原始输出直接丢回来）——只是引导，不强制。**不塞工具清单**（清单交给 `api()` / `searchTools`；把 200 把工具的声明塞进 description 正是我们要避免的膨胀）。
 
 > 为什么不做 pi 的 `renderDeclarations`（JSON Schema → TS 声明塞进 description）：见 2.14 的撤回条目 —— 那依赖"模型直接读声明"，而我们已经让 `tool_search` 承担"发现"。
 
-### 4.4 沙箱 ⛔（卡住 ④ 的那一步）
+### 4.4 沙箱（2026-12-15 拍 C：只取 `quickjs-wasi`，自己写薄执行器）
 
 - **必须满足**：① 模型写的代码碰不到 `fs` / `net` / `process`（除非我们显式给）；② 可中断（run 级 abort → 立即停）；③ 输出与内存有上限；④ 启动开销可接受（每次调用起一次）。
-- **候选**（**未评估，不写结论**）：`node:vm`（**不是安全边界**，只隔离作用域）、QuickJS-WASM（pi 那条路）、子进程 + 收紧权限。
-- **判据先立、方案后选**：上面四条就是选型判据；**哪条候选满足不了①，直接出局**。
+- **路线（见 2.16）**：依赖 `quickjs-wasi` 3.6.2（钉精确版本），自己写薄执行器：worker thread + QuickJS（内存上限 / 中断 / 异步宿主桥）+ 最小脚本环境 + 超时 / abort / 输出与次数上限。**不用** pi-codemode 整包、**不抄** pi 源码。
+- **判据地位**：上面四条仍是验收判据（不是可选项）——满足不了①的直接出局；`node:vm` 只隔离作用域、**不是安全边界**，已排除。
+- **安全边界在哪**：QuickJS 里没有 Node 的 `fs` / `net` / `process`；worker thread 只是「能杀掉死循环」的执行线程，**不是安全边界**（DSH 原话见 2.16）。
+- ⚠️ **别顺带加载 `quickjs-wasi` 的可选扩展**：这个包附带 `url` / `encoding` / `crypto` / `structured-clone` 等扩展（`.so` 文件）；薄层只加载核心 `quickjs.wasm`，**一个扩展都不加载**（多一个扩展 = 多一个能力面）。
 
 ### 4.5 嵌套调用的审批与轨迹（复用现有接缝，不新造）
 
-- **审批**：脚本里的 `callTool` 必须走**同一条**审批（`beforeToolCall`，判据 `toolRegistry.annotationsOf(name)` 不变）。⚠️ 这是 2.14 第 4 条那个"最坏形态"的正面解法：**不许在 codemode 里自带一套同意逻辑**。
-- **轨迹**：脚本内每一次 `callTool` 都要**发事件**（C75）。今天引擎只在"模型直接调用"时发事件；脚本内部是黑箱 ⇒ codemode v1 **必须**把嵌套调用写成事件，否则"最想让人看见的那一段"没了。
+- **审批**：脚本里的嵌套工具调用（`await tools.<名字>(args)`）必须走**同一条**审批（`beforeToolCall`，判据 `toolRegistry.annotationsOf(name)` 不变）。⚠️ 这是 2.14 第 4 条那个"最坏形态"的正面解法：**不许在 codemode 里自带一套同意逻辑**。
+- **轨迹**：脚本内每一次嵌套工具调用都要**发事件**（C75）。今天引擎只在"模型直接调用"时发事件；脚本内部是黑箱 ⇒ codemode v1 **必须**把嵌套调用写成事件，否则"最想让人看见的那一段"没了。
 
 ### 4.6 与现有部件的接口
 
 | 现有部件 | codemode 怎么用 |
 |---|---|
-| `RegisteredTool.execute(args)` | 脚本的 `callTool` 直接调它（**不动引擎**） |
+| `RegisteredTool.execute(args)` | 脚本里的 `tools.<名字>(args)` 最终调它（**不动引擎**）；前面包一层公共调用流水线，见 4.10 |
 | `toolsForRequest` 的分流 | 加第三支（4.2） |
 | `tool_search`（C86 的 A1 修完） | 仍是 `deferred` 档的发现路径；`codemode` 档不走它 |
-| E5 注解审批 | `callTool` 前查 `annotationsOf`，规则不变 |
+| E5 注解审批 | 嵌套调用前查 `annotationsOf`，规则不变 |
 | C82 `mcp_status` | 不用改（它答的是"server 状态"，不是"工具怎么调"） |
 | 引擎静态 `tools` | **v1 不需要改**（脚本调用不经过模型工具列表）⇒ codemode **不强制** B 方案 |
 
+> ⚠️ **2026-12-15 补查**：上面这张表低估了工具层。脚本里的 `tools.<名字>(args)` **不能**只调 `RegisteredTool.execute` —— 审批、改写/拦截、错误包装、轨迹事件现在都长在**引擎的循环里**（`lib/agent/index.ts:96-129` 的 `executeToolCall`、`:276-353` 的 `decideToolCall` + 事件），注册表自己不知道审批（`app/api/chat/_pipeline/index.ts:173-177` 才把 `beforeToolCall` 交给引擎）。详见 4.10。
+
 ### 4.7 上限（对齐 C72 那条判据）
 
-单次脚本：**超时**、**输出字符上限**、**最多工具调用次数**（防脚本里死循环调工具）。
-⚠️ 具体数字**未定**，要跟 4.4 的沙箱选型一起拍（沙箱不同，"能承受多大输出"差很多）。
+单次脚本：**超时（计算预算，2026-12-16 拍 B）**、**输出字符上限**、**最多工具调用次数**（防脚本里死循环调工具）。
+**脚本超时是脚本的，审批超时是审批的**：脚本的 `timeoutMs` **只累计代码在 QuickJS 里执行的时间**；等审批、等工具返回**不计入**——审批归审批自己的 5 小时（`APPROVAL_TIMEOUT_MS`），工具等待归工具自己的超时。**run 级取消**（停止按钮的 AbortSignal）另算：立即终止脚本并杀掉 worker，同时清理挂起的审批与未返回的嵌套工具调用，不留悬空。
+⚠️ 具体数字**未定**，等 2.16 的探针给出 `quickjs-wasi` 的启动开销 / 内存实测后再拍。
+另有两个待定的运行约束（2026-12-15 补查）：**同时能跑几个脚本**（并发上限）；**worker 的清理**——正常结束 / 超时 / 取消 / 请求结束时都要 terminate，不能留悬空线程。
+
+> **2026-12-17 已落成常量**：脚本计算预算默认 **30s**、最多 **120s**；内存上限 **64 MiB**；输出上限 **20,000 字符**；每次脚本最多 **50 次工具调用**；同时最多 **4 个脚本**。`api()` 单次最多 **6,000 字符**；`searchTools()` 默认最多 6 条、最多 50 条。实现与测试见「实施记录」。
 
 ### 4.8 v1 明确不做
 
@@ -347,44 +416,202 @@ deferredTools = tools.filter(server ∉ directServers)   ← 现在"非 direct �
 | # | 切片 | 能不能先做 |
 |---|---|---|
 | 1 | **exposure 三档分流**：`codemode` 成为独立一支，先"明确报未实现"（不静默降级成 deferred） | ✅ 不依赖沙箱 |
-| 2 | **脚本执行器 + 最小沙箱**（只支持 `searchTools`，还不能调工具） | ⛔ 卡 4.4 |
-| 3 | **接工具调用** `callTool` → `RegisteredTool.execute` + 审批复用 | ⛔ 依赖 2 |
-| 4 | **嵌套调用发事件**（C75） | ⛔ 依赖 3 |
-| 5 | **上限与取消**（超时 / 输出 / 次数 / abort） | ⛔ 依赖 2 |
+| 2 | **脚本执行器 + 最小沙箱**（只支持 `searchTools` / `api`，还不能调工具） | 等 2.16 探针（Next 打包 / 四处 API）通过即可做 |
+| 3 | **接工具调用** `tools.<名字>(args)` → 公共调用流水线（4.10） | 依赖 2 |
+| 4 | **嵌套调用发事件**（C75） | 依赖 3 |
+| 5 | **上限与取消**（超时 / 输出 / 次数 / abort） | 依赖 2 |
 
-⇒ **切片 1 可以现在就做**（不碰沙箱），其余等 4.4 拍板。
+⇒ **切片 1 可以现在就做**（不碰沙箱），可与探针并行；切片 2 等探针验证后开始。
+
+⚠️ **2026-12-15 补**：还有一条交叉前置——**4.10 的工具系统地基**（隐藏注册 + 公共调用流水线 + 嵌套 id），它同时被切片 2/3/4 需要，排在它们前面。
+
+### 4.10 工具系统要改什么（2026-12-15 补查）
+
+> 起因：用户问「codemode 不止需要这些改造吧，tools 是不是也需要改造」。**不是逐把改 `execute`**（每个工具的 `execute(args, options)` 契约不变），改的是**工具怎么被登记、怎么被调用**。
+
+1. **`ToolRegistry`：要能区分「可被脚本调」和「可给模型看」**（`lib/tools/index.ts:48-59`）。
+   - 现在 `register()` 同时写调用表（`tools` Map）和模型可见列表（`view`），`liveDefinitions()` 直接返回 `view`。
+   - codemode 档的工具必须 **脚本能调、模型看不见、`tool_search` 搜不到、`guidelines` / 提示词里不出现名字**（验收第 8 条）。
+   - `annotationsOf()` 仍要能查到隐藏工具（审批不能漏）；`guidelines()` / 提示词只收可见的。
+   - **2026-12-16 已拍 A**：注册表加「不进 `view` 的隐藏注册」（形态例如 `register(tool, { visible: false })`）——仍进可调用 `tools` Map，但不进模型可见列表；`liveDefinitions()` / `definitions()` / `guidelines()` 只暴露可见的，`execute()` / `annotationsOf()` 照样找得到。脚本可调用集合 = 注册表 `tools` 里除 `codemode` 自身外的全部，**不另存一份名单**。**配套硬闸门见下方决策 ⑩**。
+2. **「调一次工具」的完整流水线要能被脚本复用**（最影响工期的一条）。
+   - 审批+改写/拦截+错误包装+事件：引擎 `lib/agent/index.ts`（**红线**）的 `executeToolCall`（`:96-129`）与循环（`:276-353`）；审批实现 `app/api/chat/route.ts:287-343` 的 `handleToolApproval`（推送帧、挂 `toolApprovals` Map、发一次性凭据）。
+   - 脚本里的工具调用（`tools.<名字>(args)`）必须走**同一条**审批（2.14 第 4 条「两条审批路径 = 最坏形态」）。干净做法是把「一次工具调用」抽成公共函数（pi 的 `runToolCall` 形态，见 2.13）——**会碰红线 `lib/agent/index.ts`**，按红线流程走 + 单独 commit。不想动内核就得在 pipeline 侧复制一份（不推荐，会出现两条审批路径）。
+   - ⚠️ 2.15 说的「codemode 不强制改引擎」只解决了**工具列表**那一半（脚本调用不经过模型可见工具列表）；**审批 + 事件**仍在引擎循环里。
+3. **结果转换（2026-12-16 拍 B：固定对象）**：脚本里 `await tools.<名字>(args)` 一律返回 **`{ text: string; details?: unknown; isError: boolean }`** —— `text` 是工具返回文字（多个文字块用换行拼）；`details` 原样带（各工具形状可不同、可缺省）；失败**不抛到脚本**，而是返回 `isError: true`（统一由公共调用流水线兜住），脚本自己检查。转换只在这一处公共适配层做，**各内置工具的 `execute` 返回结构不改**（内部现有的 `ToolResult` 已是统一的 `content` + `details`）。脚本自己的 `return` 不断言形状，只在 `codemode` description 里引导精简、结构化；流式（`onChunk`）与截断细节另行定。
+4. **嵌套调用的事件与 ID（C75，必须同批；2026-12-16 已拍 A，见决策 ⑲）**：脚本里每次嵌套工具调用都要发事件（现在只有模型直接调用才发）；**复用现有事件** `tool_execution_start` / `tool_execution_end`（审批的 `tool_permission` 照旧），不新造事件类型。**子 id = 父 id + `#` + 调用序号**（`call_a#1`、`call_a#2`…）；事件多带可选字段 `parentToolCallId`（父调用的 id；顶层调用没有）。审批挂起表（`toolApprovals` 以 `call.id` 为键，`app/api/chat/route.ts:384`）与 `app/lib/trace-fold.ts` / 轨迹视图按子 id、父 id 走，能折叠展示；`AgentEvent` 联合（`lib/types.ts:176-227`）补可选父 id 字段。**嵌套调用只发事件、不进消息历史**；嵌套结果回到脚本仍是 `{ text, details?, isError }`。
+5. **`mcp_connect` 的分流会泄漏**：`toolsForRequest` 的 `activateToolsOf` 现在**无条件**把 `generated.tools` 通过 `onActivate` 注册进模型可见列表（`lib/mcp/runtime/index.ts:281-304`；`lib/tools/mcp-connect/index.ts:37`）。三档之后，`codemode` 档 server 连上时不能走 `onActivate`（否则工具进模型清单，第 8 条破），要改成刷新脚本目录。
+6. **配置面有两处写死两档**：`app/services/config/types.ts:14` 的 `exposure: "direct" | "deferred"`、`app/components/config-dialog/index.tsx:388` 的分支、`app/api/config/route.ts:65` 的透传；`lib/mcp/config/index.ts:41` 的 `IMPLEMENTED_EXPOSURES` + 校验文案 + 默认值（现在默认 `deferred`，`:477`）。加 `codemode` 要一起改，**并把默认值改成 `codemode`**（决策 ⑪）；三档都保留给用户显式选（配置弹窗的 exposure 说明按 2026-12-17 决策 ㉒ 整句删掉，客户界面不出现内部词）。
+7. **观察页 / 只读接口（2026-12-16 已拍 A，见决策 ㉑）**：`prepareModelRequest` 是唯一装配点（`app/api/chat/_pipeline/request-view/index.ts:69`），隐藏工具不能出现在 `definitions()` / `/api/request` 的工具清单里；`toToolView` 的 `origin` 保持 builtin/mcp 两类（`:267-283`）；`codemode` 归 `origin: "mcp"` 且没有 server，界面显示「MCP · 宿主」（与 `tool_search` / `mcp_status` / `mcp_connect` 同类）；不新增 origin 类型、不改界面。
+8. **检索**：`tool_search` 与脚本的 `searchTools` 目录必须分开（`tool_search` 排除 codemode 档），但共用检索实现；中文分词（`lib/mcp/search/index.ts:177-180`）现在把整段中文当一个 token，**修法见 2026-12-16 决策 ⑧**；**2026-12-16 拍 A：v1 索引只覆盖 name + description**，不补参数名 / 参数描述 / `$ref` 解析（拆进需求池 **C113**，见决策 ⑳）。
+9. **激活标记能被 codemode 输出伪造（2026-12-15 补查；2026-12-16 已拍 B，见决策 ⑭）**：`lib/mcp/activation/index.ts:35-49` 扫的是**所有** `toolResult` 的文本；codemode 的结果也是一条 toolResult ⇒ 脚本输出 `[activated: 某工具名]`，下一次请求就会把 deferred 工具拉进模型可见列表（绕过 `tool_search`，行为会漂）。**修法（B）**：不再解析任何文本标记，只读 `toolName === "tool_search"` 结果的 `details.activated` 结构化数组（`lib/tools/tool-search/index.ts:196-203` 已产出），并补一条"其他工具输出同样文本不生效"的反证用例。
+10. **系统提示词里的 MCP 节写死了 `tool_search` 一条路**（`lib/mcp/prompt/index.ts:71-73`： "下面这些 server 的工具不在工具列表里。要用的时候先 `tool_search`…"）。加 codemode 档后这句对 codemode 档 server 不成立 —— 它的工具**不进 `tool_search` 索引**，要在脚本里用 `api(...)` / `searchTools` 查工具、再用 `tools.<名字>(args)` 调。要改：
+    - **2026-12-16 拍 A：按档分组** —— `deferred` 组写清「先用 `tool_search` 搜到并激活，之后直接调」；`codemode` 组写清「只能在 codemode 脚本里调：先 `api()` / `searchTools()` 查，再 `tools.<名字>(args)`」；`direct` 组写清「工具已在工具列表里，直接调，不用搜」。每组下只列该档的 `- server · 描述` 行；
+    - 让模型**知道 codemode 这个方法存在** —— `codemode` 工具自己的 description 要写明「脚本里 `api(...)` / `searchTools(query)` 查工具名和参数、`tools.<名字>(args)` 调」；
+    - 服务器名 + 一行描述仍在（`McpPromptServer` 只有 `name` / `enabled` / `description`，`:32-49`），它不随连接状态变（`:6-12` 的理由仍成立）；
+    - 脚本的 `searchTools` 也应支持「按 server 列出全部工具」（对齐 `tool_search` 的 `server` 参数），模型看到 server 名就能列出工具，不依赖查询词语言。
+11. **模型怎么知道「有哪些工具、参数长什么样」（2026-12-15 补查，直接来自用户的追问）**：4.3 写了「description 不塞工具清单」、4.8 写了「TS 声明渲染不做」——那模型生成脚本时就**不知道** codemode 档工具的名字与参数。这是设计里没填的一格。三种做法：
+    - **pi 1.0（旧）**：`renderDeclarations` 把 JSON Schema 渲染成 TypeScript 声明塞进 codemode 工具的 description（见 2.7）；
+    - **pi 1.10（现行）**：codemode 工具 description 固定（只讲脚本怎么写）；工具**激活时**往系统提示词加一节 `codemode`（`coding-agent/src/extensions/codemode/index.ts:55-73`），按 token 预算列命名空间 / 工具名 / 声明（`createCodemodeSection`，`tool.ts:166-203`）；脚本内 `ALL_TOOLS` / `api()` / `searchTools()` / `describeTool()` 也带声明（`execute.ts:562-566`）；
+      ⚠️ **默认设置是 `codemode: { mode: "on", inlineBudget: 0 }`**（`coding-agent/src/core/settings-defaults.ts`）⇒ 默认提示词节里**不内联声明**，只有工具名 / 命名空间行；完整签名靠脚本里 `api()` 看（`CODEMODE_DESCRIPTION` 原话：「Before first use, `return await api(...)` shows APIs」）。
+    - **只有脚本内发现（最省）**：提示词只列 server 名+一行描述；模型先跑一小段脚本调 `searchTools` / `describeTool` 把参数打出来，下一轮再写真正的调用（多一轮往返）。
+    ⚠️ 中间的 pi 1.10 做法与**验收第 8 条「提示词里不出现 codemode 档的工具名」冲突**（它会在 `codemode` 节里列出工具名与声明）——要么改验收第 8 条的措辞（从「不出现工具名」改成「不进工具列表 / `tool_search` 索引」），要么选「只靠脚本内发现」。
+
+**2026-12-15 决策（用户）**：
+
+- ① **抽公共调用流水线**（动红线 `lib/agent/index.ts`，按红线流程走；**不**在 pipeline 复制）。
+- ② **脚本可调用集合** = 注册表里所有可调用工具，**含 `tool_search`**；只排除 `codemode` 自身（自己调自己 = 递归）。用户原话：「tool_search 为啥排除，感觉都可以纳入进去」。
+  - ⚠️ 纳入 `tool_search` 的已知效果：脚本调用它会让 deferred 工具进模型可见列表（与模型直调相同，视为允许）；但 **4.10 第 9 条的激活标记伪造必须修**，否则任意脚本输出都能做这件事。
+- ③ **codemode 工具注册时机**：只要配置里存在任意 `exposure: "codemode"` 的 server 就注册（连接中 / 失败也注册）；没有就不注册。`mcp_connect` 按 exposure 分流（4.10 第 5 条）。
+- ④ **中文召回（2026-12-16 拍）**：选 **方案 A**（详见下方 ⑧）。
+- 其余仍待定项见 §六。
+- ⑤ **模型怎么知道工具（2026-12-16 拍）**：选 **A** —— 照 pi 1.10 默认：codemode 工具 description 固定；系统提示词的 `codemode` 节只列命名空间名（带 server 描述），**默认不内联工具声明**；具体工具名与参数由模型在脚本里 `return await api("weather")` / `searchTools` 查。v1 不做 B（预算内联）也不做 C（全塞 description）。
+  - ⚠️ **压缩的影响（2026-12-16 补）**：`api()` 查到的签名住在某条 `codemode` 的 toolResult 文本里；压缩时旧消息被摘要替代、toolResult 进摘要模型前还会被截到 2000 字符（`lib/summarize/index.ts` 的 `TOOL_RESULT_MAX_CHARS`）⇒ **签名知识可能被压掉**。但系统提示词的 `codemode` 节每次请求从当前配置重建，模型重调一次 `api("weather")` 就能拿回来，**能力不丢、只多一轮**。对比：`deferred` 档的激活标记住在 toolResult 文本里，压缩吃掉后工具会从模型工具列表消失，要重新 `tool_search`（`lib/mcp/activation/index.ts` 已知限制），两者行为不同。
+  - **压缩模板不动的决定（2026-12-16）**：用户判「加不加都行，不加也能用」⇒ v1 不改摘要模板（不加 MCP 工具签名那一节），压缩后重查一次 `api()`；将来真嫌麻烦再加 `Known MCP Tools` 节。
+- ⑥ **脚本调用形态（2026-12-16 拍）**：选**方案 1（pi 风格）** —— 脚本里用 `await tools.<名字>(args)` 调所有可调用工具（内置工具与 MCP 工具同一写法；非法标识符按 pi 的做法转成 `_`，也支持 `tools["原始名"]`）；不用 `callTool(name, args)`。用户原话：「方案1 整齐一点」。
+- ⑦ **脚本发现/输出辅助（2026-12-16 拍）**：选**方案 A（pi 风格最小集）** —— 脚本除 `tools.<名字>(args)` 外提供 `api(...)`（命名空间 / 工具签名 / 搜索）、`searchTools(query, { limit?, server? })`、`text(...)`、`return`；v1 **不做** `describeTool` / `describeNamespace` / `ALL_TOOLS` / `store` / `load` / `image` / `exit` / `models`。未做项已按用户要求拆进 `PLAN.md` 需求池：**C107–C111**。
+- ⑧ **中文召回（2026-12-16 拍）**：选 **方案 A** —— 修中文分词（用 `Intl.Segmenter`，按语言规则把连续中文切成词；现状 `lib/mcp/search/index.ts:177-180` 把整段中文当一个 token），让**中文描述的工具**能被中文查询搜到；**不承诺**中文查询直接命中纯英文描述 —— 不加中英词典（如 天气→weather）、不做翻译或语义检索。跨语言靠提示词引导兜底：告诉模型可以把需求翻成英文关键词再搜，或按 server 列举全部工具（`tool_search` / `searchTools` 都支持 `server` 参数；见 4.10 第 10 条）。**"中文提问" ≠ "搜索词必须是中文"**：模型夹在中间，可以翻成英文再搜。
+  - **验收（取代 §六 6 的旧判据）**：(a) 中文描述的工具用中文词能搜到（分词用例）；(b) 用户中文提问时，模型按提示词用英文关键词或按 server 列举能找到纯英文描述的工具（端到端）。**不写**「中文 query 必须直接命中英文描述」的用例。
+- ⑨ **时钟模型（2026-12-16 拍 B）**：**脚本超时是脚本的，审批超时是审批的**。脚本的 `timeoutMs` 是**计算预算**——只累计在 QuickJS 里执行的时间；等审批、等工具返回不计入。审批倒计时归审批自己的 5 小时（`APPROVAL_TIMEOUT_MS`），工具等待归工具自己的超时。用户原话：「脚本超时是脚本 审批时间是审批的 用户隔了五分钟再审批 你总不能只能说人家超时吧」。**run 级取消**另算：停止按钮的 AbortSignal 立即终止整个脚本（杀 worker），同时清理挂起的审批和未返回的嵌套工具调用，不留悬空。
+- ⑩ **隐藏工具的硬闸门（2026-12-16 拍）**：选**加**。**模型顶层 `tool_call` 只允许调用当前可见清单（`view`）里的工具**；对隐藏工具（codemode 档等）直接发起的顶层调用要拒绝，返回 `isError`（说明这把工具只能通过 codemode 调用）；脚本内 `tools.<名字>(args)` 仍可调隐藏工具（只要求在注册表里）。**为什么要加**：引擎 `executeToolCall` 只查注册表 `tools` 表、不看 `view`（`lib/agent/index.ts:105-108`；`lib/tools/index.ts:113-117`），只隐藏不拦的话，模型从 `api()` / `searchTools` 知道名字后直接发 `tool_call` 照样能执行——「只能通过 codemode」只是提示词约定。检查放在已决定抽取的公共调用流水线里（按调用来源区分：模型直调 / 脚本嵌套），随红线改动一起走红线流程。用户原话：「加上这个闸门……」。
+  - **用户指出的设计收益（2026-12-16）**：codemode 档工具只有这一条入口 ⇒ 可以针对性加安全防护（限额、审计、审批策略）；也能在出处上与内置工具区分开。v1 具体采用哪些额外防护待定，不在本拍内自行加。
+- ⑪ **默认 exposure 与档位保留（2026-12-16 拍）**：**默认档从 `deferred` 改成 `codemode`**（对齐 pi）；**`direct` / `deferred` 保留**，作为用户按 server 显式配置的 opt-in 档 —— 保留 pi 那样的灵活性。用户原话：「加上吧 我感觉pi的这个做法更灵活一些 也得给客户一定的灵活性」。即：`direct` ⇒ 直接平铺进模型工具列表；`deferred` ⇒ 先 `tool_search` 激活、后直接调；`codemode`（默认）⇒ 永远不进模型清单，只能脚本调。⚠️ 旧配置没写 `exposure` 的 server 会从原来的 `deferred` 变成 `codemode`（破坏性变更）；要保留旧行为请显式写 `"exposure": "deferred"`。
+- ⑫ **工具名（2026-12-16 拍）**：模型看到的这把工具叫 **`codemode`**（对齐 pi），不用 `execute`。用户原话：「codemode」。
+- ⑬ **逐工具 `exposure` 覆盖（2026-12-16 拍）**：v1 只做 **server 级** `exposure`（三档都保留）；同一台 server 内个别工具换档的 `toolExposure` v1 **不做**，按用户「按照你的建议」拆进需求池 **C112**（触发：真出现「同一台 server 想混搭档位」时）。
+- ⑭ **激活标记防伪造（2026-12-16 拍 B）**：重放激活状态时**不再解析任何文本标记**；只读 `toolName === "tool_search"` 的 toolResult 里的结构化字段 `details.activated` 数组（`lib/tools/tool-search/index.ts:196-203` 已产出）。其他工具（含 codemode）输出 `[activated: …]` 文本一律不生效；补反证用例。用户原话：「B」。
+- ⑮ **系统提示词 MCP 节按档引导（2026-12-16 拍 A）**：按 `exposure` 分三组写——`deferred` 组「先用 `tool_search` 搜到并激活，之后直接调」；`codemode` 组「只能在 codemode 脚本里调：先 `api()` / `searchTools()` 查，再 `tools.<名字>(args)`」；`direct` 组「工具已在工具列表里，直接调，不用搜」。每组下只列该档的 server（名字 + 描述）。不再写死一条 `tool_search` 路线。用户原话：「A方案吧」。
+- ⑯ **脚本看到的工具结果（2026-12-16 拍 B：固定对象）**：`await tools.<名字>(args)` 一律返回固定对象 **`{ text: string; details?: unknown; isError: boolean }`**。**内置工具的返回结构不动**——内部 `ToolResult` 已经是统一的 `{ content: TextContent[]; details?: unknown }`；脚本看到的是公共适配层的投影（`content` 拼成 `text`，异常转 `isError`），不用逐个改内置工具。**失败不抛进脚本**，按 `isError: true` 返回，脚本自己检查。`codemode` 的 description 加引导：脚本最后尽量 `return` 精简、结构化的结果（不强制）。用户原话：「我也理解成 脚本是随机的但是我们需要他返回的结构是固定的」「内部先统一 然后再codemode的描述加上引导词」。⚠️ 固定的只是外层三个字段：`details` 的**内容形状**各工具不同（如 `find` 的 `hits`、`read_file` 的 `path`）。
+- ⑰ **上下文里的脚本（2026-12-16 拍）**：**v1 不过滤**——codemode 的脚本和所有工具调用的参数一视同仁：未压缩时留在模型上下文里；压缩时随通用摘要规则离开（我们的摘要序列化只留工具名 + 参数键名）。不新增 codemode 专属的历史改写逻辑。用户原话：「不过滤吧 咱们上下文还是蛮充足的」。
+- ⑱ **`exposure` 的适用范围（2026-12-16 拍 A）**：**v1 `exposure` 只用于 MCP server 配置**；内置工具（`read_file` / `bash` / …）永远可见、可直接调（脚本里也能调）。底层 `ToolRegistry` 的「可见 / 隐藏注册」机制本身是通用的，将来想让内置工具也带档位不用重写，但 v1 不提供内置工具的 exposure 配置，也不承诺这种用法。用户原话：「A」。
+- ⑲ **嵌套调用的 ID 与轨迹（2026-12-16 拍 A）**：**复用现有工具事件**（`tool_execution_start` / `tool_execution_end`，审批 `tool_permission` 照旧），不新增事件类型。子 id = 父 id + `#` + 调用序号（`call_a#1`、`call_a#2`…）；事件多带可选 `parentToolCallId`（顶层调用没有）。审批挂起表 / 轨迹折叠 / 前端按父子关系走，能展开折叠看每次的名字、参数、成败、耗时。**嵌套调用只发事件、不进消息历史**（模型上下文里只有 codemode 的最终结果）；结果回脚本仍是 `{ text, details?, isError }`，审批 / 错误包装 / 重写拦截走公共流水线。用户原话：「A」。
+- ⑳ **检索索引覆盖范围（2026-12-16 拍 A）**：v1 只索引**工具名 + 描述**；不索引参数名 / 参数描述，不解析 `$ref`（JSON Schema 里“引用别处定义”的写法）。模型仍可按 server 列举（`searchTools(query, { server })` / `api("server")`）看完整工具与参数。参数级检索拆进 `PLAN.md` 需求池 **C113**（pi 1.1→1.7 修过 `$ref` 属性名搜不到，2.12 的坑）。用户原话：「按照你的建议」。
+- ㉑ **观察页里 codemode 的来源标签（2026-12-16 拍 A）**：观察页（「请求」面板）只展示模型实际可见的工具；codemode 档的隐藏工具**不出现**在工具清单里。`codemode` 这把工具标成 **MCP · 宿主**（底层 `origin: "mcp"`、没有 server ⇒ 界面显示「MCP · 宿主」，与 `tool_search` / `mcp_status` / `mcp_connect` 同类）；不新增 origin 类型、不改界面。用户原话：「A」。
+- ㉒ **配置弹窗不向客户展示 exposure 说明（2026-12-17 拍 B）**：客户很多不会编程；每行 server 只显示名字、描述、命令/地址（+ 测试按钮、开关），**不再显示 `direct` / `deferred` / `codemode` / `tool_search` / `工具列表` 这类内部词**。原始配置值仍可在 `mcp.json` 查。用户先选 A（人话版），看 demo 后改选 B（整句删）。
+
+### 4.11 成本重估（2026-12-15，粗估）
+
+| 块 | 人日 |
+|---|---|
+| 沙箱执行器（quickjs-wasi 薄壳 + worker + 限额 + 测试） | 2–3 |
+| 工具系统：隐藏注册 + 公共调用流水线（含红线流程）+ C75 事件 | 2–4 |
+| exposure 三档 + runtime/config/界面 + 检索与中文分词 | 1.5–2.5 |
+| 验收、真机、文档收口 | 1–2 |
+| **合计** | **约 7–11 人日** |
+
+> 之前 2.16 记的 5–8 人日是少算了工具系统这一块；**这是预研粗估、不是承诺**，实施中按实测调整。
 
 ## 五、验收（行为级 · 不绑实现）
 
-> 写成"行为"而不是"接口"，是因为沙箱选型还没定；换沙箱不该换验收。
+> 写成"行为"而不是"接口"：换沙箱实现不该换验收（平台范围 v1 = Windows + Node，见 2.16）。
 
 1. 配 3 台 server（1 `direct` / 1 `deferred` / 1 `codemode`）⇒ 模型可见工具里：`direct` 的平铺、**`codemode` 的工具一个都不出现**、`tool_search` 索引里**只有 `deferred` 那台**
 2. 模型调用 codemode 工具跑一段脚本 ⇒ 脚本里 `searchTools("weather")` 能拿到 `codemode` 档 server 的工具
-3. 脚本里 `callTool` ⇒ **真的执行**（不是假成功），返回值回到脚本
+3. 脚本里 `await tools.<名字>(args)` ⇒ **真的执行**（不是假成功），返回值回到脚本
 4. 脚本里调一个声明 `destructiveHint: true` 的工具 ⇒ **弹审批**（走同一条路径，不是绕开）
-5. 轨迹里能看到脚本内部**每一次** `callTool`（名字 + 成败 + 耗时）
-6. 死循环脚本 ⇒ 超时被停；输出超上限 ⇒ 截断且有明确提示（不许静默）
-7. run 级取消（停止按钮）⇒ 脚本立即停，不留悬空
+5. 轨迹里能看到脚本内部**每一次**嵌套工具调用（名字 + 成败 + 耗时）
+6. 死循环脚本 ⇒ 计算预算超时被停；输出超上限 ⇒ 截断且有明确提示（不许静默）
+7. run 级取消（停止按钮）⇒ 脚本立即停，挂起的审批和未返回的嵌套调用一并清理，不留悬空
 8. 提示词里**不出现** codemode 档的工具名（出现就等于泄露了"被隐藏"的那一档）
+9. 脚本里访问 `require` / `process` / `fetch` / `fs` ⇒ **拿不到或报错**（隔离性有专门用例，不能只靠"没报错"）
+10. 中文召回（方案 A）：中文描述的工具能被中文搜索词命中；中文提问时模型能用英文关键词或按 server 列举找到纯英文描述的工具（不要求中文词直接命中英文描述）。
+11. 审批等待不算脚本超时：脚本超时 30 秒，审批弹窗等了 5 分钟才点允许 ⇒ 脚本继续执行；审批自己按审批超时处理。
+12. 隐藏工具硬闸门：模型直接发 `tool_call` 调 codemode 档的隐藏工具 ⇒ **不执行**，返回 `isError` 并说明只能通过 codemode 调用；同一把工具在 codemode 脚本里用 `tools.<名字>(args)` 调用 ⇒ 照常执行（审批不变）。
+13. 默认 exposure：没写 `exposure` 的 server 按 `codemode`（工具不进模型可见列表 / 不进 `tool_search` 索引，只能脚本调）；显式写 `deferred` / `direct` 的 server 分别按「搜到激活后直调」/「直接平铺」走 —— 三档都保留。
+14. 激活标记防伪造（方案 B）：codemode 脚本输出 `[activated: 某个 deferred 工具名]` ⇒ 下一轮该工具**仍不出现**；正常 `tool_search` 结果里的 `details.activated` ⇒ 照常激活。
+15. 提示词按 exposure 分组（方案 A）：三组各自写清怎么用（`direct` 直接调；`deferred` 先 `tool_search`；`codemode` 脚本里 `api()` / `searchTools()` 查 + `tools.<名字>` 调）；每组下列出属于该档的 server，不把 `codemode` 档 server 说成要走 `tool_search`。
+16. 脚本拿到的工具结果固定为 `{ text, details?, isError }`：成功时 `isError: false`、`text` 为工具文字；工具失败时脚本收到 `isError: true`（不抛到脚本）；`details` 保留工具给的结构化数据（可选）。内置工具逐个不改返回结构。
+17. 上下文不特殊处理脚本：未压缩时下一轮请求里仍能看到上一轮的 codemode 脚本（与 bash 等工具调用参数一样）；压缩后由已有摘要规则替代旧消息，无 codemode 专属过滤。
+18. `exposure` 只作用于 MCP：内置工具（如 `read_file` / `bash`）始终出现在模型工具列表里、可直接调；没有内置工具的 exposure 配置项。
+19. 嵌套调用的轨迹（方案 A）：脚本里每调一次工具 ⇒ 轨迹里出现对应 `tool_execution_start` / `tool_execution_end` 事件，子 id 形如 `call_a#1`、`call_a#2`，带 `parentToolCallId = call_a`；轨迹视图能按父子关系展开折叠，显示名字、成败、耗时。这些嵌套调用**不进消息历史**（模型上下文中没有中间调用）。
+20. 检索索引只覆盖工具名 + 描述（v1）：按参数名 / 参数描述搜不保证命中（例：`city` 只在参数里 ⇒ 搜不到）；仍可用 `server` 列举或 `api()` 看完整参数（这是已拍范围，不是回归）。
+21. 观察页的 `codemode` 工具标为「MCP · 宿主」；codemode 档的隐藏 MCP 工具不出现在工具清单里。
+22. 配置弹窗不出现 exposure 档位说明或内部词（`direct` / `deferred` / `codemode` / `tool_search` / `工具列表`）：server 行只显示名称、描述、命令/地址、测试按钮和开关。
+23. 会话转录里 `codemode` 的工具行用花括号（Braces）类别图标；回合摘要说「执行了 N 段脚本」，不再落到 `other` 的圆点 / 「调了 N 个工具」。
 
 **真机**：
 1. 用真实 server（weather）跑一次"批量查 N 个城市天气"的脚本，一次调用完成
 2. 轨迹能复盘（教学演示用）
 3. 数据根恢复原样、无残留子进程
 
-**回归**：`direct` 与 `deferred` 两档行为不变；C86 的 A1 用例全绿。
+**回归**：显式配成 `direct` 与 `deferred` 的两档行为不变；C86 的 A1 用例全绿。默认档由 `deferred` 改成 `codemode` 是已拍变更（不是回归）。
 
 ## 六、⚠️ 缺什么才能定案
 
-1. **沙箱怎么做**（"做不做"已由 2.15 拍板：**要做**；剩下的是选型 + 判据，见 4.4）。codemode 的前提是一个真沙箱（隔离执行的边界）—— 这属于**架构决策**，不是实现细节；而且它会引入一条新的安全面（模型写的代码在我们进程里跑）。
-2. **我们只做 `deferred` + `tool_search`，不做 codemode 行不行。** 这条要一手对比才能答：codex / opencode / Claude Code 各自怎么处理多 MCP server 的工具暴露，**只有 pi 一家的一手结论，不许当"行业共识"**。
-3. **`exposure` 是我们的通用概念，还是 MCP 专属概念。** pi 把它做成了 `ToolDefinition` 上的通用字段（本地工具也能标 `deferred`）。
+1. **沙箱怎么做** —— **2026-12-15 已拍 C 方案**（2.16：只依赖 `quickjs-wasi`，自己写薄执行器；Windows + Node）；剩下的是探针验证（Next 打包 / 四处 API / 启动开销），**不是选型**。
+2. **我们只做 `deferred` + `tool_search`，不做 codemode 行不行** —— 2.15 已答：**codemode 要做**；此问不再阻塞定案。
+3. **`exposure` 是我们的通用概念，还是 MCP 专属概念。**（**2026-12-16 已拍 A**，见 4.10 决策 ⑱）：v1 只用于 MCP server 配置；内置工具永远可见、可直接调。pi 把它做成 `ToolDefinition` 上的通用字段（本地工具也能标 `deferred`）；我们底层注册表保留通用的可见 / 隐藏机制，但 v1 不提供内置工具的 exposure 配置。
 4. **和 `C1`（MCP 接入）的边界**：哪些属于"接入"（连接 / 认证 / 协议），哪些属于"暴露策略"（等级 / 检索 / 命名）。**结论是 `exposure` 属于 C1 的配置面** —— 所以 C69 不是 C1 之后的优化，是 C1 的设计输入。
 5. **量级要以谁的数为准**：我们自己的 614 字节/把只是本地 14 把的平均，MCP 的 schema 更啰嗦。要真数得先接一台真的 server 量一次。
-6. ⭐ **中文召回的判据怎么定**：pi 的 BM25 分词器一开始**只吃 ASCII，中文查询全落空**（1.1→1.7 才改成 `Intl.Segmenter`）。我们要抄就必须先立一条判据：「**用中文提问，必须能搜到名字是英文的工具**」—— 因为 MCP 生态里工具名和 description 大多是英文，而我们的用户用中文提问，**这是最容易漏测、且漏了最安静的那一格**。
+6. ⭐ **中文召回（2026-12-16 已拍方案 A）**：只修分词（`Intl.Segmenter`，让中文描述能被中文搜到）+ 提示词引导模型用英文关键词或按 server 列举；**不承诺**中文 query 直接命中纯英文描述，不加中英词典、不做翻译/语义检索。旧判据「用中文提问，必须能搜到名字是英文的工具」已拆成两条：中文描述可被中文搜索命中；中文提问端到端能找到工具。细节与验收见 4.10 决策 ⑧、§五 第 10 条。
 
-7. **脚本 API 的最终形状**（2026-12-04 新增）：模型看到的那把工具叫 `codemode` 还是 `execute`？脚本里是 `searchTools()` / `callTool()` 两个函数，还是一个 `mcp` 对象？（影响提示词里那段说明怎么写）
-8. **`exposure` 的配置语法**（2026-12-04 新增）：server 级 `"exposure": "codemode"` + 工具级 `toolExposure` —— 必须与 C1 现有配置（`loadMcpConfig`）同一处，不新增第二个概念。
+7. **脚本 API 的最终形状**（2026-12-04 新增；**2026-12-16 已拍**）：调用形态选 pi 风格 `tools.<名字>(args)`，不用 `callTool`（4.10 决策 ⑥）；发现/输出辅助选方案 A：`api(...)` / `searchTools(query, { limit?, server? })` / `text(...)` / `return`（决策 ⑦）；模型看到的工具名拍为 **`codemode`**（决策 ⑫）。
+8. **`exposure` 的配置语法**（2026-12-04 新增；**2026-12-16 已拍**）：v1 只做 **server 级** `"exposure": "direct" | "deferred" | "codemode"`（默认 `codemode`），与 C1 现有配置（`loadMcpConfig`）同一处。逐工具的 `toolExposure` 覆盖 **v1 不做**（用户 2026-12-16 按建议选 A），拆进 `PLAN.md` 需求池 **C112**；pi 的形态留作备忘（精确名字 / `*` 通配、精确优先）。
 9. **与 C86 的 A1 / B 方案的关系**（2026-12-04 已答）：**codemode 不强制 B** —— 脚本调用不经过模型可见的工具列表，所以引擎的静态 `tools` v1 不用改。A1 与 codemode 正交，互不阻碍（见 2.15）。
-10. **超时 / 输出 / 调用次数的具体数字**（2026-12-04 新增）：等 4.4 沙箱选型后才好拍。
-11. **中文召回必须在 codemode 之前或同时修**（2026-12-04 加粗）：`tool_search` 现在是 ASCII 分词 ⇒ **用中文提问搜不到英文工具名**（我们自己的兜底文案就写着"换成英文关键词"）。`codemode` 的 `searchTools` 用的是同一套索引 ⇒ 不修的话 **deferred 与 codemode 两条路一起踩**。
+10. **超时 / 输出 / 调用次数的具体数字**（2026-12-04 新增）：等 2.16 探针给出 `quickjs-wasi` 的启动开销 / 内存实测后再拍。
+11. **中文召回必须在 codemode 之前或同时修**（2026-12-04 加粗；修法 2026-12-16 已拍方案 A，见 4.10 决策 ⑧）：`tool_search` 现在是 ASCII 分词 ⇒ 中文描述的工具也搜不到（我们自己的兜底文案就写着"换成英文关键词"）。`codemode` 的 `searchTools` 用的是同一套索引 ⇒ 不修的话 **deferred 与 codemode 两条路一起踩**。
+12. **工具系统地基**（2026-12-15 新增；**2026-12-16 已拍**）：审批/事件走「抽公共流水线（动红线）」——用户选**抽**，不复制（见 4.10 决策）；隐藏注册选 A（注册表加「不进 `view`」的隐藏注册，仍进可调用表），并加硬闸门（模型顶层 `tool_call` 只准调可见清单里的工具，隐藏工具只能经 codemode 脚本调）——见 4.10 决策 ⑩。
+13. **脚本可调用集合的范围**（2026-12-15 新增，**当日已拍**）：**所有已注册工具，含 `tool_search`**；只排除 `codemode` 自身（用户：「tool_search 感觉都可以纳入进去」）；交互类工具的等待由 §六 14 的时钟模型兜住（2026-12-16 已拍 B）。pi 的 `getCodemodeCallableTools` 是「除 codemode 自身外全部」（`coding-agent/src/extensions/codemode/tool.ts:161-164`）。
+14. **人工审批等待 vs 脚本超时**（2026-12-15 新增；**2026-12-16 已拍方案 B**，见 4.10 决策 ⑨）：脚本超时只算 QuickJS 里的计算时间；等审批、等工具返回不计入，审批归审批自己的 5 小时（`APPROVAL_TIMEOUT_MS`，`route.ts:285`）、工具等待归工具自己的超时；run 级取消立即停脚本并清理挂起的审批/未返回嵌套调用。
+15. **中途接入的 codemode server**（2026-12-15 新增，**当日已拍**）：按推荐——配置里存在任意 `exposure: "codemode"` 的 server 就注册 codemode 工具（连接中 / 失败也注册）；`mcp_connect` 按 exposure 分流（4.10 第 5 条）。
+16. **配置默认值与界面**（2026-12-15 新增；**2026-12-16 已拍**，见 4.10 决策 ⑪）：默认 exposure 改成 **`codemode`**（对齐 pi）；`direct` / `deferred` 保留为显式 opt-in（用户：「pi 更灵活，也得给客户一定灵活性」）。旧配置没写 exposure 的会从 `deferred` 变 `codemode`（破坏性变更），要保留旧行为需显式写 `"exposure": "deferred"`。配置弹窗**不显示 exposure 档位说明**（2026-12-17 决策 ㉒：客户多不会编程；server 行只留名称、描述、命令/地址）；原始值在 `mcp.json` 里可查。
+17. **嵌套调用的 ID 与轨迹**（2026-12-15 新增；**2026-12-16 已拍方案 A**，见 4.10 决策 ⑲）：复用现有工具事件 + 可选 `parentToolCallId`，子 id = 父 id + `#` + 序号；`AgentEvent`、`trace-fold.ts` 与轨迹视图支持父子折叠；只发事件不进消息历史（C75）。
+18. **工具结果到脚本的转换**（2026-12-15 新增；**2026-12-16 已拍 B**，见 4.10 决策 ⑯）：固定对象 `{ text, details?, isError }`（4.10 第 3 条）；内置工具返回结构不改，由中央适配层投影；工具失败返回 `isError: true` 而不抛进脚本；脚本自己的 `return` 仅在 description 引导精简结构化（不强制）。`onChunk` 流式与大输出截断细节留待实现前定。
+19. **观察页与 `/api/request`**（2026-12-15 新增；**2026-12-16 已拍方案 A**，见 4.10 决策 ㉑）：隐藏工具不出现在工具清单；`codemode` 工具标为「MCP · 宿主」（`origin: "mcp"`、无 server，与 `tool_search` 等同类）；不新增 origin 类型。
+20. **检索细节**（2026-12-15 新增；**2026-12-16 已拍 A**，见 4.10 决策 ⑳）：v1 索引只覆盖 name + description，不覆盖参数名 / 参数描述 / `$ref`（拆进需求池 **C113**）；中文分词按 4.10 决策 ⑧ 用 `Intl.Segmenter`，用例按方案 A 写（中文查中文描述；中文提问经英文关键词 / 按 server 列举命中）—— **不写**「中文查英文工具名」的用例。
+21. **激活标记防伪造**（2026-12-15 新增；**2026-12-16 已拍方案 B**，见 4.10 决策 ⑭）：重放不再读文本标记，只读 `tool_search` 结果的 `details.activated`；其他工具（含 codemode）打印 `[activated: …]` 不生效。
+22. **系统提示词 MCP 节的发现路径要按档引导**（2026-12-15 新增；**2026-12-16 已拍方案 A**，见 4.10 决策 ⑮）：按 `exposure` 分三组写（`direct` 直接调 / `deferred` 先 `tool_search` / `codemode` 脚本里 `api()` / `searchTools()` 查 + `tools.<名字>` 调），每组列该档 server；`codemode` 工具的 description 也要写清这个方法存在。
+23. **模型怎么知道工具名与参数**（2026-12-15 新增，见 4.10 第 11 条；**2026-12-16 已拍 A**）：照 pi 1.10 默认——提示词只列命名空间，参数靠脚本里 `api()` / `searchTools` 查；验收第 8 条可以保留。压缩后签名可能丢，但命名空间节每次重建、重查一次即可。
+
+## 七、决策分工备忘（2026-12-17 回顾）
+
+> 用户要求先记下这轮回顾；具体的实施复盘等功能做完再写。
+
+**结论**：这轮讨论有意义，但约 2/3 的决策属于**技术默认**，不该逐条占用用户；真正需要人的是投入、兼容、安全底线、对外承诺、范围优先与验收签字。技术默认由 AI 依据源码 / 原则决定并写进详案，用户有异议再改。
+
+- **必须人拍的（已拍）**：做 codemode 与投入 7–11 人日；沙箱走 C 方案（只依赖 `quickjs-wasi` 3.6.2、自写薄执行器、v1 只 Windows + Node）；三档保留 + 默认 `codemode`（旧配置行为改变）；硬闸门 + 隐藏工具只经 codemode；范围裁剪（C107–C113 入池）；对外承诺（中文召回方案 A、返回固定对象等验收范围）；是否跑探针。
+- **AI 可自定的（已按推荐落盘）**：公共流水线、隐藏注册形状、工具名 `codemode`、脚本 API 最小集、时钟模型 B、激活标记防伪造 B、提示词按档分组、嵌套轨迹复用事件、固定返回对象适配层、索引只覆盖名字 + 描述、观察页把 `codemode` 标「MCP · 宿主」等。
+- **用户高质量介入（靠质疑，不靠选 A/B）**：
+  1. 「按我们的注册方式，其实 AI 是可以直接调用的吧」→ 发现执行层不看可见清单 → 补上硬闸门（模型顶层调用只准用可见清单里的工具）。
+  2. 「codemode 的价值不是省上下文吗，pi 也不过滤吗」→ 查证 pi 默认也不过滤、我们的压缩已只留参数键名 → 不做 codemode 专属过滤。
+  3. 「所有 MCP 都是额外风险 / direct 像个高优先级口子」→ 安全 vs 灵活性放上台面；最终默认 `codemode` + 保留显式 `direct` / `deferred`。
+  4. 「tool_search 为啥排除」「现在不做不代表没用」→ 脚本可调用集合纳入 `tool_search`、C107–C113 入池。
+  5. 「脚本是随机的，但需要它返回的结构是固定的」→ 固定返回对象 + 描述里的引导。
+- **流程教训**：AI 曾把「AI 不能直接调隐藏工具」「不必过滤脚本」说过头，都是用户追问后才查源码 / 走查代码纠正。以后技术断言先自查、能给依据再讲；技术默认直接定稿并告知，只把真正取舍带给用户。
+
+## 八、实施记录
+
+### 2026-12-17 · 开工
+
+- 记录复盘与分工（见七）；`C69` 从 `7.3.4` 搬到 `7.3.1`（`node scripts/plan-move.mjs C69 --to doing --write`）；从 `main` 拉分支 **`feat/c69-codemode`**。
+- **第一刀：`ToolRegistry` 隐藏注册（4.10 第 1 条的前半）**：`register(tool, { visible: false })` 仍写可调用的 `tools` 表（`execute` / `annotationsOf` 读得到），但不进 `view`；`definitions()` / `liveDefinitions()` 不列它；`guidelines()` 只收可见工具；同名工具可在隐藏 ↔ 可见间切换（不会出现两份）。单测 3 条（`lib/tools/index.test.ts` 19 passed）、`tsc --noEmit`、ESLint 通过。
+- **第二刀：exposure 三档（后端）**：`lib/mcp/config` 接受 `codemode`、默认改 `codemode`（显式 `direct` / `deferred` 保留为 opt-in）；`lib/mcp/runtime` 把 `codemode` 档工具排除出模型清单和 `tool_search`，暂以 problem 明确说「脚本执行器还没实现（C69 后续切片）」；`mcp_connect` 对 `codemode` 档不再走可见激活；`app/services/config/types.ts` 的 exposure 联合类型加上 `codemode`。全量单测 **1439 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
+- **第三刀：提示词按 exposure 分组（4.10 决策 ⑮ / 第 10 条）**：`McpServerReadout` 增加 `exposure`（来自配置，不是连接状态）；`lib/mcp/prompt` 按 `direct` / `deferred` / `codemode` 三组渲染，每组带一句调用引导（direct 直接调；deferred 先 `tool_search`；codemode 脚本里 `api()` / `searchTools()` 查 + `tools.<名字>(args)` 调），每组只列该档 server；页脚 `mcp_status` 与「描述来自外部 server」两句在整节 4096 上限内也保留。新增分组单测 2 条，全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
+- **第四刀：配置弹窗去掉 exposure 档位说明（2026-12-17 拍 B）**：按 AGENTS 11.8 先读 `frontend-design`、token 与现有组件，产出静态 demo `workspace/prototype-codemode-exposure-label.html`；用户先选 A（人话版）后看 demo 改选 B（「用户很多都是不会编程的」）——删掉 `app/components/config-dialog/index.tsx` 里的档位说明 `span`，server 行只留名称、描述、命令/地址；不动布局、按钮、开关与后端配置。全量单测 **1441 passed / 2 skipped**、`tsc --noEmit`、ESLint 通过。
+- **第五刀：codemode 的会话图标（2026-12-17）**：`toolCategoryOf` 改为表驱动（新增 `code` 不超 ESLint 圈复杂度 15）；`ToolCategory` / `CATEGORY_ORDER` 加 `code`；`tool-row.tsx` 的 `CATEGORY_ICON.code = BracesIcon`；`process-group.tsx` 摘要加「执行了 N 段脚本」。`BracesIcon` 走 `app/components/ui/icons/index.tsx` 唯一出口（`npm pack lucide-static@1.75.0` 里的 `icons/braces.svg`，ISC 署名沿用文件头，未装 `lucide-react`）；icons 测试表补 `BracesIcon`，transcript 测试补 `codemode → code`。demo 见 `workspace/prototype-codemode-icon.html`。全量单测 **1442 passed / 2 skipped**、`tsc --noEmit`、ESLint、`check-icons` 通过。
+- 第一刀已提交 `cc84109`；第二刀已提交 `a96e822`；第三刀已提交 `d625b21`；第四刀已提交 `612155d`；第五刀已提交 `a1c2f68`。
+
+### 2026-12-17 · 探针 P1–P3 通过
+
+- 装好钉死版本的依赖：`package.json` / `pnpm-lock.yaml` 增加 **`quickjs-wasi: 3.6.2`**（用本地 pnpm 10.34.4 安装；首次 `pnpm add` 卡在连 npm registry 的元数据请求，改 `--offline --ignore-scripts` 后完成）。没有装 `@earendil-works/pi-codemode`，也没有装任何扩展。
+- 按 2.16 的三个问题跑了临时探针（P1 生产构建 + `next start` 实调；P2 创建 / 内存 / 中断 / 异步宿主；P3 worker 启动与内存），细节和读数写进 **2.17**。**三条都通过**：Next 生产构建可以起 worker 加载 QuickJS；`memoryLimit`、中断、异步宿主函数都可用；worker 启动约 40ms、每个 worker 约 13MB RSS。
+- 同时确认了两个实现约束：用户脚本要包成 `(async () => { ... })()`（顶层 `return` 非法）；`memoryLimit` 触发后 VM 虽可重用但余量很小（8MiB 上限时只剩约 200KB）。
+- 探针文件都写在仓库外 / 隔离副本，读数落盘后已删除；不提交这些临时文件。
+- 下一步（切片 2）：写 `lib/codemode/` 薄执行器（worker + QuickJS 生命周期、最小脚本环境 `searchTools` / `api` / `text` / `tools.*` 的宿主桥、限额、取消）。公共调用流水线 + 硬闸门仍要按红线流程停一次，先精读 pi → 对比 → 展示 → 你确认。
+
+### 2026-12-17 · 切片 2–5 落地并收尾
+
+- **检索与激活防伪（`c96418a`）**：中文分词改用 `Intl.Segmenter`（浏览器 / Node 自带的按词切分接口），中文描述的工具能按中文词搜到；不承诺中文查询直接命中纯英文描述（按已拍方案 A，靠英文关键词或按 server 列举）。激活重放不再扫描文本里的 `[activated: …]`（codemode 脚本也能打印它），只读 `tool_search` 结果的结构化 `details.activated`。
+- **沙箱执行器（`8d03574`）**：`lib/codemode/` 用 worker thread + `quickjs-wasi` 3.6.2 跑脚本；只加载 QuickJS 核心，不加载扩展。脚本里有 `api()` / `searchTools()` / `text()` / `tools.<名字>(args)`，结果统一转成 `{ text, details?, isError }`（`details` 原样保留；工具失败返回 `isError: true`，不抛进脚本）。只有 `api()` / `searchTools()` 能发现工具；脚本看不到 `codemode` 自身。
+- **接入装配与隐藏注册（`7e01788`）**：`toolsForRequest` 把 `codemode` 档工具有效地注册为隐藏（模型看不见、`tool_search` 搜不到、`guidelines()` 不收，但 `execute` / `annotationsOf` 找得到）。只要有一台启用的 `codemode` 档 server（连接中 / 失败也算），就注册 `codemode` 工具；脚本的工具目录在执行时从 `ToolRegistry.allTools()` 现取（包含内置工具、隐藏 MCP 工具，只排除 `codemode`），所以运行期 `mcp_connect` 连上的工具也能立刻看到。`mcp_connect` 对 `codemode` 档只做隐藏注册、不写 `[activated: …]`。观察接口不在工具清单里泄漏隐藏工具，`codemode` 标成 `origin: "mcp"`、没有 server（界面显示「MCP · 宿主」）。
+- **公共调用流水线（`22a09be`）与红线接入（`29c04f9`，独立 commit）**：`lib/agent/tool-call/` 的 `runToolCall` 统一做工具查找、审批、执行、错误包装，本身不发事件、不写消息；它接收一份「本次调用允许的工具清单」。顶层调用传模型可见清单，嵌套调用传 `allTools()`；因此隐藏工具只能经 codemode 脚本调用，顶层直接发 `tool_call` 会在 `beforeToolCall` 之前被拒绝并回 `isError`。`lib/agent/index.ts` 的改动先对照 pi 的 `runToolCall` 形态、展示给用户确认后再落，沿用原有顶层事件顺序。
+- **取消清理（`88aae66`）**：把挂起审批的逻辑抽到 `app/api/chat/_pipeline/approval/pending/index.ts`（独立可测）；run 级取消时清掉挂起审批、计时器和监听器，不留悬空。嵌套审批 / 参数改写带 `parentToolCallId`，与顶层走同一条公共流水线。
+- **嵌套轨迹（`3c655ca` → `8de62c6` → `325ffae`）**：子工具记录用 `openTools` 找回父记录 id，写入 `TraceRecord.parentId`（嵌套审批信号同样带父 id；顶层没有）。布局层按 `parentId` 建森林，只认排在当前之前的父记录（坏数据里的环退化成顶层，不丢整棵树）；「只看错误」保留出错记录的所有祖先；`run.shown` 按可见节点计。视图递归渲染子记录（`#1 / #2 …`、分支轨），父行正文显示「↳ 内部调用 N 次 · M 失败」（只数工具记录，不数审批信号）；「下一个错误」先展开所有祖先 `<details>` 再滚动。
+- **观察页验收测试**：`app/api/chat/_pipeline/request-view/index.test.ts` 新增一条真实组件渲染用例 —— 隐藏的 codemode 档工具不进工具清单、不出现在系统提示词里；`codemode` 的 `origin` 是 `mcp` 且没有 `server`；真实 `ToolsSection` 渲染出「MCP · 宿主」且不含隐藏工具名。
+- **验证**：全量单测 `node node_modules/vitest/vitest.mjs run --maxWorkers=4` → **1504 通过 / 2 跳过**；`node node_modules/typescript/bin/tsc --noEmit`、受影响文件 ESLint / Prettier、`node scripts/check-icons.mjs`、`node scripts/check-motion.mjs` 通过。默认并发全量曾在既有的 `request-view`「1000 条消息」用例 5 秒超时；单文件跑和 `--maxWorkers=4` 全量通过，判为既有 timing flake（测试时序抖动），与本次改动无关。
+
+#### 真机与验收
+
+- **真实 weather MCP 冒烟（不经真实模型）**：从用户配置复制 `weather` 到临时目录，起真实 `@dangahagan/weather-mcp`；6 把工具全部隐藏注册，脚本一次查北京、上海当前天气，两个嵌套调用的 `isError` 都为 `false`。审批钩子收到顶层 `codemode` + 2 次 `mcp__weather__get_current_conditions`；嵌套事件 `call_weather#1` / `#2` 各有 start/end、`parentToolCallId` 正确；总耗时约 16.8s。`host.dispose()` 后无新增 weather 子进程，临时测试文件已删除。
+- **真实模型 + 页面数据（weather）**：sdesign 工作空间会话 `s_2026-12-17T07-35-47-739Z_4ksp64`，问首尔→东京明天的天气和穿搭。1 次运行、5 轮、31.4s；顶层 4 次 `codemode`，嵌套 6 次 `mcp__weather__get_forecast`，0 错误。轨迹折叠出 16 条记录（1 指令 + 5 输出 + 10 工具）：第 1 条 `codemode` 只是 `api("weather")` 列工具、没有子调用；后三条各挂 2 个子调用，名字、入参、出参、耗时都在。`Promise.all` 两个孩子结束顺序与开始顺序相反时仍按 id 正确配对。最终回答给出了两城真实预报与分层穿搭建议。用户确认「目前来看的话 应该是满足预期的」。
+- **真实模型回归（内置工具不受影响）**：sdesign 会话 `s_2026-12-17T07-59-59-277Z_b83a3g`，让模型介绍项目、讲亮点与不足。19 轮、64 次顶层工具调用（`read_file` 55 / `bash` 8 / `list_files` 1），0 次 `codemode`、0 条嵌套事件、0 错误；轨迹折叠出 1 次运行 / 19 轮 / 84 条记录（1 指令 + 19 输出 + 64 工具），无 `parentId`。`/api/request` 现算的可见工具 18 把（含 `codemode`），weather 的 6 把不在清单里，提示词里按档列 server。这符合「内置工具始终可见、可直接调」的验收第 18 条；也说明 codemode 只是可选项、不是所有任务的默认路径。代价是读 55 个文件使最后一次请求输入 58,925 tokens、19 轮累计输入约 64.3 万 tokens —— 这是本地读文件的开销，不属于 C69 治理的 MCP 工具定义膨胀。
+- **验收终态**：设计、五个切片、行为级 23 条验收均落地；自动用例覆盖 1–23 的主路径，真机覆盖 weather 双城（脚本 → 工具调用 → 嵌套轨迹）与 sdesign 项目分析（内置工具直调回归）。审批弹窗、取消、超时、改写等边界由单测覆盖，未在真实模型会话里逐条手验。明确不做的项（确定性重放、TS 声明渲染、脚本内并行、跨调用状态等）按设计保留；拆出的 C107–C114 已入 `PLAN.md` 需求池。

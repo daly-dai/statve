@@ -247,6 +247,7 @@ describe("类别与计数", () => {
     expect(toolCategoryOf("write_file")).toBe("write");
     expect(toolCategoryOf("delete_file")).toBe("write");
     expect(toolCategoryOf("bash")).toBe("command");
+    expect(toolCategoryOf("codemode")).toBe("code");
     expect(toolCategoryOf("web_fetch")).toBe("fetch");
     expect(toolCategoryOf("ask_user_question")).toBe("ask");
     expect(toolCategoryOf("todo_write")).toBe("plan");

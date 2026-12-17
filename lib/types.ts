@@ -206,6 +206,8 @@ export type AgentEvent =
       toolCallId: string;
       toolName: string;
       args: Record<string, unknown>;
+      /** 脚本内部调用的父工具调用 id；顶层调用没有这个字段（C69） */
+      parentToolCallId?: string;
     }
   | {
       type: "tool_execution_end";
@@ -213,6 +215,8 @@ export type AgentEvent =
       toolName: string;
       result: ToolResult;
       isError: boolean;
+      /** 脚本内部调用的父工具调用 id；顶层调用没有这个字段（C69） */
+      parentToolCallId?: string;
     }
   | {
       type: "tool_permission";
@@ -222,6 +226,8 @@ export type AgentEvent =
       reason?: string;
       originalArgs: Record<string, unknown>;
       args: Record<string, unknown>;
+      /** 脚本内部调用的父工具调用 id；顶层调用没有这个字段（C69） */
+      parentToolCallId?: string;
     }
   | {
       type: "compaction";

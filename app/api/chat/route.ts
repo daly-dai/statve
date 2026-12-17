@@ -24,10 +24,8 @@ import {
   isValidSessionId,
   sessionManager,
   getApprovalMode,
-  toolApprovals,
   clearRun,
   runControllers,
-  config,
 } from "@/lib";
 import type {
   ToolAnnotations,
@@ -41,11 +39,11 @@ import {
   type ApprovalOutcome,
   type EscapeDanger,
 } from "./_pipeline/approval";
+import { askUserApproval } from "./_pipeline/approval/pending";
 import { selectModelSafe } from "./_pipeline/model";
 import { createRequestContext, createSessionStore } from "./_pipeline/context";
 import { runPipeline } from "./_pipeline/index";
 import { computeContextPressure } from "./_pipeline/context";
-import type { AgentEvent } from "@/lib/types";
 
 // 显式声明 Node runtime：本路由（以及它的工具）会用 node:fs / node:path，
 // 后面 Phase 4 还要用 node:child_process 跑终端。
@@ -189,9 +187,6 @@ export async function POST(req: NextRequest) {
               ...request,
               send,
               toolContext,
-              // 审批结论也要进轨迹（C55 补记 14）：引擎只在"非放行"时发
-              // tool_permission，**批准了的越界在轨迹里原本什么都不留**。
-              record: (event: AgentEvent) => recorder.record(event),
             }),
         });
       } catch (e) {
@@ -279,27 +274,25 @@ export async function DELETE(req: NextRequest) {
 // 只读工具（list/read/grep/find）默认放行 —— ⚠️ 这里说的"只读"是**工具**，
 // 不是 bash 命令：bash 不管读还是写**一样弹框**（C55 补记 14 删掉了静态分析）。
 // 超时兜底：用户 5 小时不回应自动拒绝（block），避免挂起（前端不展示时间）。
-
-// 人工确认超时：默认 5 小时（用户要长时间思考/离开也不该被打断；是"兜底防挂死"，
-// 不是"催促"——前端已不展示任何时间提示）。可用 APPROVAL_TIMEOUT_MS 环境变量覆盖。
-const APPROVAL_TIMEOUT_MS = config.approval.timeoutMs;
+// 具体挂起 / 超时 / 取消清理在 `_pipeline/approval/pending`（默认 5 小时，
+// 可用 APPROVAL_TIMEOUT_MS 覆盖）。
 
 async function handleToolApproval(params: {
   call: ToolCallContent;
   send: (frame: StreamFrame) => void;
   toolContext: ToolContext;
-  /** 把审批结论写进轨迹（越界被批准时引擎不会发事件，需要在这里补一条） */
-  record: (event: AgentEvent) => void;
+  /** run 级取消信号：审批等待期间被停止时清理挂起请求（C69） */
+  signal?: AbortSignal;
   /**
    * **这把工具自己声明了什么**（`RegisteredTool.annotations`）——
    * 由 pipeline 从注册表里查好传进来。缺省 = 没声明 ⇒ 审批层不问（C83 4.3）。
    */
   annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { call, send, toolContext, record, annotations } = params;
+  const { call, send, toolContext, signal, annotations } = params;
   // 决策交给纯函数 decideToolCall（_pipeline/approval/index.ts，已单测覆盖）：
   //   - allow / block / rewrite → 直接用决策
-  //   - request → 需要人工确认：这里执行副作用（推帧 + 挂起弹框 + 记轨迹）
+  //   - request → 需要人工确认：这里执行副作用（推帧 + 挂起弹框）
   const decision = decideToolCall(call, {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
@@ -312,26 +305,24 @@ async function handleToolApproval(params: {
     call,
     send,
     danger: decision.danger,
+    ...(signal ? { signal } : {}),
     // 人点头之后，把"这一次的目标"发成一次性凭据；围栏消费一次就作废
     grant: () => toolContext.permits?.grant(decision.danger?.targets ?? []),
   });
 
+  if (signal?.aborted) {
+    return { action: "block", reason: "运行已取消，工具调用未执行。" };
+  }
+
   if (outcome === "approved") {
-    // ⭐ 审计（C55 补记 14）：引擎只在 block / rewrite 时发 tool_permission，
-    // 所以"越界被批准"在轨迹里原本是一个**空档** —— 事后翻 trace 只看到一次
-    // 普通工具调用，看不出它出过工作区、更看不出是人批的。
-    // 这里补一条 action=allow 的 tool_permission（带目标），DSH 对应的做法是
-    // 会话事件 `approval/asked` + `approval/decided`。
+    // ⭐ 审计（C55 补记 14）：越界被批准也要在轨迹留下一条 allow 的
+    // tool_permission（带目标）。返回 allow + reason 后由公共流水线统一发，
+    // 嵌套调用才能带上 parentToolCallId（不再由这里直接写轨迹）。
     if (decision.danger) {
-      record({
-        type: "tool_permission",
-        toolCallId: call.id,
-        toolName: call.name,
+      return {
         action: "allow",
         reason: `越界调用已获人工批准：${decision.danger.targets.join("、")}`,
-        originalArgs: call.arguments,
-        args: call.arguments,
-      });
+      };
     }
     return { action: "allow" };
   }
@@ -353,44 +344,4 @@ function denyReason(outcome: ApprovalOutcome, danger?: EscapeDanger): string {
     return `用户拒绝了这次越界到工作空间之外的调用（${danger.targets.join("、")}）。`;
   }
   return "用户拒绝了本次工具调用。";
-}
-
-/** 挂起一次人工确认：推帧 → 注册 pending → 返回 Promise（approve 接口或超时来 resolve） */
-function askUserApproval(params: {
-  call: ToolCallContent;
-  send: (frame: StreamFrame) => void;
-  /** 越界提示（普通写操作没有） */
-  danger?: EscapeDanger;
-  /** 人批准后发放一次性凭据（越界才需要） */
-  grant?: () => void;
-}): Promise<ApprovalOutcome> {
-  const { call, send, danger, grant } = params;
-
-  return new Promise((resolve) => {
-    send({
-      type: "tool_permission_request",
-      toolCallId: call.id,
-      toolName: call.name,
-      args: call.arguments,
-      ...(danger ? { danger } : {}),
-    });
-
-    // 超时兜底：5 小时不回应自动拒绝（timeout），run 不会被挂死（前端不展示时间）
-    const timer = setTimeout(() => {
-      toolApprovals.delete(call.id);
-      resolve("timeout");
-    }, APPROVAL_TIMEOUT_MS);
-
-    toolApprovals.set(call.id, {
-      toolName: call.name,
-      // approve 路由在"允许"时调它 —— 这是凭据跨越两个 HTTP 请求的唯一通路
-      ...(grant ? { grant } : {}),
-      resolve: (outcome: ApprovalOutcome) => {
-        clearTimeout(timer);
-        toolApprovals.delete(call.id);
-        resolve(outcome);
-      },
-      timer,
-    });
-  });
 }

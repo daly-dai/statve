@@ -19,13 +19,15 @@
 import { text } from "../../message";
 import type { RegisteredTool, ToolAnnotations } from "../../tools/types";
 import type { ToolResult } from "../../types";
-import type { McpConfigProblem } from "../config";
+import type { McpConfigProblem, McpExposure } from "../config";
 import { describeState, type McpServerState } from "../manager";
 import type { McpToolProblem } from "../tools";
 
 /** 一台 server 给界面/提示词/工具看的读数（不含连接对象本身） */
 export type McpServerReadout = {
   name: string;
+  /** 暴露档位（C69：提示词按档分组用；不写进状态正文） */
+  exposure: McpExposure;
   state: McpServerState;
   toolCount: number;
   /**

@@ -15,6 +15,7 @@ import { useState, type ComponentType } from "react";
 import type { ProcessStep, ToolCategory } from "../../lib/transcript";
 import {
   BookOpenIcon,
+  BracesIcon,
   DotIcon,
   FilePenIcon,
   GlobeIcon,
@@ -39,6 +40,7 @@ const CATEGORY_ICON: Record<ToolCategory, ComponentType<IconProps>> = {
   search: SearchIcon,
   write: FilePenIcon,
   command: TerminalIcon,
+  code: BracesIcon,
   fetch: GlobeIcon,
   ask: MessageCircleQuestionIcon,
   plan: ListChecksIcon,
