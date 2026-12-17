@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 import type { TraceMeta } from "@/lib/trace";
 import type { TraceFold, TraceRecord } from "../trace-steps";
-import { buildTraceView, type RecordItem } from "./index";
+import { buildTraceView, traceRunWindow, type RecordItem } from "./index";
 
 // ---- 造数据：只造 buildTraceView 真正读的字段 ----
 
@@ -22,6 +22,8 @@ function record(partial: Partial<TraceRecord> & { id: string }): TraceRecord {
     runIndex: 0,
     turn: 1,
     label: "输出",
+    startedAt: 0,
+    endedAt: 0,
     ...partial,
   };
 }
@@ -373,5 +375,132 @@ describe("buildTraceView：嵌套调用分组（C69）", () => {
     );
     // 父不在可见集合里的孤儿错误不能失踪：退回顶层行
     expect((view.items[3] as RecordItem).record.id).toBe("0:5");
+  });
+});
+
+describe("buildTraceView：搜索", () => {
+  const parent = record({
+    id: "0:1",
+    kind: "tool",
+    label: "codemode",
+    argsText: '{"code":"return await api()"}',
+    startedAt: 1_100,
+    endedAt: 1_100,
+  });
+  const child = record({
+    id: "0:2",
+    kind: "tool",
+    label: "read_file",
+    parentId: "0:1",
+    resultText: "world",
+    startedAt: 1_200,
+    endedAt: 1_300,
+  });
+  const sibling = record({
+    id: "0:3",
+    text: "无关的一段输出",
+    startedAt: 1_400,
+    endedAt: 1_400,
+  });
+
+  it("命中父记录：保留它的后代；命中的是入参也可搜到", () => {
+    const view = buildTraceView(
+      fold([parent, child, sibling]),
+      [meta("run_a")],
+      { query: "api()" },
+    );
+
+    expect(shape(view.items)).toEqual(["run:0(2)", "turn:0.1", "rec:0:1"]);
+    expect(
+      (view.items[2] as RecordItem).children.map((n) => n.record.id),
+    ).toEqual(["0:2"]);
+    const turn = view.items.find((item) => item.kind === "turn");
+    expect(turn?.kind === "turn" && turn.shown).toBe(2);
+    expect(view.counts).toEqual({ runs: 1, turns: 1, steps: 3, errors: 0 });
+  });
+
+  it("命中子记录：保留祖先并把无关兄弟滤掉", () => {
+    const view = buildTraceView(
+      fold([parent, child, sibling]),
+      [meta("run_a")],
+      { query: "WORLD" },
+    );
+
+    expect(shape(view.items)).toEqual(["run:0(2)", "turn:0.1", "rec:0:1"]);
+    expect(
+      (view.items[2] as RecordItem).children.map((n) => n.record.id),
+    ).toEqual(["0:2"]);
+  });
+
+  it("无命中：不留空的 run / turn 壳，counts 仍是总量", () => {
+    const view = buildTraceView(
+      fold([parent, child, sibling]),
+      [meta("run_a")],
+      { query: "不存在的词" },
+    );
+
+    expect(view.items).toEqual([]);
+    expect(view.counts).toEqual({ runs: 1, turns: 1, steps: 3, errors: 0 });
+  });
+
+  it("搜索与只看错误取交集：只留下错误及其祖先", () => {
+    const broken = record({
+      id: "0:4",
+      kind: "error",
+      label: "read_file",
+      parentId: "0:1",
+      resultText: "world boom",
+      startedAt: 1_500,
+      endedAt: 1_600,
+    });
+    const view = buildTraceView(
+      fold([parent, child, sibling, broken]),
+      [meta("run_a")],
+      { query: "world", onlyErrors: true },
+    );
+
+    expect(shape(view.items)).toEqual(["run:0(2)", "turn:0.1", "rec:0:1"]);
+    expect(
+      (view.items[2] as RecordItem).children.map((n) => n.record.id),
+    ).toEqual(["0:4"]);
+  });
+});
+
+describe("traceRunWindow：本次运行的时间窗", () => {
+  it("起点用 run 元信息，终点取记录最大 endedAt；模型流式到 message_end 的时间不会丢", () => {
+    const window = traceRunWindow(
+      fold([
+        record({ id: "0:1", startedAt: 1_100, endedAt: 1_100 }),
+        record({ id: "0:2", startedAt: 1_200, endedAt: 1_800 }),
+      ]),
+      [{ ...meta("run_a"), startedAt: 1_000 }],
+      0,
+    );
+
+    expect(window).toEqual({
+      runIndex: 0,
+      startedAt: 1_000,
+      endedAt: 1_800,
+      durationMs: 800,
+    });
+  });
+
+  it("没有 meta 时退回最早记录时间；空运行返回 undefined", () => {
+    expect(
+      traceRunWindow(
+        fold([
+          record({ id: "0:1", startedAt: 1_100, endedAt: 1_100 }),
+          record({ id: "0:2", startedAt: 1_050, endedAt: 1_300 }),
+        ]),
+        [],
+        0,
+      ),
+    ).toEqual({
+      runIndex: 0,
+      startedAt: 1_050,
+      endedAt: 1_300,
+      durationMs: 250,
+    });
+    expect(traceRunWindow(fold([]), [meta("run_a")], 0)).toBeUndefined();
   });
 });

@@ -53,6 +53,17 @@ export type TraceRecord = {
   /** 数据列 */
   chars?: number;
   tokens?: number;
+  /**
+   * 第一条相关 trace entry 的墙钟时间（毫秒）。
+   * 泳道用「相对本次运行的偏移」定位；检查器也只把它当位置，不当耗时。
+   */
+  startedAt: number;
+  /**
+   * 最后一条相关 trace entry 的墙钟时间（毫秒）。
+   * 模型流式每收一段、message_end、工具结束都会更新；只用于算运行时间窗。
+   * 耗时仍只认 durationMs（缺失时不拿它冒充耗时）。
+   */
+  endedAt: number;
   durationMs?: number;
   /**
    * 嵌套调用的父记录 id（即父工具那条 TraceRecord.id）。
@@ -94,12 +105,15 @@ export function foldTrace(runs: TraceRun[]): TraceFold {
     openTools: new Map(),
     runIndex: -1,
     turn: 0,
+    turnStarted: false,
   };
 
   for (const run of [...runs].sort((a, b) => a.runIndex - b.runIndex)) {
     state.runIndex = run.runIndex;
     // 轮次与流式缓冲都是 run 内状态——每个 run 重置
     state.turn = 0;
+    state.turnStarted = false;
+    state.pendingPrompt = undefined;
     state.turnItem = undefined;
     state.model = undefined;
     state.openTools.clear();
@@ -134,6 +148,10 @@ type FoldState = {
   turn: number;
   /** 当前轮的纲要项（prompt/response 往它上面填） */
   turnItem?: TraceTurn;
+  /** 在第一条 turn_start 之前到达的人类指令（真实 trace 的常见顺序） */
+  pendingPrompt?: string;
+  /** 这个 run 是否已经见过 turn_start */
+  turnStarted: boolean;
   /** 正在累加的流式输出记录；message_end 封口 */
   model?: TraceRecord;
 };
@@ -146,13 +164,13 @@ function foldEvent(state: FoldState, entry: TraceEntry, id: string): void {
       openTurn(state, event, id);
       return;
     case "message_start":
-      foldUserMessage(state, event, id);
+      foldUserMessage({ state, event, id, ts: entry.ts });
       return;
     case "message_update":
-      foldDelta(state, event.delta, id);
+      foldDelta({ state, delta: event.delta, id, ts: entry.ts });
       return;
     case "message_end":
-      foldMessageEnd(state, event, id);
+      foldMessageEnd({ state, event, id, ts: entry.ts });
       return;
     case "tool_execution_start":
       openTool({ state, event, id, startedAt: entry.ts });
@@ -161,7 +179,7 @@ function foldEvent(state: FoldState, entry: TraceEntry, id: string): void {
       closeTool(state, event, entry.ts);
       return;
     case "tool_permission":
-      foldPermission(state, event, id);
+      foldPermission({ state, event, id, ts: entry.ts });
       return;
     case "compaction":
       state.records.push({
@@ -171,6 +189,8 @@ function foldEvent(state: FoldState, entry: TraceEntry, id: string): void {
         turn: state.turn,
         label: "上下文压缩",
         text: `${event.tokensBefore} tokens`,
+        startedAt: entry.ts,
+        endedAt: entry.ts,
       });
       return;
     default:
@@ -184,6 +204,16 @@ function openTurn(
   event: Extract<AgentEvent, { type: "turn_start" }>,
   id: string,
 ): void {
+  if (!state.turnStarted) {
+    // 真实流水线的顺序是「用户消息 → turn_start」：先到的记录属于这一轮，
+    // 不能留在一个没人拥有的 T0 里。整份轨迹都没有 turn_start 时仍保持 turn 0。
+    for (const record of state.records) {
+      if (record.runIndex === state.runIndex && record.turn === 0) {
+        record.turn = event.turn;
+      }
+    }
+    state.turnStarted = true;
+  }
   state.turn = event.turn;
   state.model = undefined;
   state.turnItem = {
@@ -193,15 +223,21 @@ function openTurn(
     prompt: "",
     response: "",
   };
+  if (state.pendingPrompt) {
+    state.turnItem.prompt = state.pendingPrompt;
+    state.pendingPrompt = undefined;
+  }
   state.turns.push(state.turnItem);
 }
 
 /** 只有人类消息进记录（助手输出交给流式记录，工具结果交给工具记录） */
-function foldUserMessage(
-  state: FoldState,
-  event: Extract<AgentEvent, { type: "message_start" }>,
-  id: string,
-): void {
+function foldUserMessage(params: {
+  state: FoldState;
+  event: Extract<AgentEvent, { type: "message_start" }>;
+  id: string;
+  ts: number;
+}): void {
+  const { state, event, id, ts } = params;
   if (event.message.role !== "user") return;
 
   // C8 T4：宿主按 `/名字` 注入的技能正文也是 role="user"，但它**不是用户打的字**。
@@ -218,6 +254,8 @@ function foldUserMessage(
     label: isInjected ? "技能注入" : "指令",
     text: body,
     chars: body.length,
+    startedAt: ts,
+    endedAt: ts,
   });
 
   if (isInjected) return;
@@ -225,11 +263,19 @@ function foldUserMessage(
   // 大纲只认首条人类指令（同轮后续的 steering 不改预览）
   if (state.turnItem && !state.turnItem.prompt) {
     state.turnItem.prompt = clip(body, PROMPT_PREVIEW);
+  } else if (!state.turnItem && !state.pendingPrompt) {
+    state.pendingPrompt = clip(body, PROMPT_PREVIEW);
   }
 }
 
 /** 连续增量收成一条记录，长度随字数增长 */
-function foldDelta(state: FoldState, delta: string, id: string): void {
+function foldDelta(params: {
+  state: FoldState;
+  delta: string;
+  id: string;
+  ts: number;
+}): void {
+  const { state, delta, id, ts } = params;
   if (!state.model) {
     state.model = {
       id,
@@ -239,19 +285,24 @@ function foldDelta(state: FoldState, delta: string, id: string): void {
       label: "输出",
       text: "",
       chars: 0,
+      startedAt: ts,
+      endedAt: ts,
     };
     state.records.push(state.model);
   }
   state.model.text = `${state.model.text ?? ""}${delta}`;
   state.model.chars = (state.model.chars ?? 0) + delta.length;
+  state.model.endedAt = ts;
 }
 
 /** 助手消息收尾：补 token；非流式模型（无 message_update）在这里补出整条 */
-function foldMessageEnd(
-  state: FoldState,
-  event: Extract<AgentEvent, { type: "message_end" }>,
-  id: string,
-): void {
+function foldMessageEnd(params: {
+  state: FoldState;
+  event: Extract<AgentEvent, { type: "message_end" }>;
+  id: string;
+  ts: number;
+}): void {
+  const { state, event, id, ts } = params;
   if (event.message.role !== "assistant") return;
   const body = messageText(event.message);
 
@@ -264,11 +315,14 @@ function foldMessageEnd(
       label: "输出",
       text: body,
       chars: body.length,
+      startedAt: ts,
+      endedAt: ts,
     };
     state.records.push(state.model);
   }
 
   state.model.tokens = event.message.usage.totalTokens;
+  state.model.endedAt = ts;
   if (state.turnItem) {
     state.turnItem.response = clip(body, RESPONSE_PREVIEW);
   }
@@ -290,6 +344,8 @@ function openTool(params: {
     turn: state.turn,
     label: event.toolName,
     argsText: compactJson(event.args),
+    startedAt,
+    endedAt: startedAt,
     ...(parentId ? { parentId } : {}),
   };
   state.records.push(record);
@@ -311,6 +367,7 @@ function closeTool(
 
   open.record.resultText = toolResultText(event.result);
   open.record.durationMs = Math.max(0, at - open.startedAt);
+  open.record.endedAt = open.record.startedAt + open.record.durationMs;
 
   if (event.isError) {
     open.record.kind = "error";
@@ -329,11 +386,13 @@ const PERMISSION_LABELS = {
 
 /** 只记「有干预」的审批：放行是默认路径，记下来只会淹掉真正的信号
  *  ⭐ 例外（C55 补记 14）：带 `reason` 的放行 = 人批了一条越界调用，要留痕 */
-function foldPermission(
-  state: FoldState,
-  event: Extract<AgentEvent, { type: "tool_permission" }>,
-  id: string,
-): void {
+function foldPermission(params: {
+  state: FoldState;
+  event: Extract<AgentEvent, { type: "tool_permission" }>;
+  id: string;
+  ts: number;
+}): void {
+  const { state, event, id, ts } = params;
   if (event.action === "allow" && !event.reason) return;
   const parentId = parentRecordId(state, event.parentToolCallId);
 
@@ -344,6 +403,8 @@ function foldPermission(
     turn: state.turn,
     label: PERMISSION_LABELS[event.action],
     text: [event.toolName, event.reason].filter(Boolean).join(" · "),
+    startedAt: ts,
+    endedAt: ts,
     ...(parentId ? { parentId } : {}),
   });
 }

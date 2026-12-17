@@ -1,0 +1,239 @@
+/* TraceList —— 密列表 + 轮次 / 运行分隔 + 嵌套子调用（按 C20 原型）。 */
+
+.sheet {
+  min-width: 0;
+}
+
+.runCap {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 4px 8px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.runCap b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.turn + .turn {
+  margin-top: 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.turnHead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px 0;
+}
+
+.turnId {
+  min-width: 22px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.turnPrompt {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turnCount {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.row {
+  --pen-color: var(--ink-faint);
+  display: grid;
+  grid-template-columns: 32px 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 7px;
+  min-height: 24px;
+  padding: 0 8px 0 0;
+  border-radius: var(--r);
+  cursor: pointer;
+  outline: none;
+}
+
+.row:hover {
+  background: color-mix(in srgb, var(--pen-color) 4%, var(--paper));
+}
+
+.row.selected,
+.row.selected:hover {
+  background: color-mix(in srgb, var(--pen-color) 10%, var(--paper));
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--pen-user);
+  outline-offset: -2px;
+}
+
+.row[data-kind="user"] {
+  --pen-color: var(--pen-user);
+}
+
+.row[data-kind="model"] {
+  --pen-color: var(--pen-model);
+}
+
+.row[data-kind="tool"] {
+  --pen-color: var(--pen-tool);
+}
+
+.row[data-kind="error"] {
+  --pen-color: var(--pen-error);
+}
+
+.row[data-kind="signal"] {
+  --pen-color: var(--pen-signal-ink);
+}
+
+.caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.caret:hover {
+  background: var(--feed-hover);
+  color: var(--ink);
+}
+
+.selected .caret {
+  color: var(--ink);
+}
+
+.caretSpace {
+  display: block;
+  width: 32px;
+}
+
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-mid);
+  white-space: nowrap;
+}
+
+.dot {
+  display: inline-block;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--pen-color) 72%, var(--paper));
+}
+
+.row[data-kind="error"] .kind {
+  color: var(--pen-error);
+}
+
+.row[data-kind="error"] .dot {
+  border-radius: 1px;
+}
+
+.row[data-kind="signal"] .dot {
+  /* c35-allow: 空心环的圆心用纸面是形状编码，不是 hover / 选中反馈 */
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--pen-signal-ink);
+}
+
+.main {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.name {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-hover);
+}
+
+.row[data-kind="error"] .name {
+  color: var(--pen-error);
+}
+
+.arg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-mid);
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  color: var(--ink-hover);
+}
+
+.quiet {
+  color: var(--ink-faint);
+}
+
+.childCount {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.meta {
+  padding-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-faint);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.children {
+  margin-left: 12px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
+.children .row {
+  grid-template-columns: 32px 34px minmax(0, 1fr) auto;
+  min-height: 24px;
+}
