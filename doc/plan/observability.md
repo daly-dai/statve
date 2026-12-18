@@ -621,14 +621,17 @@ C21 治「写进磁盘的太大」，C96 治「搬给浏览器的太多、搬法
 
 ### 6.3 实施记录（2026-12-18）
 
-**当前 git 状态（未提交、未合并、未 push）**
+**交付记录（2026-12-18，用户说「分批commit 然后合并」之后）**
 
-- `feat/c21-trace-slim` 已从 main 建好（指向 main 起点）；C21 改完后展示给用户，
-  用户选「不用提交，继续做 C96」⇒ C21 没 commit。
-- 之后又从 main 建 `feat/c96-trace-tab-fast` 并在此分支做完 C96 —— 所以**当前工作区
-  （feat/c96-trace-tab-fast）同时含 C21 + C96 + 文档的未提交改动**；提交时要按文件归属拆回两条分支
-  （注意 `app/lib/trace-steps/index.test.ts` 里 C21 与 C96 各加了一段测试）。
-- 未提交前不写 commit hash；合并 / push 等用户明确说。
+- `c6ef3b4` feat(c21)（分支 `feat/c21-trace-slim`）→ `382b3f4` merge(c21) 合进 main。
+- `84cd045` feat(c96)（分支 `feat/c96-trace-tab-fast`，先同步 main 的 C21）→ `e834762` merge(c96) 合进 main。
+- `3d67039` docs(c21,c96)：本文档 + PLAN 池子搬迁（C21/C96 已搬到已交付区）。
+- 两个功能分支都保留（未删）；main 本地领先 origin **5** 个提交；**未 push**。
+- 拆批备注（供回顾）：`app/lib/trace-steps/index.test.ts` 同时含两项的测试；C21 批次只提交了其中 C21
+  那一段（临时还原成「HEAD + C21 段」再暂存），C96 批次才带 `mergeFolds` 的测试。
+  husky 的 lint-staged 对 C21 / C96 两次提交都跑了 eslint --fix + prettier --write，结果已进提交。
+- 合并前各自跑过：C21 分支 tsc + 33 条相关测试；C96 分支 tsc + 全量 1540 passed / 2 skipped。
+  合并完 main 上 tsc 再次通过、工作区干净、无 stash 残留。
 
 **C21（W-A）改了什么**
 
