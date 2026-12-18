@@ -25,6 +25,11 @@
 //   首行 trace_start（元信息）→ 中间 TraceEntry → 末行 trace_end。
 //   readTrace      取中间的 entries（跳过首末两行元信息）
 //   readTraceMeta  只读首末两行 —— 列表用，**别把 1MB 全读进来**
+//
+// ── C21：更新事件落盘前去掉 message ──
+//   message_update / reasoning_update 的 message 无人读（折叠只读 delta），
+//   却是流式路径上的空占位 / 其他路径上的整份副本——落盘前一律不存。
+//   读侧仍兼容老文件（多出来的 message 被忽略）。
 // ============================================================
 
 import { appendFile, mkdir, open, readFile } from "node:fs/promises";
@@ -37,13 +42,40 @@ import { tracePath } from "../session/paths";
 export const TRACE_FILE_PREFIX = "trace.";
 export const TRACE_FILE_SUFFIX = ".jsonl";
 
+/**
+ * 落盘后的事件形状（C21）：更新事件不存 `message`。
+ *
+ * 流式路径上 `message` 是恒为空的占位对象（真正内容在 `delta`）；
+ * guardrail 等路径上它是整份消息的副本——折叠也只读 `delta`，所以两种都不需要存。
+ * 这个类型如实反映文件里没有该字段（不再用声称有 `message` 的 `AgentEvent`）。
+ */
+export type TraceEvent =
+  | Exclude<
+      AgentEvent,
+      { type: "message_update" } | { type: "reasoning_update" }
+    >
+  | Omit<Extract<AgentEvent, { type: "message_update" }>, "message">
+  | Omit<Extract<AgentEvent, { type: "reasoning_update" }>, "message">;
+
 export type TraceEntry = {
   seq: number;
   runId: string;
   ts: number;
   turn?: number;
-  event: AgentEvent;
+  event: TraceEvent;
 };
+
+/**
+ * 转成落盘用的形状：更新事件去掉 `message`。
+ * 必须返回新对象——调用方（pipeline）紧接着拿同一个 event 去 SSE 推送，就地删会连带改掉它。
+ */
+function toStoredEvent(event: AgentEvent): TraceEvent {
+  if (event.type !== "message_update" && event.type !== "reasoning_update") {
+    return event;
+  }
+  const { message: _message, ...stored } = event;
+  return stored;
+}
 
 /** trace_start 行（首行）的形状 */
 type TraceStartLine = {
@@ -150,7 +182,7 @@ export class TraceRecorder {
       runId: this.runId,
       ts: Date.now(),
       ...(this.currentTurn !== undefined ? { turn: this.currentTurn } : {}),
-      event,
+      event: toStoredEvent(event),
     };
 
     this.entries.push(entry);
