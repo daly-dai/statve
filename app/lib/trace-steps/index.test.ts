@@ -18,6 +18,7 @@ import {
   PROMPT_PREVIEW,
   RESPONSE_PREVIEW,
   foldTrace,
+  mergeFolds,
   type TraceRun,
 } from "./index";
 
@@ -635,5 +636,41 @@ describe("foldTrace：嵌套调用的父子关系（C69）", () => {
     expect(outline.errors).toEqual([child?.id]);
     // 平铺 records 仍有全部三条；层级由 trace-layout 派生，不在这里丢顺序
     expect(records.map((record) => record.id)).toEqual(["0:1", "0:2", "0:3"]);
+  });
+});
+
+describe("mergeFolds：按 run 拆开折再拼 = 一次折全部（C96）", () => {
+  it("多 run（含错误记录）合并结果与 foldTrace(runs) 深等", () => {
+    const run0 = run(0, [
+      ...oneTurn(),
+      entry(8, { type: "turn_start", turn: 2 }),
+      entry(9, {
+        type: "tool_execution_start",
+        toolCallId: "c1",
+        toolName: "bash",
+        args: { command: "ls" },
+      }),
+      entry(10, {
+        type: "tool_execution_end",
+        toolCallId: "c1",
+        toolName: "bash",
+        result: toolResult("EACCES"),
+        isError: true,
+      }),
+    ]);
+    const run1 = run(1, oneTurn());
+
+    expect(mergeFolds([foldTrace([run0]), foldTrace([run1])])).toEqual(
+      foldTrace([run0, run1]),
+    );
+  });
+
+  it("空列表 → 空 fold；steps 等于合并后的记录数", () => {
+    expect(mergeFolds([])).toEqual({
+      records: [],
+      outline: { turns: [], steps: 0, errors: [] },
+    });
+    const merged = mergeFolds([foldTrace([run(0, oneTurn())])]);
+    expect(merged.outline.steps).toBe(merged.records.length);
   });
 });
