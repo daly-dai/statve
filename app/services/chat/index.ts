@@ -28,8 +28,7 @@ import type {
   CommandsResult,
   ExecuteCommandParams,
   ExecuteCommandResult,
-  TraceRunsResult,
-  TraceRunResult,
+  TraceViewResult,
 } from "./types";
 
 /** GET /api/chat?sessionId= —— 会话历史 + 会话级统计（挂载/切换时恢复） */
@@ -110,26 +109,14 @@ export function executeCommand(
   return api("/api/chat/command", { method: "POST", body: params });
 }
 
-/** GET /api/traces?sessionId= —— 列某个会话的全部 run（A3 轨迹视图的列表侧） */
-export function fetchTraceRuns(
+/** GET /api/traces?sessionId= —— 某个会话的整份轨迹视图（run 元信息 + 折好的记录/大纲，C96） */
+export function fetchTraceView(
   sessionId: string,
   opts?: { signal?: AbortSignal },
-): Promise<TraceRunsResult> {
+): Promise<TraceViewResult> {
   return api(`/api/traces?sessionId=${encodeURIComponent(sessionId)}`, {
     signal: opts?.signal,
   });
-}
-
-/** GET /api/traces/<runId>?sessionId= —— 读一个 run 的 meta + 全部条目（详情侧） */
-export function fetchTraceRun(
-  sessionId: string,
-  runId: string,
-  opts?: { signal?: AbortSignal },
-): Promise<TraceRunResult> {
-  return api(
-    `/api/traces/${encodeURIComponent(runId)}?sessionId=${encodeURIComponent(sessionId)}`,
-    { signal: opts?.signal },
-  );
 }
 
 /** GET /api/chat/export —— 下载会话 JSONL（/export 门面模式的下载侧：

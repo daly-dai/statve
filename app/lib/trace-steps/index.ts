@@ -133,6 +133,25 @@ export function foldTrace(runs: TraceRun[]): TraceFold {
   };
 }
 
+/**
+ * 合并多个「按 run 单独折出来的结果」（C96：服务端按 run 缓存折叠结果时用）。
+ *
+ * foldTrace 在每个 run 开始时都会重置 turn / 模型流缓冲 / openTools 等 run 内状态，
+ * 所以「先按 run 拆开折、再按 runIndex 升序拼」与「一次折全部」等价（有单测钉住）。
+ * 调用方负责按 runIndex 升序传入。
+ */
+export function mergeFolds(folds: TraceFold[]): TraceFold {
+  const records = folds.flatMap((fold) => fold.records);
+  return {
+    records,
+    outline: {
+      turns: folds.flatMap((fold) => fold.outline.turns),
+      steps: records.length,
+      errors: folds.flatMap((fold) => fold.outline.errors),
+    },
+  };
+}
+
 // ------------------------------------------------------------
 // 折叠状态（一次跑的中间态；用对象而不是一堆闭包变量，便于阅读）
 // ------------------------------------------------------------
