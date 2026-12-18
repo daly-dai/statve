@@ -369,3 +369,325 @@ type TraceEntry = {
 
 **用户验收**：用户看过实际页面后确认「没啥问题」。分支
 `feat/c20-trace-view-v2`；未 push。
+
+---
+
+# C21 / C96 联合功能预研（2026-12-17）
+
+> 用户原话：「C96 C21 一起做吧 这两个感觉关联性很强啊 我们先开始功能预研吧」
+> 这是**预研材料**：只记读到的代码、量到的数据、候选方向与待拍板的问题。
+> **2026-12-18 用户拍板「按推荐」** ⇒ 定案见文末 §5–§6（含详细设计与验收）。
+
+## 0. 为什么这两项是一件事
+
+它们共用同一份**原始事件日志**（trace：每次 run 把引擎吐的每个事件按时间写成的 JSONL
+——JSONL = 一行一条 JSON 文本的文件）：
+
+- **写（C21）**：引擎每吐一小段文字就发一个事件，轨迹记录器原样一行一行写进文件。
+- **读（C96）**：打开轨迹 tab 时，前端把这个日志**整份搬到浏览器**，再折成「记录」列表
+  ——折叠（fold）：把成千上万条原始事件合成一条条可读记录的计算。
+
+实测：日志里 **97.2% 的条目**是流式增量事件（`message_update` / `reasoning_update`），
+而那个代表会话折叠后只有约 62 条记录。⇒ 写进去和搬出来的，绝大部分是界面永远不看的中间态。
+C21 治「写进磁盘的太大」，C96 治「搬给浏览器的太多、搬法也慢（逐个等 + 每 2 秒全量重取）」。
+
+## 1. 一手数据（2026-12-17 实测）
+
+口径：本机 `<数据根>/sessions/**/trace.*.jsonl`，**78 个文件 / 46 个会话 / 134,467 条 entry**
+（entry = 中间的事件行，不含每文件首尾两行 `trace_start` / `trace_end` 元信息）。
+按 UTF-8 字节计（`fs.stat` 口径）：总计 **53,023,909 B = 50.57 MiB**（1 MiB = 1,048,576 B）。
+量数据的是一次性 Node 脚本，放在系统临时目录，跑完已删。
+
+| 项目 | 数值 |
+| --- | ---: |
+| `message_update` 条目 | 66,033 条 |
+| `reasoning_update` 条目 | 64,649 条 |
+| 两类合计 | 130,682 条 = **97.2%** 的条目 |
+| 两类整行字节合计 | 38.25 MiB = **75.6%** 的字节 |
+| ├ 其中 `.message` 字段（按**删掉后整行少多少字节**计：151 B 的值 + `"message":` 键名 + 逗号 = 162 B/条） | 20.19 MiB = **39.9%** |
+| ├ 其中 `delta`（真正的文字增量） | 0.71 MiB = 1.4% |
+| └ 其余：每行的「信封」（固定带的定位字段：`seq` / `runId` / `ts` / `turn` / `event.type` 等） | 17.34 MiB = **34.3%** |
+
+其他大头（占总量）：`message_start` + `message_end` 9.5%、`turn_end` 5.2%、
+`agent_end` 5.1%、`tool_execution_end` 3.9%。
+（`turn_end.message` / `agent_end.messages` 也是同一份消息的整份副本——本次先不裁，见 §4。）
+
+### 1.1 ⚠️ C21 的前提要改：`.message` 不是「累积全文」，是 151 字节的空占位
+
+- 需求池原文说「每条 `message_update` 都带完整的累积消息对象（不是只带增量）」。
+- 实读 `lib/agent/index.ts:144`：`streamingMessage = createAssistantMessage([text("")])`；
+  之后 `onDelta` 只是 `emit({ type: "message_update", message: streamingMessage, delta })`
+  （:153-155），`onReasoningDelta` 同理（:159-166）——**这个对象从创建到结束都是空文本，
+  没有任何地方往它里面写**。
+- 全量实测佐证：130,682 条更新事件的 `.message` 序列化后**每一条都是 151 字节**
+  （min = avg = max = 151），文本非空的有 **0 条**。
+- 结论：字段仍然白占 **39.9%** 的磁盘（真正的内容在 `delta` 里），所以「瘦身」该做；
+  但**不是**「存全文太浪费」，而是「存了一个谁都不读、内容恒为空的对象」。
+
+### 1.2 谁在消费这些事件（决定能不能裁）
+
+- 轨迹折叠 `app/lib/trace-steps/index.ts`：`message_update` 只取 `event.delta`（:169-171）；
+  `message_start` / `message_end` 才读 `.message`（:241 / :306-307 / :324）。
+  `reasoning_update` 没有分支，落进 default 被忽略（:196-198）——**思考内容现在不进轨迹视图**。
+- 聊天流式折叠 `app/lib/run-fold/index.ts:161-173`：两种 update 也只取 `delta` / `contentIndex`。
+- 全仓 grep `message_update`：**没有任何消费者读 `event.message`**。
+- 旧版 `app/lib/trace-fold.ts`（v1，页面已不接）：`message_update` 只用 `event.delta.length`（:53-54）。
+- SSE 推送（给浏览器的实时流）也原样带这个 `message`（`app/api/chat/_pipeline/index.ts:188-192`）
+  ——同一份无用字段也上了线。
+
+### 1.3 空间账算下来
+
+- **只裁更新事件的 `.message`**：全部轨迹 50.57 → 30.38 MiB（**−39.9%**，按「删掉字段后整行少多少字节」实测），
+  信息零损失（它本来就是空文本）。
+- ⚠️ 规则写作「更新事件一律不落 `message`」而不是「它恒为空」：`lib/agent/index.ts:289` 的 guardrail
+  （超过最大轮次的兜底提示）会走 `emitMessageLifecycle` 发一条 `message_update`，那条的 `.message`
+  是整份消息、`delta` 是整段文本——裁 message 仍然不丢字（delta 还在）。
+- 压缩（gzip 实测，仅作量级参考）：下面那个 4.87 MiB 的 6-run 会话压到 **0.26 MiB**（约 19 倍）。
+- **合并流式增量**（候选，本次不做）：把几百条 delta 合成一条，连约 17.3 MiB 的「信封」也能省掉大半；
+  代价是丢失「每一小段到达的精确时间」。
+
+### 1.4 一个代表会话：`s_2026-11-20T02-37-39-013Z_d21nug`
+
+- 6 个 run 文件 / **4.87 MiB** / **14,540 条 entry**（池子行原记 14,552 条 = 14,540 条 entry +
+  6 个文件各 2 条首尾元信息行，口径一致）；按 `foldTrace` 口径**实测 62 条记录 / 22 轮 / 1 个错误**。
+- 其中 `reasoning_update` 整行 2.06 MiB、`message_update` 整行 2.12 MiB。
+- 服务端折叠结果（`TraceFold`）序列化后实测 **130,311 B = 0.12 MiB**（是保留全文的记录，不是截断的预览）；
+  原先按正文字段粗算的 0.17 MiB 是量级参考。`foldTrace` 6.8 ms、`JSON.stringify` 0.6 ms（Node 下）。
+- 现在的打开方式 `app/lib/use-traces.ts:60-75`：先 1 次列表 → 再**按顺序逐个 await** 6 个 run 的详情
+  （`app/api/traces/[runId]/route.ts:64-69` 返回整份 `entries`）——这就是「N+1 请求」：
+  1 次列表 + 对每个 run 各 1 次详情请求，且串行等。
+- run 进行中每 2 秒**把上面整套重做一遍**（`use-traces.ts:88-90`；`page.tsx:256-259` 的 `live: loading`）。
+- 每次详情请求，服务端还要对会话里所有 trace 文件各读一遍首尾行来按 runId 找人（`[runId]/route.ts:50-56`）。
+- 客户端拿到后 `foldTrace` 同步折 14,540 条；视图 `map` 的是折叠后的 ~62 条记录
+  （`trace-viewer/index.tsx:57-58`）——**渲染不是瓶颈**，瓶颈在取数、传输、解析。
+
+## 2. 候选方向（预研产出，**未定案**）
+
+### C21 写侧
+
+- **W-A（推荐先做）**：写入前把 `message_update` / `reasoning_update` 的 `.message` 去掉
+  （只留 `delta` 等）。实测 −37.2% 且零信息损失；旧文件仍能读（折叠只认 delta）。
+  `AgentEvent` 协议类型不改（只在存储边界裁剪）。同一裁剪函数可选地用于 SSE 推送（客户端只认 delta）。
+- **W-B（二期候选）**：把连续 delta 合并成批再落盘，进一步省信封；会丢逐段精确时间，要定格式。
+- **W-C（不推荐现在做）**：整文件压缩。省得最多，但黑匣子不再能直接打开看；
+  「只读首末两行拿元信息」（`readTraceMeta`）、追加写都要改。
+
+### C96 读侧
+
+- **R-A（推荐）**：**把折叠搬到服务端**——接口直接返回 `TraceFold`（记录 + 大纲）与 run 元信息。
+  代表会话从 4.87 MiB 原始事件 → ≈0.2 MiB 记录；浏览器不再解析 14,540 条 entry，也不在浏览器折叠。
+  界面形态不变（`TraceViewer` 的输入本来就是 fold + runs）。
+- **R-B（最小修）**：保留现有接口，只把逐个 await 改成并行、live 时只轮询「还在跑的那一个 run」、
+  文件大小没变的 run 不再重取。治标不治本（首次打开仍要传几 MB）。
+- **R-C（可选）**：服务端按文件大小 / mtime（文件修改时间）缓存每个 run 的折叠结果，只重折变化的那一个。
+
+### 推荐组合（2026-12-18 用户已拍板：按推荐）
+
+**C21 做 W-A + C96 做 R-A（含 R-B 的并行 / 增量轮询部分）**；W-B / W-C / R-C 先不做。
+理由：W-A + R-A 合起来，把「写」和「读」都从原始事件流换成「只留需要的」——
+写侧少存 37%，读侧传输少一个数量级以上（4.87 → ≈0.2 MiB），
+且都不改界面、不碰红线 `lib/agent/index.ts`。
+
+## 3. 待用户拍板
+
+1. C21 是否按 **W-A 先行**（只裁更新事件的空 `.message`）？还是想把 W-B 合并增量 / W-C 压缩一起做？
+2. C96 是否按 **R-A 服务端折叠**做？还是只做 R-B 的最小修（并行 + 只轮询在跑的 run）？
+3. `reasoning_update`（思考内容）现在**既不显示在轨迹里**，下载时还占约四成
+   （代表会话 2.06 / 4.87 MiB）：本次是「继续不显示、服务端折叠时也不传」，
+   还是「顺手让检查器能看思考」？（后者是新功能，建议单独入池 / 另计）
+4. 两项各开一条分支（`feat/c21-…` / `feat/c96-…`）？——按 AGENTS.md「一个功能一条分支」，
+   一批里两个功能 = 两条分支。
+
+## 4. 还没查清 / 风险（定案前要定）
+
+- 服务端折叠后的 payload（接口返回的数据）大小只是**粗算**（按 foldTrace 用到的正文字段求和），
+  精确值要跑真实 `foldTrace` 序列化后量。
+- `turn_end.message` / `agent_end.messages`（合计约 5.2 MiB）是否也在写侧裁掉：
+  `foldTrace` 不拿它们做记录，但黑匣子保真度、将来重放可能用到 → **本次先不裁**，只留作候选。
+- `message_start` / `message_end` 的 `.message` 是视图要用的（用户文本 / token / 非流式整条），**不能裁**。
+- 旧 trace 文件（格式不变，仍带 `.message`）与新文件（无 update.message）要都能读；
+  单测要覆盖两种输入折出同样记录。
+- 服务端每次轮询都重读 4.87 MiB 文件并 `JSON.parse`（现在也这样，不新增成本；W-A 后文件更小）；
+  是否加 R-C 缓存待定。
+- 验收口径要按真实会话量（如 d21nug：约 62 条记录、6 run）：目前是**粗算**，定案时再固化成可测数字。
+- 客户端 hook 的取数接口会变（`use-traces`、`services/chat`），要同步改其测试（如已有）。
+- 红线：不碰 `lib/agent/index.ts`。C21 的裁剪在 `lib/trace` 的写入边界（轨迹是外部消费者）。
+
+2026-12-18 用户回复「按照你推荐的」⇒ 1 = W-A、2 = R-A（含增量轮询）、3 = 继续不显示思考、
+4 = 两条分支。详细设计与验收见 §6。
+
+## 5. 复核订正（2026-12-18）
+
+> 工作区里出现过一份 `doc/plan/c21-c96-preresearch-r2.md`（另一位 AI 写的第二轮分析）。
+> 已逐条核对：合理的并进本文件，不合理的丢掉（原文件已删除，不进仓库）。
+
+**采纳（已独立复跑验证）**
+
+- 删 `.message` 省的是「删掉字段后整行少多少字节」：含 `"message":` 键名与逗号 = 每条 162 B；
+  全量 130,682 条 → **20.19 MiB**；全部轨迹 **50.57 → 30.38 MiB（−39.9%）**；代表会话 **4.87 → 2.66 MiB（−45.4%）**。
+  原写 18.82 MiB / −37.2% 只算了「值」本身（151 B），已订正（§1 表 / §1.1 / §1.3）。
+- 服务端折叠结果（代表会话）= **130,311 B = 0.12 MiB**；**62 条记录 / 22 轮 / 1 个错误**；
+  `foldTrace` 在 Node 下可直接跑（纯函数，不碰浏览器 API）。
+- `delta` 全量非空（130,682 条里空 delta 0 条）。
+- 施工约束：裁剪**必须产出新对象**，不能就地 `delete event.message`——
+  `app/api/chat/_pipeline/index.ts:188-190` 里 `recorder.record(event)` 后紧接 `send({ type:"event", event })`，
+  是同一个对象；就地删会静默改掉 SSE 与引擎拿到的事件。
+- `recorder.entries` 在仓内只被读 `.length`（`app/api/chat/route.ts:206`）。
+
+**不采纳 / 已纠正**
+
+- r2 把 `emitMessageLifecycle` 叫「非流式路径」是**错的**：它只在
+  `lib/agent/index.ts:278`（toolResult 不是 assistant ⇒ 不发 `message_update`）与 `:289`（超最大轮次的
+  guardrail ⇒ 会发一条 `message_update`，`.message` 是整份消息）被调用。
+  「旧需求池那句话的出处是它」是猜测，**不写成依据**。
+  但它的施工结论成立：规则写成「更新事件一律不落 `message`」，不是「它恒为空」。
+- r2 里未复测的细项（各步耗时、会话 run 数分布）只作量级参考，不写进验收数。
+
+## 6. 定案（2026-12-18）：详细设计与验收
+
+### 6.1 C21 详细设计（W-A）
+
+**目标**：更新事件落盘时不存 `message`；磁盘约 −40%；信息不丢；旧文件照读。
+
+**改哪里**（只动 `lib/trace/index.ts` + 测试；**不碰 `lib/agent/index.ts`**）：
+
+- 新增 `TraceEvent`（落盘后的事件形状）：`message_update` / `reasoning_update` 不含 `message`，
+  其余事件与 `AgentEvent` 完全一致。`TraceEntry.event` 由 `AgentEvent` 改为 `TraceEvent`
+  ——让类型说的是文件里真实的样子；`lib/index.ts` 的门面补导出 `TraceEvent`（type）。
+- `TraceRecorder.record(event)` 先过纯函数 `toStoredEvent(event)`：
+  - 对 `message_update` / `reasoning_update`：解构掉 `message`，其余字段
+    （`delta`、`reasoning_update.contentIndex`）原样保留，**返回新对象**；
+  - 其余事件原样返回（`message_start` / `message_end` 的 `.message` 是视图要用的，不能裁）；
+  - 内存 `entries` 也存这个形状。
+- 不裁：`turn_end.message` / `agent_end.messages`；不改：`AgentEvent` 协议、引擎、SSE 推送。
+- 读侧 `readTrace` 不变：老文件多出的 `message` 自然被忽略，折叠只读 `delta`。
+
+**测试**（`lib/trace/index.test.ts` + `app/lib/trace-steps/index.test.ts`）：
+
+1. 记录 `message_update` / `reasoning_update` 后，落盘行的 `event` 没有 `message` 键，
+   `delta`（以及 `contentIndex`）保留；`message_start` / `message_end` 的 `.message` 还在。
+2. `record()` 之后调用方传入的 `event` 仍有 `.message`（没被就地改）。
+3. 旧格式（带 message）与新格式（不带）的文件都能 `readTrace`；同一串事件两种输入 `foldTrace` 输出一致。
+
+**验收**：
+
+1. 上述测试通过；`tsc --noEmit`、相关 vitest、lint 通过；`check-plan`、`check-icons`、`check-motion` 通过。
+2. 写一条更新事件后，文件该行 `event` 只有 `type` / `delta`（reasoning 还有 `contentIndex`），无 `message`。
+3. `git diff --name-only` 不含 `lib/agent/index.ts`；旧格式文件照读。
+4. 量化：对现存 78 个轨迹文件按同一规则裁剪，50.57 → 30.38 MiB（−39.9%）；代表会话 4.87 → 2.66 MiB（−45.4%）。
+5. 明确不做：W-B 合并增量、W-C 压缩、裁 `turn_end`/`agent_end`、SSE 裁剪。
+
+### 6.2 C96 详细设计（R-A + 服务端增量）
+
+**目标**：轨迹 tab 只收「折叠结果」，不再拿原始事件；打开与轮询都只发一个请求。
+
+**改哪里**：
+
+1. `app/lib/trace-steps/index.ts` 新增纯函数 `mergeFolds(folds: TraceFold[]): TraceFold`：
+   按传入的 runIndex 顺序合并 records / outline.turns / outline.errors，`steps = records.length`。
+   依据：`foldTrace` 每个 run 的状态（turn / model / openTools 等）都会重置，
+   所以「先按 run 拆开折、再拼」与「一次折全部」等价 —— 用测试钉住。
+2. 新增服务端模块 `app/api/traces/_lib/session-view/index.ts`：
+   - `loadTraceView(sessionDir)` → `{ runs: TraceMeta[]; fold: TraceFold }`：
+     `listTraceFiles` → `readTraceMeta`（跳过 undefined、保序）→ 每个有效 run
+     `foldTrace([{ runIndex, entries }])` → `mergeFolds`。
+   - **按 run 的折叠缓存**（进程内，最多 8 个会话目录）：key = 文件路径；命中条件 = `bytes` 与 `runIndex`
+     都没变 → 不再 `readTrace` / parse / fold。文件变了才重读那一个 run；已结束的 run 大小不变 ⇒ 永不重读。
+   - `clearTraceViewCache()` 只给测试清场。
+3. 改 `app/api/traces/route.ts`：`GET /api/traces?sessionId=` 返回 `{ sessionId, runs, fold }`（一次给全）；
+   `readTrace` / `foldTrace` 收进 session-view。
+4. 删掉 `app/api/traces/[runId]/route.ts`（原来的原始 entries 详情接口）；`app/services/chat` 的
+   `fetchTraceRun` / `TraceRunResult` 一并删；`fetchTraceRuns` → `fetchTraceView`，返回
+   `TraceViewResult = { sessionId, runs, fold }`（`TraceFold` 用 `import type`，不拖运行时）。
+5. 改 `app/lib/use-traces.ts`：一次 `fetchTraceView` 得 runs + fold；不再逐个 await 各 run、不再在浏览器折叠。
+   live：上一次请求**完成后**才排下一个 2s 定时器（轮询单飞、不重叠）；cleanup 清定时器 + abort；
+   `live` 变化（run 开始 / 结束）重跑一次。对外 `TraceViewer` 不改。
+6. 不改：`TraceViewer` / 检查器 / 泳道 / 大纲形态；`foldTrace` 语义；`readTrace`；`lib/agent/index.ts`。
+
+**验收**：
+
+1. `tsc --noEmit`、相关 vitest、lint、`check-plan`、`check-icons`、`check-motion` 通过。
+2. `mergeFolds` 测试：多 run + 同 run 多条记录/错误 → `mergeFolds(runs.map(r => foldTrace([r])))` 与
+   `foldTrace(runs)` 深等。
+3. `loadTraceView` 模块测试：空目录/不存在 → `{ runs: [], fold: empty }`；两个 run 按 runIndex 排序、
+   id 仍是 `${runIndex}:${seq}`、大纲按 run 拼接；同一目录再取不变 → 复用缓存（记录对象引用不变）；
+   向其中一个 run 追加条目后 → 只有那个 run 重折（另一个 run 的记录对象引用不变），新记录出现。
+4. 真实数据（d21nug）→ 62 条记录 / 22 轮 / 1 个错误；返回的 fold JSON 约 0.12 MiB（加 runs 元信息略多），
+   远小于原来 4.87 MiB 的原始 entries。
+5. 行为：打开轨迹 tab 只发 1 个 `GET /api/traces?sessionId=`；run 进行中每 2s 只重发这个请求，
+   服务端只重折字节数变了的 run；结束后不再轮询；不再请求 `/api/traces/<runId>`。
+6. 明确不做：R-B 单独最小修、W-B / W-C、`reasoning_update` 展示、虚拟滚动、跨会话；
+   不裁 `message_start` / `message_end` / `turn_end` / `agent_end`。
+
+### 6.3 实施记录（2026-12-18）
+
+**当前 git 状态（未提交、未合并、未 push）**
+
+- `feat/c21-trace-slim` 已从 main 建好（指向 main 起点）；C21 改完后展示给用户，
+  用户选「不用提交，继续做 C96」⇒ C21 没 commit。
+- 之后又从 main 建 `feat/c96-trace-tab-fast` 并在此分支做完 C96 —— 所以**当前工作区
+  （feat/c96-trace-tab-fast）同时含 C21 + C96 + 文档的未提交改动**；提交时要按文件归属拆回两条分支
+  （注意 `app/lib/trace-steps/index.test.ts` 里 C21 与 C96 各加了一段测试）。
+- 未提交前不写 commit hash；合并 / push 等用户明确说。
+
+**C21（W-A）改了什么**
+
+- `lib/trace/index.ts`：新增 `TraceEvent`（落盘事件形状：两种 update 不含 `message`）；
+  `TraceEntry.event` 由 `AgentEvent` 改为 `TraceEvent`；新增纯函数 `toStoredEvent(event)`
+  （只对 `message_update` / `reasoning_update` 解构掉 `message`、返回新对象）；
+  `TraceRecorder.record()` 的 `event` 走它 —— 内存 `entries` 与落盘文件都是这个形状。
+- `lib/index.ts`：门面补导出 `TraceEvent` 类型。
+- 测试：`lib/trace/index.test.ts` 新增 3 条（落盘无 message / 不就地改调用方 event / 旧格式文件照读）；
+  `app/lib/trace-steps/index.test.ts` 新增 1 条（带与不带 message 折出同样记录）。
+- `git diff --name-only` 不含 `lib/agent/index.ts`。
+
+**C96（R-A）改了什么**
+
+- `app/lib/trace-steps/index.ts`：新增 `mergeFolds()`（按传入顺序合并 records / turns / errors；
+  `steps = records.length`）。
+- 新增 `app/api/traces/_lib/session-view/index.ts`：`loadTraceView(sessionDir)` → `{ runs, fold }`；
+  按文件缓存每个 run 的 `TraceFold`（命中 = `bytes` 与 `runIndex` 都没变），最多 8 个会话目录；
+  `clearTraceViewCache()` 只给测试。
+- `app/api/traces/route.ts`：`GET /api/traces?sessionId=` 一次返回 `{ sessionId, runs, fold }`；
+  会话不存在 → 空 runs + 空 fold。
+- 删 `app/api/traces/[runId]/route.ts`；`app/services/chat` 删 `fetchTraceRun` / `TraceRunResult`，
+  `fetchTraceRuns` → `fetchTraceView`，返回 `TraceViewResult`。
+- `app/lib/use-traces.ts`：单次 `fetchTraceView` 后 `setRuns` / `setFold`；不再逐个 await 各 run、
+  不再在浏览器 `foldTrace`；轮询改成「本次请求结束后才排下一个 2s」的单飞定时器；
+  cleanup abort + clearTimeout。
+- 测试：`app/lib/trace-steps/index.test.ts` 新增 `mergeFolds` 2 条；
+  新增 `app/api/traces/_lib/session-view/index.test.ts` 3 条（空目录 / 两 run 排序与会话级坐标 /
+  缓存复用 + 只重折变化的 run）。
+
+**实测（真数据 + 全量闸门）**
+
+- 临时 vitest 冒烟（跑完已删）`loadTraceView(d21nug)`：`runs=6 / records=62 / turns=22 / errors=1`，
+  与 `foldTrace(readTrace 各文件全部)` 深等。
+- 原始 entries 字节 **5,103,766 B（4.87 MiB）** → 接口 JSON（runs + fold）**131,536 B（0.125 MiB）**，
+  其中 fold 本身 130,311 B ⇒ 约 **38.8 倍**；冷读 45.9 ms、缓存命中 3.3 ms（`loadTraceView` 两次）。
+- `tsc --noEmit` ✅；全量 vitest **1540 passed / 2 skipped**（109 files passed, 1 skipped）✅；
+  全量 ESLint ✅；全量 Prettier check ✅；`next build` ✅（只有 2 条既有 Turbopack 警告）；
+  `check-plan` / `check-icons` / `check-motion` ✅。
+
+**逐条终态 —— C21（对应 §6.1 验收）**
+
+1. ✅ 完成 — 新增 4 条测试通过；tsc / vitest / lint 全绿。
+2. ✅ 完成 — 落盘行 `event` 只有 `type` + `delta`（reasoning 还有 `contentIndex`），无 `message`。
+3. ✅ 完成 — `lib/agent/index.ts` 无 diff；旧格式文件 `readTrace` 用例通过。
+4. ✅ 实测 — 删 `.message` 全量 50.57 → 30.38 MiB（−39.9%）；代表会话 4.87 → 2.66 MiB（−45.4%）。
+5. ✅ 按范围未做 — W-B 合并增量、W-C 压缩、裁 `turn_end`/`agent_end`、SSE 裁剪。
+
+**逐条终态 —— C96（对应 §6.2 验收）**
+
+1. ✅ 完成 — tsc / 全量 vitest（1540 passed, 2 skipped）/ 全量 ESLint / Prettier / next build /
+   check-plan / check-icons / check-motion 均通过。
+2. ✅ 完成 — `mergeFolds` 与 `foldTrace` 的多 run 深等测试通过。
+3. ✅ 完成 — `loadTraceView` 3 条模块测试通过：空目录；排序与会话级坐标；缓存对象引用复用、
+   只重折追加了条目的 run。
+4. ✅ 完成 — d21nug：62 条记录 / 22 轮 / 1 个错误；payload 131,536 B vs 原始 5,103,766 B。
+5. ✅ 完成（模块测试口径）— `use-traces` 只调 `fetchTraceView`（单个 `GET /api/traces?sessionId=`）；
+   `[runId]` 路由与 `fetchTraceRun` 已删；轮询是单飞定时器。
+   ⚠️ 「服务端只重折变化的 run」由 `loadTraceView` 模块测试（未变 run 的记录对象引用不变）证明；
+   ⚠️ **没有在真机浏览器里量首屏耗时**（本轮未起 dev server、未截图），真机手感待用户看。
+6. ✅ 按范围未做 — R-B 单独最小修、W-B / W-C、`reasoning_update` 展示、虚拟滚动、跨会话；
+   不裁 `message_start` / `message_end` / `turn_end` / `agent_end`。
