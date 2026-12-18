@@ -276,7 +276,7 @@ function reportInFlight(pool) {
   if (doing.length === 0) {
     console.log(
       "当前没有在做的东西 —— 开工：从 7.3.2–7.3.5 挑一行**两格齐**的（依据 · 详细设计·验收 不是 —）" +
-        " → 把它**搬到 `7.3.1 当前在做`** → 拉分支 `feat/<池子ID>-<短语>`（`AGENTS.md` 9.5）",
+        " → 一批工作从 `main` 拉一条分支 `feat/<短语>`（一批可含一个或多个 plan）→ 把行**搬到 `7.3.1 当前在做`**（`AGENTS.md` 9.5）",
     );
     return;
   }
