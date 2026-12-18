@@ -13,9 +13,10 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AssistantMessage } from "../types";
 import { TraceRecorder, readTrace, readTraceMeta } from "./index";
 
 /** 轨迹文件名：与 `lib/session/paths` 的 tracePath 同一个约定 */
@@ -115,6 +116,119 @@ describe("TraceRecorder 落盘", () => {
       "turn_start",
       "turn_start",
     ]);
+  });
+});
+
+// ============================================================
+
+function assistant(text: string): AssistantMessage {
+  return {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    stopReason: "stop",
+    usage: { input: 0, output: 0, totalTokens: 1 },
+    timestamp: 1,
+  };
+}
+
+describe("C21：更新事件落盘不带 message", () => {
+  it("message_update / reasoning_update 落盘后没有 message 键，delta 与 contentIndex 保留；message_end 的消息照旧", async () => {
+    const dir = makeDir();
+    const recorder = TraceRecorder.create(dir, "deepseek-chat", "s_demo");
+    await recorder.init();
+    recorder.record({
+      type: "message_update",
+      message: assistant("你"),
+      delta: "你",
+    });
+    recorder.record({
+      type: "reasoning_update",
+      message: assistant("想"),
+      contentIndex: 0,
+      delta: "想",
+    });
+    recorder.record({ type: "message_end", message: assistant("你好") });
+    await recorder.end();
+
+    const files = await readdir(dir);
+    const raw = await readFile(join(dir, files[0]), "utf8");
+    const lines = raw
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { event?: Record<string, unknown> });
+    const updates = lines.filter(
+      (line) =>
+        line.event?.type === "message_update" ||
+        line.event?.type === "reasoning_update",
+    );
+
+    expect(updates).toHaveLength(2);
+    expect(updates[0].event).toEqual({ type: "message_update", delta: "你" });
+    expect("message" in (updates[0].event ?? {})).toBe(false);
+    expect(updates[1].event).toEqual({
+      type: "reasoning_update",
+      contentIndex: 0,
+      delta: "想",
+    });
+    expect("message" in (updates[1].event ?? {})).toBe(false);
+
+    const end = lines.find((line) => line.event?.type === "message_end");
+    expect(end?.event?.message).toMatchObject({
+      role: "assistant",
+      content: [{ type: "text", text: "你好" }],
+    });
+  });
+
+  it("record() 不改调用方传入的 event（同一个对象会被接着拿去 SSE 推送）", async () => {
+    const dir = makeDir();
+    const recorder = TraceRecorder.create(dir, "m", "s_demo");
+    await recorder.init();
+    const textUpdate = {
+      type: "message_update" as const,
+      message: assistant("你"),
+      delta: "你",
+    };
+    const reasoningUpdate = {
+      type: "reasoning_update" as const,
+      message: assistant("想"),
+      contentIndex: 0,
+      delta: "想",
+    };
+    recorder.record(textUpdate);
+    recorder.record(reasoningUpdate);
+    await recorder.end();
+
+    expect(textUpdate.message.content).toEqual([{ type: "text", text: "你" }]);
+    expect(reasoningUpdate.message.content).toEqual([
+      { type: "text", text: "想" },
+    ]);
+    // 内存 entries 存的是同一种落盘形状
+    expect("message" in recorder.entries[0].event).toBe(false);
+    expect("message" in recorder.entries[1].event).toBe(false);
+  });
+
+  it("旧格式文件（更新事件里还带 message）照常 readTrace，delta 不变", async () => {
+    const dir = makeDir();
+    const oldPath = await writeTraceFile(dir, traceName("run_old"), [
+      startLine("run_old"),
+      JSON.stringify({
+        seq: 1,
+        runId: "run_old",
+        ts: 1_500,
+        event: {
+          type: "message_update",
+          message: assistant("你"),
+          delta: "你",
+        },
+      }),
+      endLine("run_old"),
+    ]);
+    const entries = await readTrace(oldPath);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].event).toMatchObject({
+      type: "message_update",
+      delta: "你",
+    });
   });
 });
 

@@ -226,6 +226,24 @@ describe("foldTrace：用户与模型记录", () => {
   });
 });
 
+describe("C21：更新事件带不带 message 折出同样的记录", () => {
+  it("message_update / reasoning_update 没有 message 字段时结果不变", () => {
+    const withMessage = oneTurn();
+    const withoutMessage: TraceEntry[] = withMessage.map((item) =>
+      item.event.type === "message_update"
+        ? {
+            ...item,
+            event: { type: "message_update" as const, delta: item.event.delta },
+          }
+        : item,
+    );
+
+    expect(foldTrace([run(0, withoutMessage)])).toEqual(
+      foldTrace([run(0, withMessage)]),
+    );
+  });
+});
+
 describe("foldTrace：工具配对", () => {
   it("用 toolCallId 把 end 配回 start，填出参与耗时", () => {
     const { records } = foldTrace([
