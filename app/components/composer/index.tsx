@@ -24,6 +24,7 @@ import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
 import { TriggerMenu } from "../trigger-menu";
 import { ContextMeter } from "../context-meter";
+import { ConnectionNotice, type ConnectionState } from "../connection-notice";
 import { StopIcon, ArrowUpIcon, FolderIcon } from "../ui/icons";
 import { SkillChip } from "../skill-chip";
 import { formatTokens } from "@/app/lib/format";
@@ -47,6 +48,15 @@ import type { SessionStats } from "@/lib/types";
  */
 const COMPOSER_PLACEHOLDER = "描述你想要构建的内容，/ 调用指令，@ 引用文件";
 
+function readoutText(
+  stats: SessionStats,
+  readouts: { pending: boolean; error: string },
+): string {
+  if (readouts.pending) return "读数加载中…";
+  if (readouts.error) return "读数暂不可用";
+  return `${stats.turns} 轮 · ${stats.tools} 工具 · ${formatTokens(stats.tokens)} token`;
+}
+
 /** 发送 / 停止钮的真实弹簧参数（原型同款：按下 0.9、松手带一点回弹） */
 const PRESS_SPRING = { response: 0.3, damping: 0.6 };
 
@@ -61,6 +71,11 @@ type ComposerProps = {
   stats: SessionStats;
   /** 上下文占用（圆环；无数据时不渲染） */
   contextPressure: ContextPressure | undefined;
+  /** 读数占位 + 断流重连提示（都挂在输入框上） */
+  ui: {
+    readouts: { pending: boolean; error: string };
+    connection: ConnectionState;
+  };
   /** 这一轮的缓存命中读数（C68）：圆环面板里的三行。缺席 = provider 没报 */
   cacheStats: CacheStats | undefined;
   /** 空会话：卡片内顶部那行工作空间名 + 换一句 placeholder */
@@ -79,6 +94,7 @@ export function Composer({
   run,
   stats,
   contextPressure,
+  ui,
   cacheStats,
   empty,
   state,
@@ -104,83 +120,92 @@ export function Composer({
     : styles.console;
 
   return (
-    <form
-      className={formClass}
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <div className={styles.consoleFrame}>
-        {/* 空会话：工作空间落在卡片内部的顶部左侧 —— 纯文本（位置先占住；
+    <>
+      <ConnectionNotice state={ui.connection} />
+      <form
+        className={formClass}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <div className={styles.consoleFrame}>
+          {/* 空会话：工作空间落在卡片内部的顶部左侧 —— 纯文本（位置先占住；
             以后要能切换，把它换成 button + 菜单，排版不用动） */}
-        {workspaceRow(empty)}
-        {/* C13 命令补全面板：贴输入框上方浮起；键盘导航在 textarea
+          {workspaceRow(empty)}
+          {/* C13 命令补全面板：贴输入框上方浮起；键盘导航在 textarea
             onKeyDown 处理（焦点始终在输入框，只移高亮项）。
             display:contents —— 包裹 div 不生成盒模型，不占 consoleFrame
             grid 的子项位（否则 popup 会把两列布局撑成两行），
             popup 的 absolute 定位祖先仍是 consoleFrame。 */}
-        {panel.open && (
-          <div ref={menuRef} className={styles.commandLayer}>
-            <TriggerMenu
-              groups={panel.groups}
-              activeIndex={panel.activeIndex}
-              onActiveChange={panel.setActiveIndex}
-              onPick={panel.pick}
-              loading={panel.loading}
-              emptyText={panel.emptyText}
-            />
-          </div>
-        )}
-        {/* C8 T6 · R4-1：行首挂着一个技能 → 框内上沿一个可点的标签。
+          {panel.open && (
+            <div ref={menuRef} className={styles.commandLayer}>
+              <TriggerMenu
+                groups={panel.groups}
+                activeIndex={panel.activeIndex}
+                onActiveChange={panel.setActiveIndex}
+                onPick={panel.pick}
+                loading={panel.loading}
+                emptyText={panel.emptyText}
+              />
+            </div>
+          )}
+          {/* C8 T6 · R4-1：行首挂着一个技能 → 框内上沿一个可点的标签。
             放在 textarea **之前**：consoleFrame 是两列 grid，它 grid-column
             1/-1、自然落在第一行，textarea 与右侧按钮仍在第二行 */}
-        {armedSkill && (
-          <SkillChip name={armedSkill.name} onClear={clearArmedSkill} />
-        )}
-        <textarea
-          className={styles.consoleInput}
-          ref={inputRef}
-          rows={1}
-          value={input}
-          onChange={(event) =>
-            handleInputChange(event.target.value, event.target.selectionStart)
-          }
-          onClick={(event) =>
-            handleCursorMove(event.currentTarget.selectionStart)
-          }
-          onKeyUp={(event) =>
-            handleCursorMove(event.currentTarget.selectionStart)
-          }
-          onSelect={(event) =>
-            handleCursorMove(event.currentTarget.selectionStart)
-          }
-          onKeyDown={handleKeyDown}
-          onBlur={handleBlur}
-          placeholder={COMPOSER_PLACEHOLDER}
-          disabled={state.disabled}
-          autoFocus
-        />
-        {/* 工具栏（三层里的第三层）：左 = 这次 run 用什么信任档，
+          {armedSkill && (
+            <SkillChip name={armedSkill.name} onClear={clearArmedSkill} />
+          )}
+          <textarea
+            className={styles.consoleInput}
+            ref={inputRef}
+            rows={1}
+            value={input}
+            onChange={(event) =>
+              handleInputChange(event.target.value, event.target.selectionStart)
+            }
+            onClick={(event) =>
+              handleCursorMove(event.currentTarget.selectionStart)
+            }
+            onKeyUp={(event) =>
+              handleCursorMove(event.currentTarget.selectionStart)
+            }
+            onSelect={(event) =>
+              handleCursorMove(event.currentTarget.selectionStart)
+            }
+            onKeyDown={handleKeyDown}
+            onBlur={handleBlur}
+            placeholder={COMPOSER_PLACEHOLDER}
+            disabled={state.disabled}
+            autoFocus
+          />
+          {/* 工具栏（三层里的第三层）：左 = 这次 run 用什么信任档，
             右 = 占位圆环 + 发送/停止。整行横跨卡片（grid-column 1/-1）。 */}
-        <div className={styles.consoleActions}>
-          <ApprovalModeMenu mode={approval.mode} onChange={approval.onChange} />
-          <div className={styles.consoleActionsRight}>
-            <ContextMeter pressure={contextPressure} cacheStats={cacheStats} />
-            <SubmitButton run={run} input={input} />
+          <div className={styles.consoleActions}>
+            <ApprovalModeMenu
+              mode={approval.mode}
+              onChange={approval.onChange}
+            />
+            <div className={styles.consoleActionsRight}>
+              <ContextMeter
+                pressure={contextPressure}
+                cacheStats={cacheStats}
+                pending={ui.readouts.pending}
+              />
+              <SubmitButton run={run} input={input} />
+            </div>
           </div>
         </div>
-      </div>
-      {/* 输入台底栏（A3，参考 DSH）：左 = 会话级读数，右 = 操作提示。
+        {/* 输入台底栏（A3，参考 DSH）：左 = 会话级读数，右 = 操作提示。
           读数原本长在 <TraceRail> 底部，轨迹栏下线后搬到这里——
           这样"会话跑了多少"在任何 tab 下都看得见。 */}
-      <div className={styles.statusBar}>
-        <span className={styles.statusStats}>
-          {stats.turns} 轮 · {stats.tools} 工具 · {formatTokens(stats.tokens)}{" "}
-          token
-        </span>
-      </div>
-    </form>
+        <div className={styles.statusBar}>
+          <span className={styles.statusStats}>
+            {readoutText(stats, ui.readouts)}
+          </span>
+        </div>
+      </form>
+    </>
   );
 }
 

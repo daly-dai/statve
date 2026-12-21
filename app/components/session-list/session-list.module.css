@@ -37,6 +37,42 @@
   text-transform: uppercase;
 }
 
+/* 会话操作被服务端拒绝（409：还有 run 在跑）时的就地提示；不弹窗、不遮列表 */
+.actionError {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 10px 6px 14px;
+  padding: 7px 8px 7px 10px;
+  border-left: 2px solid var(--pen-error);
+  border-radius: 0 var(--r) var(--r) 0;
+  background: var(--plate);
+  color: var(--ink-mid);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.actionError > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.actionErrorClose {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--ink-faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.actionErrorClose:hover {
+  color: var(--ink);
+}
+
 /* 侧栏头部的 ＋：新增**工作空间**（不是新增会话 —— 新增会话在每组组头） */
 .sidebarAdd {
   margin-left: auto;
@@ -206,6 +242,16 @@
 
 .sessionDot[data-dot="error"] {
   background: var(--pen-error);
+}
+
+/* 连接中断（状态未知）：虚线圈，不转、不是黄点红点。当前会话行也显示（例外） */
+.sessionDot[data-dot="offline"] {
+  left: 16px;
+  top: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: 1.5px dashed var(--ink-mid);
 }
 
 @keyframes dot-spin {

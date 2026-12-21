@@ -22,9 +22,10 @@
 // 会话不重拉，直接投影实时流接上（B22 验收场景 5/6）。
 // ============================================================
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useRunStore, useSessionRun } from "./run-store";
 import { cacheStatsOf } from "./cache-stats";
+import { composeHistoryWithDraft } from "./run-compose";
 import type { RunState } from "./run-fold";
 
 // 类型 re-export：approval-dialog / ask-user-card 从这里 import，
@@ -35,6 +36,15 @@ export function useAgentRun(sessionId: string) {
   // 投影当前会话的桶。冷会话（没桶）→ EMPTY_RUN 兜底（页面显示空态），
   // hydrate 完成后自动换成真桶（store 更新 → 本 selector 重新求值）
   const run: RunState = useSessionRun(sessionId);
+  const displayMessages = useMemo(
+    () =>
+      composeHistoryWithDraft({
+        history: run.historyMessages,
+        draft: run.messages,
+        baseMessageCount: run.baseMessageCount,
+      }),
+    [run.historyMessages, run.messages, run.baseMessageCount],
+  );
 
   // store 动作（薄转发，闭包捕获 sessionId——永远作用于当前会话的桶）
   const send = useCallback(
@@ -62,16 +72,45 @@ export function useAgentRun(sessionId: string) {
     (message: string) => useRunStore.getState().setError(sessionId, message),
     [sessionId],
   );
+  const loadOlder = useCallback(
+    () => useRunStore.getState().loadOlder(sessionId),
+    [sessionId],
+  );
+  const retryHistory = useCallback(
+    () => useRunStore.getState().hydrate(sessionId),
+    [sessionId],
+  );
+  const retryConnection = useCallback(
+    () => useRunStore.getState().retryRunConnection(sessionId),
+    [sessionId],
+  );
 
   // 切到冷会话（无桶）→ hydrate 拉历史落桶；有桶（在跑/跑完/已 hydrate）
   // → 跳过。sessionId 变化本身不改本地状态——换桶即换投影（原 resetLocal
   // 的清空由「桶 = EMPTY_RUN」兜底覆盖，不再需要手动清）
   useEffect(() => {
     void useRunStore.getState().hydrateIfMissing(sessionId);
+    void useRunStore.getState().attachRunStream(sessionId);
+    const retryIfInterrupted = (): void => {
+      if (document.visibilityState !== "visible") return;
+      const current = useRunStore.getState().runs[sessionId];
+      if (!current) return;
+      if (current.disconnected || current.reconnectAttempt > 0) {
+        void useRunStore.getState().retryRunConnection(sessionId);
+      }
+    };
+    document.addEventListener("visibilitychange", retryIfInterrupted);
+    window.addEventListener("online", retryIfInterrupted);
+    return () => {
+      document.removeEventListener("visibilitychange", retryIfInterrupted);
+      window.removeEventListener("online", retryIfInterrupted);
+      // C27 / N8：切走就退订并丢草稿（服务端 run 继续，切回来 snapshot 恢复）
+      useRunStore.getState().detachRunStream(sessionId);
+    };
   }, [sessionId]);
 
   return {
-    messages: run.messages,
+    messages: displayMessages,
     observed: run.observed,
     loading: run.loading,
     error: run.error,
@@ -85,7 +124,7 @@ export function useAgentRun(sessionId: string) {
     contextPressure: run.contextPressure,
     // C68：这一轮的缓存命中读数（圆环面板里那三行）。**纯派生，不进 store** ——
     // 它完全由 messages 决定，存一份就会有"两份事实源"的缝隙。
-    cacheStats: cacheStatsOf(run.messages),
+    cacheStats: cacheStatsOf(displayMessages),
     stats: run.stats,
     pendingApproval: run.pendingApproval,
     approve,
@@ -94,6 +133,32 @@ export function useAgentRun(sessionId: string) {
     toolOutputs: run.toolOutputs,
     todos: run.todos,
     stop,
-    compacting: run.compacting,
+    composerDisabled:
+      run.loading || run.historyLoading || run.historyError !== "",
+    chat: {
+      /** 历史分页 + 压缩提示：页面直接 {...chat.history} 传给 TranscriptPane */
+      history: {
+        compacting: run.compacting,
+        olderCursor: run.olderCursor,
+        loadingOlder: run.loadingOlder,
+        olderError: run.olderError,
+        historyLoading: run.historyLoading,
+        historyError: run.historyError,
+        olderLoadedSeq: run.olderLoadedSeq,
+        onLoadOlder: loadOlder,
+        onRetryHistory: retryHistory,
+      },
+      readouts: {
+        pending: run.readoutsPending,
+        error: run.readoutsError,
+      },
+      connection: {
+        reconnecting: run.reconnectAttempt > 0,
+        attempt: run.reconnectAttempt,
+        disconnected: run.disconnected,
+        maxAttempts: 4,
+        onRetry: retryConnection,
+      },
+    },
   };
 }

@@ -14,8 +14,11 @@
 
 import { api } from "@/plugins/http";
 import type { RequestView } from "@/app/lib/request-view";
+import type { RunningSummary } from "@/app/lib/running-poll";
 import type {
   ChatHistoryResult,
+  HistoryPageResult,
+  ReadoutsResult,
   ApproveParams,
   ApproveResult,
   ApprovalMode,
@@ -41,6 +44,59 @@ export function fetchHistory(
   });
 }
 
+/**
+ * GET /api/chat/messages?sessionId=&cursor= —— 历史分页（一次一页）。
+ * 不传 cursor = 尾页；传上一页的 nextCursor = 更早一页。
+ * 文件被重写后服务端返回 409（ApiError.status === 409）→ 调用方回尾页。
+ */
+export function fetchHistoryPage(
+  sessionId: string,
+  opts?: { cursor?: string | null; signal?: AbortSignal },
+): Promise<HistoryPageResult> {
+  const query = new URLSearchParams({ sessionId });
+  if (opts?.cursor) query.set("cursor", opts.cursor);
+  return api(`/api/chat/messages?${query.toString()}`, {
+    signal: opts?.signal,
+  });
+}
+
+/**
+ * GET /api/chat/readouts?sessionId= —— 统计 / 上下文占用 / 任务清单。
+ * 和历史首屏分开取：冷时服务端流式扫全量，客户端先显示占位。
+ */
+export function fetchReadouts(
+  sessionId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<ReadoutsResult> {
+  return api(`/api/chat/readouts?sessionId=${encodeURIComponent(sessionId)}`, {
+    signal: opts?.signal,
+  });
+}
+
+/** GET /api/chat/running —— 活跃会话摘要 + 最近结局（只读 RunHub 内存） */
+export function fetchRunning(opts?: {
+  signal?: AbortSignal;
+}): Promise<RunningSummary> {
+  return api("/api/chat/running", {
+    signal: opts?.signal,
+    cache: "no-store",
+  });
+}
+
+/** GET /api/chat/run/stream?sessionId= —— 打开可重连的 run 流（首帧 snapshot / idle） */
+export function openRunStream(
+  sessionId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<Response> {
+  return fetch(
+    `/api/chat/run/stream?sessionId=${encodeURIComponent(sessionId)}`,
+    {
+      signal: opts?.signal,
+      cache: "no-store",
+    },
+  );
+}
+
 /** DELETE /api/chat?sessionId= —— 清空当前会话消息。
  *  2026-08-26：UI 入口（清空记录）已删——多会话下被「新建/删除」覆盖。
  *  接口保留（与服务端路由一一对应），未来斜杠命令（/clear 等）可复用。 */
@@ -55,16 +111,22 @@ export function approveTool(params: ApproveParams): Promise<ApproveResult> {
   return api("/api/chat/approve", { method: "POST", body: params });
 }
 
-/** GET /api/chat/approval-mode —— 当前审批模式（页面挂载时读） */
-export function getApprovalMode(): Promise<ApprovalModeInfo> {
-  return api("/api/chat/approval-mode");
+/** GET /api/chat/approval-mode?sessionId= —— 该会话的审批模式 */
+export function getApprovalMode(sessionId: string): Promise<ApprovalModeInfo> {
+  return api(
+    `/api/chat/approval-mode?sessionId=${encodeURIComponent(sessionId)}`,
+  );
 }
 
-/** POST /api/chat/approval-mode —— 运行时切换审批模式（B1-②） */
+/** POST /api/chat/approval-mode —— 只切换该会话的审批模式（B1-②） */
 export function setApprovalMode(
+  sessionId: string,
   mode: ApprovalMode,
 ): Promise<ApprovalModeResult> {
-  return api("/api/chat/approval-mode", { method: "POST", body: { mode } });
+  return api("/api/chat/approval-mode", {
+    method: "POST",
+    body: { sessionId, mode },
+  });
 }
 
 /** POST /api/chat/ask-user —— 回传模型提问的用户逐题回答（A4，多问题版） */

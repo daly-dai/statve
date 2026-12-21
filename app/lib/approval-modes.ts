@@ -9,7 +9,7 @@
 // 三个词等于黑话，第一次看到的人得猜（原注释的判据，保持不变）。
 // ============================================================
 
-import type { ApprovalMode } from "@/lib/approvalMode";
+import type { ApprovalMode } from "@/lib/approval-mode";
 
 export type ApprovalModeItem = {
   value: ApprovalMode;

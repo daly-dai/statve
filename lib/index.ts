@@ -50,8 +50,20 @@ export {
   isValidSessionId,
   sessionManager,
   summarizeEntries,
+  readHistoryPage,
+  readSessionReadouts,
+  readSessionHeader,
+  readSessionSummary,
+  StaleCursorError,
 } from "./session";
-export type { SessionLocation, SessionSummary } from "./session";
+export type {
+  HistoryPage,
+  HistoryPageOptions,
+  SessionFileSummary,
+  SessionLocation,
+  SessionReadouts,
+  SessionSummary,
+} from "./session";
 
 // 工具系统（子模块门面：lib/tools/index.ts）
 export { ToolRegistry, createToolRegistry } from "./tools";
@@ -78,10 +90,15 @@ export type {
 export { runControllers } from "./runControl";
 // 轨迹（A3）：TraceRecorder 写；readTrace / readTraceMeta 读单个文件；
 // listTraceFiles 把"某个会话的轨迹文件"定位出来（唯一与布局耦合的模块）
-export { TraceRecorder, readTrace, readTraceMeta } from "./trace";
+export {
+  TraceRecorder,
+  generateRunId,
+  readTrace,
+  readTraceMeta,
+} from "./trace";
 export type { TraceEntry, TraceEvent, TraceMeta } from "./trace";
 export { listTraceFiles } from "./trace-files";
-export { getApprovalMode, setApprovalMode } from "./approvalMode";
+export { getApprovalMode, setApprovalMode } from "./approval-mode";
 export { toolApprovals } from "./toolApproval";
 export { userAnswers, makeAskKey, clearRun } from "./userAnswers";
 

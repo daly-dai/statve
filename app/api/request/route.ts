@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
       store: await createSessionStore(sessionId),
       toolContext: toolContextForWorkspace(location.cwd),
       model,
-      approval: getApprovalMode(),
+      approval: getApprovalMode(sessionId),
     });
 
     return NextResponse.json(view, {

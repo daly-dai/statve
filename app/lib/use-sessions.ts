@@ -26,6 +26,8 @@ import {
   renameSession,
   removeSession,
 } from "@/app/services/sessions";
+import { sessionIdFromSearch, withSessionInSearch } from "./session-url";
+import { useRunStore } from "./run-store";
 
 // 类型定义搬到 app/services/sessions/types.ts；
 // 这里 re-export 保持组件 import（session-list.tsx）不变
@@ -69,13 +71,37 @@ export function useSessions() {
       const list = await refresh(controller.signal);
       if (controller.signal.aborted) return; // 已卸载，不再 setState
       setLoading(false);
-      setCurrentId((prev) => prev || list[0]?.id || "");
+      const fromUrl = sessionIdFromSearch(
+        window.location.search,
+        list.map((session) => session.id),
+      );
+      setCurrentId((prev) => prev || fromUrl || list[0]?.id || "");
     }
     load();
     return () => controller.abort();
   }, [refresh]);
 
+  // 当前会话 → URL `?session=`（刷新 / 后退能回到同一条；非法 id 不写）
+  useEffect(() => {
+    if (loading) return;
+    const next = withSessionInSearch(window.location.search, currentId);
+    const url = `${window.location.pathname}${next}${window.location.hash}`;
+    window.history.replaceState(null, "", url);
+  }, [currentId, loading]);
+
+  // 浏览器后退 / 前进：按 URL 里的 ?session= 切回（只在列表里存在的 id 才算）
+  useEffect(() => {
+    const onPopState = (): void => {
+      const known = sessions.map((session) => session.id);
+      const id = sessionIdFromSearch(window.location.search, known);
+      setCurrentId(id ?? sessions[0]?.id ?? "");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [sessions]);
+
   const select = useCallback((id: string) => {
+    useRunStore.getState().clearSessionActionError();
     setCurrentId(id);
   }, []);
 
@@ -117,11 +143,13 @@ export function useSessions() {
 
   const rename = useCallback(
     async (id: string, title: string) => {
+      useRunStore.getState().clearSessionActionError();
       try {
         await renameSession({ id, title });
         await refresh();
         return true;
-      } catch {
+      } catch (e) {
+        useRunStore.getState().setSessionActionError((e as Error).message);
         return false;
       }
     },
@@ -130,8 +158,11 @@ export function useSessions() {
 
   const remove = useCallback(
     async (id: string) => {
+      useRunStore.getState().clearSessionActionError();
       try {
         await removeSession(id);
+        // 服务端真的删掉了才清本地运行态（409 时保留桶，别把还在跑的会话从界面抹掉）
+        useRunStore.getState().deleteRun(id);
         const list = await refresh();
         // 删的是当前会话 → 切到列表第一个（决策：不自动新建）
         setCurrentId((prev) => {
@@ -143,6 +174,7 @@ export function useSessions() {
         // 2026-08-26：原来静默吞错 → 「点了删除没反应」。留警告便于排查
         // （幽灵会话 bug 就是靠它暴露的：审批日志/副本 id 非法 → 400 → 吞掉）
         console.warn("删除会话失败", (e as Error).message, id);
+        useRunStore.getState().setSessionActionError((e as Error).message);
         return false;
       }
     },

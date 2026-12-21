@@ -31,6 +31,7 @@ import {
 } from "@/lib/workspace";
 import { config } from "@/lib/config";
 import { workspaceErrorResponse } from "./_lib/errors";
+import { runHub } from "../chat/_lib/run-hub";
 
 export const runtime = "nodejs";
 
@@ -105,6 +106,21 @@ export async function DELETE(req: NextRequest) {
     const record = records.find((item) => item.id === id);
     if (!record) {
       return NextResponse.json({ error: "工作空间不存在" }, { status: 404 });
+    }
+
+    // N7：只看这个工作空间名下「要删的会话」有没有活跃 run；别的工作空间在跑不影响
+    const doomed = (await sessionManager.list()).filter(
+      (session) => session.cwd === record.path,
+    );
+    const busy = doomed.filter((session) => runHub.hasActive(session.id));
+    if (busy.length > 0) {
+      return NextResponse.json(
+        {
+          error: "这个工作空间里还有会话正在运行，先停止并等它们收尾再删除",
+          code: "session_busy",
+        },
+        { status: 409 },
+      );
     }
 
     // 顺序：先删会话，再删记录（反过来的话 bootstrap 会把记录补回来）

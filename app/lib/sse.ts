@@ -7,24 +7,19 @@
 // 不改协议就能画出耗时与用时 —— 这是产品层的观测，不是引擎的职责。
 // ============================================================
 
-import type {
-  AgentEvent,
-  AgentMessage,
-  SessionStats,
-  TodoItem,
-  ToolDefinition,
-} from "@/lib/types";
+import type { AgentEvent, SessionStats, TodoItem } from "@/lib/types";
 import type { AskQuestion } from "@/lib/tools/ask-user";
 import type { ContextPressure } from "@/app/lib/context-occupancy";
+import type { RunSnapshot } from "./run-snapshot";
 
 // SSE 帧的联合类型（服务端 route.ts 推送同名帧）
 export type StreamFrame =
+  | { type: "snapshot"; run: RunSnapshot }
+  | { type: "idle" }
   | { type: "run"; runId: string; model: string }
   | { type: "event"; event: AgentEvent }
   | {
       type: "done";
-      messages: AgentMessage[];
-      tools: ToolDefinition[];
       runId: string;
       // 会话级累计统计（读数盘）：服务端从会话文件算出
       stats: SessionStats;

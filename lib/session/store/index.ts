@@ -21,9 +21,16 @@
 // 差异：sessionId 从构造函数传入（教学版硬编码），其余逻辑保持一致。
 // ============================================================
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { appendFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type {
   AgentMessage,
   SessionEntry,
@@ -35,6 +42,8 @@ import { createCompactionSummaryMessage, isTextContent } from "../../message";
 type MessageEntry = Extract<SessionEntry, { type: "message" }>;
 export type CompactionEntry = Extract<SessionEntry, { type: "compaction" }>;
 type TodoEntry = Extract<SessionEntry, { type: "todo" }>;
+
+const LOAD_YIELD_EVERY_LINES = 200;
 
 /**
  * 压缩准备结果（B2 ③）：prepareCompaction 的产出，供产品层调模型生成摘要。
@@ -65,6 +74,28 @@ export class JsonlSessionStore {
   private readonly sessionId: string;
   private readonly title?: string;
 
+  /**
+   * 异步打开已有会话：流式读 + 每 200 行让出事件循环，不阻塞同进程里的
+   * 轻请求（新建 / 列表 / 切换）。**发消息、命令回填等走文件读的调用方用它**；
+   * 新建会话仍可用构造函数（只写一行头，本来就是小活）。
+   */
+  static async open(params: {
+    filePath: string;
+    cwd: string;
+    sessionId: string;
+    title?: string;
+  }): Promise<JsonlSessionStore> {
+    if (!existsSync(params.filePath)) {
+      return new JsonlSessionStore(params);
+    }
+    const parsed = await readEntriesAsync(params.filePath);
+    if (!parsed.some((entry) => entry.type === "session")) {
+      // 与同步路径同一语义：文件存在却没有会话头 ⇒ 丢弃坏内容、重写头
+      return new JsonlSessionStore(params);
+    }
+    return new JsonlSessionStore({ ...params, initialEntries: parsed });
+  }
+
   constructor(params: {
     filePath: string;
     cwd: string;
@@ -72,11 +103,17 @@ export class JsonlSessionStore {
     // Phase 2 多会话：新建会话时给一个显示名（title）；读旧文件时头里的
     // title 原样保留在 entries 里，不需要这里再传。
     title?: string;
+    /** `open()` 已经异步读好的条目；传了就不再执行同步 loadOrCreate */
+    initialEntries?: SessionEntry[];
   }) {
     this.filePath = params.filePath;
     this.cwd = params.cwd;
     this.sessionId = params.sessionId;
     this.title = params.title;
+    if (params.initialEntries) {
+      this.restoreEntries(params.initialEntries);
+      return;
+    }
     this.loadOrCreate();
   }
 
@@ -336,6 +373,10 @@ export class JsonlSessionStore {
       return;
     }
 
+    this.restoreEntries(parsed);
+  }
+
+  private restoreEntries(parsed: SessionEntry[]): void {
     for (const entry of parsed) {
       this.entries.push(entry);
 
@@ -396,6 +437,46 @@ export class JsonlSessionStore {
 
 // --- 模块级纯函数（无状态，便于理解与测试） ---
 
+async function readEntriesAsync(filePath: string): Promise<SessionEntry[]> {
+  const stream = createReadStream(filePath, { encoding: "utf8" });
+  const entries: SessionEntry[] = [];
+  let carry = "";
+  let sinceYield = 0;
+
+  try {
+    for await (const chunk of stream) {
+      const split = splitCompleteEntries(carry + chunk);
+      carry = split.carry;
+      entries.push(...split.entries);
+      sinceYield += split.entries.length;
+      if (sinceYield >= LOAD_YIELD_EVERY_LINES) {
+        sinceYield = 0;
+        await yieldToEventLoop();
+      }
+    }
+    if (carry.trim()) entries.push(JSON.parse(carry) as SessionEntry);
+    return entries;
+  } finally {
+    stream.destroy();
+  }
+}
+
+function splitCompleteEntries(input: string): {
+  entries: SessionEntry[];
+  carry: string;
+} {
+  const entries: SessionEntry[] = [];
+  let carry = input;
+  let newlineAt = carry.indexOf("\n");
+  while (newlineAt >= 0) {
+    const line = carry.slice(0, newlineAt).trim();
+    carry = carry.slice(newlineAt + 1);
+    newlineAt = carry.indexOf("\n");
+    if (line) entries.push(JSON.parse(line) as SessionEntry);
+  }
+  return { entries, carry };
+}
+
 function entryToMessage(entry: SessionEntry): AgentMessage[] {
   if (entry.type !== "message") return [];
   return [entry.message];
@@ -416,10 +497,15 @@ export function summarizeEntries(messages: AgentMessage[]): string {
  * 直到真撞上下文上限才发现。
  */
 export function estimateTokens(messages: AgentMessage[]): number {
-  return messages.reduce((sum, message) => {
-    const content = textForTokenEstimate(message);
-    return sum + Math.ceil(content.length / 2);
-  }, 0);
+  return messages.reduce(
+    (sum, message) => sum + estimateMessageTokens(message),
+    0,
+  );
+}
+
+/** 单条消息的 token 估算（与 estimateTokens 同一把尺；读数层逐条累加用） */
+export function estimateMessageTokens(message: AgentMessage): number {
+  return Math.ceil(textForTokenEstimate(message).length / 2);
 }
 
 /** 摘要用：只取正文 —— 思考不参与摘要（C58 的明确决定，抄 pi/opencode） */

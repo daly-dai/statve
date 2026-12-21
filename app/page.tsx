@@ -64,6 +64,8 @@ import { useRunStore } from "./lib/run-store";
 import { useMarkSessionRead } from "./lib/use-mark-session-read";
 import { useCommandMenu } from "./lib/use-command-menu";
 import { useSessions } from "./lib/use-sessions";
+import { useRunningSessions } from "./lib/use-running-sessions";
+import { useApprovalMode } from "./lib/use-approval-mode";
 import { useNewSkillSession } from "./lib/use-new-skill-session";
 import { useWorkspaces } from "./lib/use-workspaces";
 import { groupSessions } from "./lib/session-groups";
@@ -72,10 +74,8 @@ import { stageDataOf, stageModeOf } from "./lib/stage-mode";
 import { DirectoryBrowser } from "./components/directory-browser";
 import { useTraces } from "./lib/use-traces";
 import { SessionBar } from "./components/session-bar";
-import type { ApprovalMode } from "./services/chat/types";
-import { getApprovalMode, setApprovalMode } from "./services/chat";
-
 export default function Home() {
+  useRunningSessions();
   // 会话栏（Phase 2）：列表 + 当前会话 id。currentId 传给 useAgentRun，
   // 切换会话 = 换 currentId，聊天区随之清空并加载对应历史。
   // refresh 额外用于"run 结束后列表保鲜"（见下方 commandRunning effect）
@@ -140,13 +140,14 @@ export default function Home() {
     toolOutputs,
     todos,
     stop,
-    compacting,
     runCommand,
     commandFeedback,
     commandRunning,
     contextPressure,
     cacheStats,
     setError,
+    chat,
+    composerDisabled,
   } = useAgentRun(currentId);
 
   // 输入台在 run 进行中不可用。
@@ -154,8 +155,6 @@ export default function Home() {
   // 一句话，见 stageModeOf）。原来那句 `|| !hasSession` 修的是 2026-09 的
   // "新增了工作空间但还没会话时，回车打到 `sessionId=""` 上 ⇒ 404「会话不存在」" ——
   // 现在连输入框都没有，这条 404 无从发生。
-  const composerDisabled = loading;
-
   // 输入控制台 + 命令面板（C13 拆出 hook，2026-11-19 整份交给 <Composer>）：
   // input 状态/快照/过滤/键盘导航/pick/submit 的命令分支全在 hook 里，
   // 页面既不拆开用、也不往下透传单个字段。
@@ -185,26 +184,8 @@ export default function Home() {
     });
   }, [currentId, messages.length, discardEmpty, forgetDraft]);
 
-  // 审批模式（B1-②）：页面挂载时读服务端当前值；切换调接口（运行时生效，
-  // 重启恢复 config 默认）。参考项目都有此入口（pi /settings、DSH /permission）
-  const [approvalMode, setApprovalModeState] =
-    useState<ApprovalMode>("suggest");
-
-  useEffect(() => {
-    getApprovalMode()
-      .then((r) => setApprovalModeState(r.mode))
-      .catch(() => {
-        /* 接口失败保持默认 suggest */
-      });
-  }, []);
-
-  const switchApprovalMode = useCallback((mode: ApprovalMode) => {
-    setApprovalMode(mode)
-      .then(() => setApprovalModeState(mode))
-      .catch(() => {
-        /* 切换失败保持原状 */
-      });
-  }, []);
+  // 审批模式（B1-②）：每个会话各一份（C27 验收补）；切会话自动读回它自己的模式。
+  const approval = useApprovalMode(currentId);
 
   // 消息 → 回合（纯函数，逐帧重算；messages 引用没变就不重算）
   const turns = useMemo(() => buildTranscript(messages), [messages]);
@@ -310,10 +291,10 @@ export default function Home() {
               rename(id, title);
             }}
             onDelete={(id) => {
-              // B22：删会话 = 服务端删除 + 本地清桶（abort 在跑流，帧不再写）
-              useRunStore.getState().deleteRun(id);
-              remove(id);
-              forgetDraft(id); // C59：草稿不给会话保命（用户 2026-11-17 定的）
+              // 服务端删成功后才清本地运行态（在 useSessions.remove 里）；草稿同理
+              void remove(id).then((ok) => {
+                if (ok) forgetDraft(id);
+              });
             }}
             onCreateWorkspace={() => {
               setWorkspaceError(null);
@@ -371,17 +352,17 @@ export default function Home() {
               ⚠️ 新会话不显示 tab（没有对话也没有轨迹可看，显示切换器只是噪音）。 */}
               <StageTabs value={tab} onChange={setTab} hidden={!showTabs} />
 
-              {/* 三个 tab 共用 1fr 槽位 ⇒ 必须三选一；切走再回来滚动位置会丢，一期接受。
-              C87：三选一收进 <StageBody>（页面正好 500 行，见 11.9）。 */}
+              {/* 三个 tab 共用 1fr 槽位 ⇒ 必须三选一；C87：三选一收进 <StageBody>（页面正好 500 行，见 11.9）。 */}
               <StageBody
                 tab={tab}
                 chat={
                   <TranscriptPane
+                    key={currentId}
                     turns={turns}
                     streaming={loading}
                     toolOutputs={toolOutputs}
                     liveSince={liveSince}
-                    compacting={compacting}
+                    {...chat.history}
                     command={{
                       running: commandRunning,
                       feedback: commandFeedback,
@@ -444,14 +425,12 @@ export default function Home() {
                   <EmptyHero visible={emptyStage} />
                   <Composer
                     command={command}
-                    approval={{
-                      mode: approvalMode,
-                      onChange: switchApprovalMode,
-                    }}
+                    approval={approval}
                     run={{ loading, runId, stop }}
                     stats={stats}
                     contextPressure={contextPressure}
                     cacheStats={cacheStats}
+                    ui={chat}
                     empty={{ visible: emptyStage, workspaceName }}
                     state={{
                       disabled: composerDisabled,

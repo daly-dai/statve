@@ -1,37 +1,32 @@
 // ============================================================
-// API 路由 —— SSE 流式消费者（使用端）
+// API 路由 —— 对话：发消息（SSE）/ 历史 / 清空 / 工具审批
 // ============================================================
 //
-// 这里演示了「使用端如何实时接收 Agent 事件」的第二种方式（推送式）：
-//   之前：runAgentLoop 跑完 → 把 events 一次性打包成 JSON 返回（拉取式）
-//   现在：runAgentLoop 边跑 → onEvent 回调里立刻把事件写进 SSE 流（推送式）
-//
-// SSE（Server-Sent Events）是单向的"服务器 → 浏览器"流：每个事件是一行
-//   data: {json}\n\n
-// 浏览器用 fetch + ReadableStream 逐块读取，事件一到就立刻渲染。
-//
-// 本路由会依次推送以下帧（frame）：
-//   { type: "run", runId, model }   本次 run 的元信息（前端据此展示）
-//   { type: "event", event }        每个 Agent 事件（含用户消息 + Agent 内部事件）
-//   { type: "done", ... }           循环结束后的最终权威结果
-//   { type: "error", message }      出错信息
+// C27 起 POST 的形状变了：
+//   1. 先由 RunHub 同步占位（同一会话只能有一条活跃 run）
+//   2. 真正执行放到后台（run 归服务端，不再挂在请求连接上）
+//   3. 响应流只是 RunHub 的一个订阅者：第一帧 snapshot（有 run）或 idle
+//   4. 客户端断开 / 刷新只退订，不会取消 run
+// 帧协议见 _pipeline/frames.ts；快照形状见 app/lib/run-snapshot.ts。
 // ============================================================
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
   createUserMessage,
+  generateRunId,
+  getApprovalMode,
   isValidSessionId,
   sessionManager,
-  getApprovalMode,
-  clearRun,
-  runControllers,
 } from "@/lib";
 import type {
+  AgentMessage,
+  TeachingModel,
   ToolAnnotations,
   ToolCallContent,
   ToolDecision,
   ToolContext,
+  TraceRecorder,
 } from "@/lib";
 import type { StreamFrame } from "./_pipeline/frames";
 import {
@@ -41,28 +36,16 @@ import {
 } from "./_pipeline/approval";
 import { askUserApproval } from "./_pipeline/approval/pending";
 import { selectModelSafe } from "./_pipeline/model";
-import { createRequestContext, createSessionStore } from "./_pipeline/context";
+import {
+  computeContextPressure,
+  createRequestContext,
+  createSessionStore,
+} from "./_pipeline/context";
 import { runPipeline } from "./_pipeline/index";
-import { computeContextPressure } from "./_pipeline/context";
+import { runHub } from "./_lib/run-hub";
+import { runEventStream, SSE_HEADERS } from "./_lib/stream-response";
 
-// 显式声明 Node runtime：本路由（以及它的工具）会用 node:fs / node:path，
-// 后面 Phase 4 还要用 node:child_process 跑终端。
 export const runtime = "nodejs";
-
-// 路径与行为配置：全部来自 lib/config（唯一入口，环境变量可覆盖）。
-// ⚠️ 2026-11-11 起这里**不再**取 workspaceRoot / traceDir / sessionDir：
-// 会话目录由 `SessionManager.locate(id)` 给出（lib/session/paths 是唯一拼法），
-// 轨迹住在会话目录里。这一步删掉了「4 处各自拼路径」里的两处。
-// 工具注册表【不在这里建单例】（贴 pi create-harness）：
-// 它在每次 POST 请求内组装，业务 hooks 闭包捕获当次的 store/send。
-//
-// ⭐ **"这次请求的环境"（工作区根 + 技能根）已挪到 `_pipeline/context.ts`**（C8 T5）——
-// 因为 `GET /api/chat/commands` 也要它（把技能组进面板清单），而技能根只允许有
-// **一个生产点**（施工纪律 5）。里面那段"⚠️ 本常量在模块作用域是有前提的"照旧适用。
-
-// systemPrompt 常量已拆到 _pipeline/prompt.ts（E2 阶段管线重构）
-
-// StreamFrame 协议已拆到 _pipeline/frames.ts（E2 阶段管线重构）
 
 // --- POST /api/chat ---
 export async function POST(req: NextRequest) {
@@ -72,12 +55,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-
     text = body?.text;
 
     if (typeof body?.sessionId === "string" && body.sessionId.trim()) {
       sessionId = body.sessionId.trim();
-      // 安全：sessionId 会拼进文件路径，必须过白名单校验（见 sessionManager）
       if (!isValidSessionId(sessionId)) {
         return NextResponse.json({ error: "非法 sessionId" }, { status: 400 });
       }
@@ -90,141 +71,130 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "缺少 text 字段" }, { status: 400 });
   }
 
-  // 模型选择：MOCK_MODE=true 用离线 Mock，否则用真实 DeepSeek。
-  // 缺 key 时直接返回 400，让前端能显示清楚的错误，而不是崩在服务端。
-  // selectModelSafe 统一"选择失败 → error 文案"（command route 同款）。
   const selected = selectModelSafe();
   if (!selected.ok) {
     return NextResponse.json({ error: selected.error }, { status: 400 });
   }
-  const model = selected.model;
-  const modelLabel = selected.label;
 
-  // 创建用户消息
-  const userMessage = createUserMessage(text.trim());
+  const trimmedText = text.trim();
+  const userMessage = createUserMessage(trimmedText);
+  const runId = generateRunId();
 
-  // 创建会话存储和记录器（先定位：找不到会话 = 404，不再"顺手建一个"）
-  const location = await sessionManager.locate(sessionId);
-  if (!location) {
+  // 同步占位：从这一刻起这个会话已有主；真正的异步准备 / 执行在背景里跑。
+  // 水位线（baseMessageCount）等会话读出来再补，期间订阅者先收不到帧。
+  const started = runHub.start({
+    sessionId,
+    runId,
+    model: selected.label,
+  });
+  if (!started.ok) {
     return NextResponse.json(
-      { error: `会话不存在：${sessionId}` },
-      { status: 404 },
+      {
+        error: "该会话已有一条 run 正在运行，先停止或等它结束",
+        code: "session_busy",
+        runId: started.activeRunId,
+      },
+      { status: 409 },
     );
   }
-  const { store, recorder, toolContext } = await createRequestContext({
+
+  // 必须先建流并登记订阅者，再启动后台执行（否则极快的 run 可能在订阅前就结束）
+  const stream = runEventStream(sessionId);
+  void executeChatRun({
+    runId,
     sessionId,
-    location,
-    modelLabel,
+    text: trimmedText,
+    userMessage,
+    model: selected.model,
+    modelLabel: selected.label,
+    signal: started.controller.signal,
   });
+  return new Response(stream, { headers: SSE_HEADERS });
+}
 
-  // 新会话的标题：默认叫「新会话」，用户说的第一句话发出去之后换成那句话
-  // （2026-11-17 用户定）。只在"还没有任何消息 + 没手动改过名"时才改；
-  // 改不动就算了 —— 标题不该让这次对话失败。
-  await sessionManager.adoptFirstMessageAsTitle(sessionId, text.trim());
+/** 后台执行：准备上下文 → 跑 pipeline → recorder 收尾 → RunHub 摘牌 */
+async function executeChatRun(params: {
+  runId: string;
+  sessionId: string;
+  text: string;
+  userMessage: AgentMessage;
+  model: TeachingModel;
+  modelLabel: string;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { runId, sessionId, text, userMessage, model, modelLabel, signal } =
+    params;
+  let recorder: TraceRecorder | undefined;
+  let runError: string | undefined;
 
-  // 创建文本编码器
-  const encoder = new TextEncoder();
+  try {
+    const location = await sessionManager.locate(sessionId);
+    if (!location) {
+      throw new Error(`会话不存在：${sessionId}`);
+    }
+    const context = await createRequestContext({
+      sessionId,
+      location,
+      modelLabel,
+      runId,
+    });
+    recorder = context.recorder;
+    const { store, toolContext } = context;
 
-  // 创建可读流
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      // 创建发送函数
-      const send = (frame: StreamFrame) => {
-        // 每个 frame 前加 data: 开头，后加两个换行符，模拟 SSE 流
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify(frame)}\n\n`),
-        );
-      };
+    // 水位线 = 本轮开始前的显示历史条数（含最新压缩的投影），在用户消息落盘前取
+    runHub.setBaseMessageCount(runId, store.buildContext().length);
+    // 兼容期：旧客户端还靠 run 帧拿 runId / model（新客户端从 snapshot 里已有）
+    runHub.publish(runId, { type: "run", runId, model: modelLabel });
 
-      // 客户端断开感知：标签页/浏览器关闭时，Next.js 会 abort 请求信号。
-      // 此时 SSE 流的 finally 不一定触发，这里主动清理该 run 的挂起提问，
-      // 防止 onAskUser Promise 永远等不到、残留内存。
-      let runFinalized = false;
-      const finalizeRun = () => {
-        if (runFinalized) return;
+    // 新会话的标题：第一句话发出去后换成那句话；改不动不阻塞本次对话
+    await sessionManager.adoptFirstMessageAsTitle(sessionId, text);
 
-        runFinalized = true;
-        clearRun(recorder.runId);
-      };
-      // 客户端断开感知：标签页/浏览器关闭时，Next.js 会 abort 请求信号。
-      req.signal.addEventListener("abort", finalizeRun);
+    const publish = (frame: StreamFrame): void => {
+      runHub.publish(runId, frame);
+    };
 
-      // run 级失败：抛异常时只发 SSE 是不够的——轨迹文件才是事后回放的依据。
-      // 记在这里、在 finally 交给 recorder.end()，否则一个崩掉的 run 在轨迹里
-      // 和跑成功的 run 长得一模一样（catch 之后仍会走到 finally 写 trace_end）。
-      let runError: string | undefined;
-
-      try {
-        // 0) run 级取消：注册 AbortController（停止按钮通过 /api/chat/stop 触发）
-        const abortController = new AbortController();
-        runControllers.set(recorder.runId, abortController);
-
-        // 0) 先推 run 元信息（runId + 模型名），前端据此展示"本次是哪个 run"
-        send({ type: "run", runId: recorder.runId, model: modelLabel });
-
-        // 1-3) 编排交给 _pipeline/index.ts 的 runPipeline（E2 步骤 4）：
-        //     落盘/工具组装/系统提示词/loop/压缩/done 都收进编排层；这里只保留
-        //     SSE 管道（send/abort/finally）——Next.js 请求生命周期。
-        //     ⚠️ 系统提示词**不在这里装**（C34，2026-09-16）：它现在由 runPipeline 在
-        //     组装完工具注册表之后现装 —— 因为提示词里有一段来自**各工具的投稿**
-        //     （`RegisteredTool.guidelines`），而注册表是在那一层建的。装配点只有一个。
-        await runPipeline({
-          model,
-          userMessage,
-          store,
-          recorder,
-          send,
-          signal: abortController.signal,
-          // 这次请求的环境：围栏根 = 本会话的工作空间，技能根由它派生（每请求一份，
-          // 不再是模块常量 —— 那是 F2「所有会话共用第一个工作空间」的来源）
+    await runPipeline({
+      model,
+      userMessage,
+      store,
+      recorder,
+      send: publish,
+      signal,
+      toolContext,
+      beforeToolCall: (request) =>
+        handleToolApproval({
+          ...request,
+          sessionId,
+          send: publish,
           toolContext,
-          // ⚠️ `{ ...request }` 把 call 和 annotations 一起转发 ——
-          // 用对象而不是第二个位置参数，就是为了让"漏接"不可能静默发生
-          // （2026-12-03 真机抓到的 bug：少接一个位置参数 TS 不报错，
-          //  注解被丢掉 ⇒ 所有 MCP 工具又回到一律弹框）。
-          beforeToolCall: (request) =>
-            handleToolApproval({
-              ...request,
-              send,
-              toolContext,
-            }),
-        });
-      } catch (e) {
-        runError = (e as Error).message;
-        send({ type: "error", message: runError });
-      } finally {
-        // run 结束（正常/出错/被停止）：注销取消句柄 + 清理该 run 的挂起提问。
-        // 用 finalizeRun 收口（含移除 abort 监听器），和客户端断开路径一致，
-        // 避免两处重复。clearRun 强制 resolve 空数组，onAskUser Promise 不残留。
-        req.signal.removeEventListener("abort", finalizeRun);
-        finalizeRun();
-        runControllers.delete(recorder.runId);
-        // error 只在失败时带（JSON.stringify 会丢掉 undefined 的键）。
-        // completed 与 summary.error 是两件事：前者 = 文件写完了，
-        // 后者 = 这次运行跑得怎么样——崩掉的 run 是「文件完整 + 有 error」。
+        }),
+    });
+  } catch (error) {
+    runError = (error as Error).message;
+    // 准备阶段可能还没读到水位线：markReady 先把快照发给已登记的订阅者，
+    // 随后 error 帧才能被广播出去。
+    runHub.markReady(runId);
+    runHub.publish(runId, { type: "error", message: runError });
+  } finally {
+    try {
+      if (recorder) {
         await recorder.end({
           messages: recorder.entries.length,
           error: runError,
         });
-        controller.close();
       }
-    },
-  });
-
-  // 关键：Content-Type 必须是 text/event-stream，且关闭缓存/缓冲，
-  // 否则浏览器或中间件会把整个响应缓冲到结束才一次性返回。
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
+    } catch (error) {
+      console.warn("记录轨迹收尾失败", (error as Error).message);
+    } finally {
+      // 活跃表 / runControllers / 订阅者关闭 / clearRun 都在这里统一收尾
+      runHub.finish(runId, runError === undefined ? "done" : "error");
+    }
+  }
 }
 
 // --- GET /api/chat?sessionId=xxx ---
 // 返回会话历史（全部消息，按对话顺序），供前端挂载/切换会话时恢复多轮对话。
+// C115 起页面改用 /api/chat/messages 分页；这里保留给旧调用方（/export 等不经过这里）。
 export async function GET(req: NextRequest) {
   const sessionId = req.nextUrl.searchParams.get("sessionId") || "default";
   if (!isValidSessionId(sessionId)) {
@@ -242,18 +212,22 @@ export async function GET(req: NextRequest) {
     messages: store.buildContext(),
     stats: store.stats(),
     todos: store.getLatestTodos() ?? [],
-    contextPressure: computeContextPressure(store), // C13 ContextMeter 数据源
+    contextPressure: computeContextPressure(store),
   });
 }
 
 // --- DELETE /api/chat?sessionId=xxx ---
-// 清空会话消息（保留会话本身）。2026-08-26：前端「清空记录」按钮已删，
-// 本路由保留为服务端能力（未来斜杠命令 /clear 等可复用）。
-// 为什么要有服务端清空：只清前端本地状态的话，刷新后历史会从文件复活。
+// 清空会话消息（保留会话本身）；目标会话有活跃 run 时 409（不替你自动停）。
 export async function DELETE(req: NextRequest) {
   const sessionId = req.nextUrl.searchParams.get("sessionId") || "default";
   if (!isValidSessionId(sessionId)) {
     return NextResponse.json({ error: "非法 sessionId" }, { status: 400 });
+  }
+  if (runHub.hasActive(sessionId)) {
+    return NextResponse.json(
+      { error: "该会话正在运行，先停止并等它收尾再清空", code: "session_busy" },
+      { status: 409 },
+    );
   }
   const store = await createSessionStore(sessionId).catch(() => undefined);
   if (!store) {
@@ -278,6 +252,7 @@ export async function DELETE(req: NextRequest) {
 // 可用 APPROVAL_TIMEOUT_MS 覆盖）。
 
 async function handleToolApproval(params: {
+  sessionId: string;
   call: ToolCallContent;
   send: (frame: StreamFrame) => void;
   toolContext: ToolContext;
@@ -289,14 +264,12 @@ async function handleToolApproval(params: {
    */
   annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { call, send, toolContext, signal, annotations } = params;
-  // 决策交给纯函数 decideToolCall（_pipeline/approval/index.ts，已单测覆盖）：
-  //   - allow / block / rewrite → 直接用决策
-  //   - request → 需要人工确认：这里执行副作用（推帧 + 挂起弹框）
+  const { sessionId, call, send, toolContext, signal, annotations } = params;
   const decision = decideToolCall(call, {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
-    getApprovalMode,
+    // 审批模式也按会话取：别的会话切 YOLO 不能放行这一条 run 的写操作
+    getApprovalMode: () => getApprovalMode(sessionId),
     annotations,
   });
   if (decision.action !== "request") return decision;

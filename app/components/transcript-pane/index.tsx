@@ -6,22 +6,24 @@
 // ============================================================
 // 职责一句话：**对话 tab 里那块能滚的东西，以及吸底跟随**。
 //
-// 为什么拆：page.tsx 727 行超线（AGENTS 11.9）。这一刀同时带走三样：
-//   ① `.transcript`（滚动容器）+ `.reel`（阅读列）两个样式块
-//   ② 吸底跟随（useStickyScroll + 滚到底的 effect）—— 它跟着**这个容器**才有意义，
-//      容器搬走、逻辑留在页面，就等于隔着一层去操作别人的 DOM
-//   ③ 末尾两条状态提示（上下文压缩中 / 命令执行中·执行结果）
+// C115 补：历史按页给（尾页先到），滚到顶部自动取更早一页；旧页插到上方时
+// 按新增高度补偿 scrollTop，画面不跳。一页不够撑满屏幕就继续取，直到能滚
+// 或到开头（判断都在本组件——容器在这里，滚动位置也只属于它）。
 //
-// ⚠️ 拆出来之后，元素在 DOM 里**仍然是 `.stage` 的直接子元素**
-//    （组件边界不生成 DOM），所以页面那条
-//    `.stage[data-empty] > [data-role="transcript"] { display: none }` 照旧生效。
+// 切会话时页面用 key={sessionId} 重挂本组件：旧容器的 scrollTop 和
+// useStickyScroll 的“没停靠底部”（用户正在看旧会话的历史）都不能带进新会话。
 // ============================================================
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import styles from "./index.module.css";
 import { Transcript } from "../transcript";
 import type { TranscriptTurn } from "@/app/lib/transcript";
 import { useStickyScroll } from "@/app/lib/use-sticky-scroll";
+
+/** 离顶部多近就取更早一页（不是滚到 0 才触发） */
+const NEAR_TOP_PX = 96;
+/** 屏幕高度浮点误差：内容高度 <= 视口 + 这个值 = 还没法滚 */
+const SHORT_SCREEN_EPSILON_PX = 1;
 
 type TranscriptPaneProps = {
   /** 按回合折好的转录稿（纯函数 buildTranscript 的产物） */
@@ -30,10 +32,20 @@ type TranscriptPaneProps = {
   streaming: boolean;
   /** bash 命令的实时输出（toolCallId → 文本） */
   toolOutputs: Record<string, string> | undefined;
-  /** 本轮 run 的本机起点（计时器用；undefined = 没有起点就不显示钟） */
+  /** 本轮 run 的本机起点（计时器用；undefined = 没有就不显示钟） */
   liveSince: number | undefined;
   /** 后端正在压缩上下文（B2）：给用户一条明确反馈，不然像卡住了 */
   compacting: boolean;
+  /** 历史分页：再往前一页的游标；null = 已到开头 */
+  olderCursor: string | null;
+  loadingOlder: boolean;
+  olderError: string;
+  historyLoading: boolean;
+  historyError: string;
+  /** 每前置成功一页 +1：用它判断「滚动位置要补偿」 */
+  olderLoadedSeq: number;
+  onLoadOlder: () => void | Promise<void>;
+  onRetryHistory: () => void | Promise<void>;
   /** C13 命令：执行中的提示 + 结果兜底文案（压缩成功时文案为空） */
   command: { running: boolean; feedback: string };
 };
@@ -44,26 +56,139 @@ export function TranscriptPane({
   toolOutputs,
   liveSince,
   compacting,
+  olderCursor,
+  loadingOlder,
+  olderError,
+  historyLoading,
+  historyError,
+  olderLoadedSeq,
+  onLoadOlder,
+  onRetryHistory,
   command,
 }: TranscriptPaneProps) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const lastOlderSeqRef = useRef(olderLoadedSeq);
+  const lastHeightRef = useRef<number | null>(null);
 
   // ---- 滚动跟随（吸底）----
-  // 2026-08-26 修：原来每次 messages/observed 更新都强制滚到底 ——
-  // 流式每来一个 delta 就把滚动轴拽到底，用户想翻上面的历史做不到。
-  // 现在由 useStickyScroll 判定"用户是否停靠底部"：停靠才自动滚，
-  // 用户滚上去看历史就停止跟随，滚回底部自动恢复（标准聊天 UX）。
-  // 阈值（48px）在 hook 里。元素引用也归这里 —— 容器在谁手里，跟随就归谁。
+  // 由 useStickyScroll 判定"用户是否停靠底部"：停靠才自动滚；滚上去看历史
+  // 就停止跟随。否则用户刚滚到顶、旧页一插进来，就被拽回底部了。
   const follow = useStickyScroll(boxRef);
-  useEffect(() => {
+  // useLayoutEffect：新会话首次出现就在绘制前落到底部，不先闪一帧顶部。
+  useLayoutEffect(() => {
     if (!follow) return;
     const box = boxRef.current;
     box?.scrollTo(0, box.scrollHeight);
   }, [follow, turns]);
 
+  // ---- 旧页插到顶部时补偿滚动位置；内容不够滚就继续取 ----
+  // useLayoutEffect：浏览器还没绘制这一帧， scrollTop 先调好，看不到闪动。
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+
+    if (
+      olderLoadedSeq > lastOlderSeqRef.current &&
+      lastHeightRef.current !== null
+    ) {
+      box.scrollTop += box.scrollHeight - lastHeightRef.current;
+    }
+    lastOlderSeqRef.current = olderLoadedSeq;
+    lastHeightRef.current = box.scrollHeight;
+
+    const canAutoFill =
+      !historyLoading &&
+      !historyError &&
+      !loadingOlder &&
+      !olderError &&
+      olderCursor !== null &&
+      box.scrollHeight <= box.clientHeight + SHORT_SCREEN_EPSILON_PX;
+    if (canAutoFill) void onLoadOlder();
+  }, [
+    olderLoadedSeq,
+    olderCursor,
+    loadingOlder,
+    olderError,
+    historyLoading,
+    historyError,
+    turns,
+    onLoadOlder,
+  ]);
+
+  const maybeLoadOlder = (): void => {
+    const box = boxRef.current;
+    if (!box || box.scrollTop > NEAR_TOP_PX) return;
+    if (
+      historyLoading ||
+      historyError ||
+      loadingOlder ||
+      olderError ||
+      olderCursor === null
+    ) {
+      return;
+    }
+    void onLoadOlder();
+  };
+
+  const atHistoryStart =
+    !historyLoading &&
+    !historyError &&
+    !loadingOlder &&
+    !olderError &&
+    olderCursor === null &&
+    turns.length > 0;
+
   return (
-    <div className={styles.transcript} ref={boxRef} data-role="transcript">
+    <div
+      className={styles.transcript}
+      ref={boxRef}
+      data-role="transcript"
+      onScroll={maybeLoadOlder}
+    >
       <div className={styles.reel}>
+        <div
+          className={styles.historyNote}
+          aria-live="polite"
+          data-role="history-note"
+        >
+          {historyLoading && (
+            <>
+              <span className={styles.historySpin} aria-hidden="true" />
+              <span>正在加载会话…</span>
+            </>
+          )}
+          {!historyLoading && historyError && (
+            <>
+              <span title={historyError}>会话历史加载失败</span>
+              <button
+                type="button"
+                className={styles.historyRetry}
+                onClick={() => void onRetryHistory()}
+              >
+                重试
+              </button>
+            </>
+          )}
+          {!historyLoading && !historyError && loadingOlder && (
+            <>
+              <span className={styles.historySpin} aria-hidden="true" />
+              <span>正在加载更早的消息…</span>
+            </>
+          )}
+          {!historyLoading && !historyError && !loadingOlder && olderError && (
+            <>
+              <span title={olderError}>加载更早的消息失败</span>
+              <button
+                type="button"
+                className={styles.historyRetry}
+                onClick={() => void onLoadOlder()}
+              >
+                重试
+              </button>
+            </>
+          )}
+          {atHistoryStart && <span>已到开头</span>}
+        </div>
         {/* C57：转录稿按**回合**渲染（一次对话 = 一个回合），不再一条消息一行。
             折叠规则、工具行、最终回答的切法都在 <Transcript> / app/lib/transcript 里；
             这里只负责"这一轮还在不在跑"和末尾的两条提示。 */}

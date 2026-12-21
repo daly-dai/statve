@@ -5,24 +5,20 @@
 // 路由壳只负责"推帧"，帧长什么样归这里管。
 // ============================================================
 
-import type {
-  AgentEvent,
-  AgentMessage,
-  SessionStats,
-  TodoItem,
-  ToolDefinition,
-} from "@/lib/types";
+import type { AgentEvent, SessionStats, TodoItem } from "@/lib/types";
 import type { AskQuestion } from "@/lib/tools/ask-user";
 import type { ContextPressure } from "@/app/lib/context-occupancy";
+import type { RunSnapshot } from "@/app/lib/run-snapshot";
 
 // SSE 帧的联合类型（前端 sse.ts 用同名类型来消费）
 export type StreamFrame =
+  // 可重连流的第一帧：有活跃 run → snapshot（整份草稿）；没有 → idle
+  | { type: "snapshot"; run: RunSnapshot }
+  | { type: "idle" }
   | { type: "run"; runId: string; model: string }
   | { type: "event"; event: AgentEvent }
   | {
       type: "done";
-      messages: AgentMessage[];
-      tools: ToolDefinition[];
       runId: string;
       // 会话级累计统计（读数盘）：done 时点由 store 从会话文件算出
       stats: SessionStats;

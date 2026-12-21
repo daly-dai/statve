@@ -214,3 +214,38 @@ describe("记录算术", () => {
     ).toBe("none");
   });
 });
+
+describe("sessionDotFor —— N6 连接中断（状态未知）", () => {
+  it("当前会话也亮：虚线圈优先于『当前不亮点』与『在跑』", () => {
+    expect(
+      sessionDotFor({
+        phase: "running",
+        isCurrent: true,
+        record: reading(1, false, 0),
+        disconnected: true,
+      }),
+    ).toBe("offline");
+  });
+
+  it("非当前会话即使之前是等待审批 / 未读结局，也改显示状态未知", () => {
+    expect(
+      sessionDotFor({
+        phase: "waiting-approval",
+        isCurrent: false,
+        record: reading(1, true, 0),
+        disconnected: true,
+      }),
+    ).toBe("offline");
+  });
+
+  it("没断线时行为与以前完全一致", () => {
+    expect(
+      sessionDotFor({
+        phase: "running",
+        isCurrent: true,
+        record: undefined,
+        disconnected: false,
+      }),
+    ).toBe("none");
+  });
+});

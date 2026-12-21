@@ -173,7 +173,6 @@
 | C2 | 沙箱容器（**2026-09-14 扩范围：加"网络维度"**——原设计只有文件/进程，网络是空白） | **codex `network-proxy` + Windows MXC**（最新侦察）/ OpenHands / DSH sandbox | — |
 | C3 | 子智能体 / handoffs | DSH subagent（8 种实现）；⚠️ **动红线文件** `lib/agent/index.ts`（改动前须精读 pi → 对比 → 展示 → 用户拍板） | — |
 | B6 | **记忆分层**：会话 + 摘要已有，补"主动回忆/新鲜度" | Reasonix memory | — |
-| C27 | **刷新后重连正在跑的 run**（2026-09-14 从「条件触发」**升为排期项**）：runStore 是内存态，刷新即丢 —— **在作品里是明显短板** | opencode `Session Runtime` 形态（run 与 POST 连接**解耦** + 可重连订阅）；对照我们的 `app/lib/run-store.ts`（内存态 zustand） | `doc/plan/c27-run-reconnect.md`（材料已归位 · 未定案） |
 | C31 | **输入框改造**：纯文本 `<textarea>` → 结构化输入（片段模型 + 行内 chip）。用户 2026-09-16 提；须拍 **甲 / 乙 / 丙** + 与 C8·C14 的先后 | **待侦察**（DSH Web / opencode / codex / pi 的输入台 —— 尚未读过） | `doc/plan/c31-input-editor.md`（材料已归位 · 未定案） |
 | C32 | **项目级 agent 配置目录 `.statve/`**（含项目级技能 **+ `mcp.json`**），与用户级合并。用户 2026-09-17 定「下个版本要加上」；**2026-12-07 定「肯定要支持项目级和全局两种级别的 mcp」，但「当前只做全局的，工作空间级别加到 plan 里就好」** ⇒ 本项现在**不排期**；⚠️ 技能的**读取**已支持两级（C50 的四层根，缺的是"面板能管 + 同名可见诊断"） | **待侦察**（Claude Code `.claude/` / codex / DSH / opencode —— 尚未读过） | `doc/plan/c32-project-config.md`（材料已归位 · 未定案） |
 | C37 | **技能清单的规模策略**：可见技能上百时，提示词里那份清单怎么办（用户定性：**优化，不是缺陷**） | 用户 2026-09-17 提出 + 本机实测（21 条 / 4,390 字符）+ 各家一手对照；**触发条件：可见技能 > 40 条，或清单 > 8,000 字符** | `doc/plan/c37-skill-catalog-scale.md`（材料已归位 · 未定案） |
@@ -194,6 +193,7 @@
 | C10 | goal 三件套 | DSH goal / CodeWhale goal / Reasonix update_goal | — |
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
 | C105 | **`@` 菜单里的「会话引用」候选**：选一条历史会话引入当前对话 | DSH 的 `@` 菜单同框返回文件 + 会话候选、codex 的 task mention（`@标题` → `thread://id`，提交时要求模型先 `read_thread`）；**用户 2026-12-14 定「先做文件引用，会话候选后面再说」⇒ 入池**。⚠️ 卡点不是 UI 而是**纯文本装不下会话 id**：文件路径本身唯一，标题会重名/被改，V1 只能走 `@会话:<id>` 这类文本约定，或等 C31 的片段模型把 id 装进去；模型侧还需要一把 `read_session`（现在没有） | — |
+| C116 | **每条会话的审批模式持久化**（现在只在服务进程内存里，服务重启回「建议」）：学 DSH 把模式写进该会话自己的记录，重启 / 重新打开仍保留；旧会话没有记录时回退默认 | **DSH 一手**：`permissionPresets.set()` 往 Session 日志追加 `permission/preset`（以及变化的 `sandbox/mode`、`approval/policy`），`current(session)` 从事件投影折叠；默认 JSONL 在 `$DSH_HOME/sessions`（可选 SQLite）。对照 pi-web 本体没有审批模式，pi 的 `@gotgenes/pi-permission-system` 最新版 auto-approve 是会话内内存态、不落盘。用户 2026-12-21 定：先验收 C27/C115，本项先入池 | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
@@ -201,7 +201,6 @@
 |---|---|---|---|
 | C28 | **会漂的东西改成「跑一下就报」**：① 状态列生成式 ② 判词扫描。判据 = **凡是「需要有人定期回头检查」的字段都会烂**（实测 10 处不一致） | 2026-09-14 对账实测 + 09-15 前提同步审计 | `doc/plan/c28-generated-status.md`（材料已归位 · ⚠️ ① 的旧设计已被 09-18 落地改写 · 未定案） |
 | B21 | **前端状态派生 CSS 化（落点实施）**：B20 的两个落点（command-menu hover 去 JS 化 / 布尔类名 → `data-*`） | B20 方法论 | `doc/plan/b21-css-derived-state-rollout.md`（材料已归位 · 未定案） |
-| B11 | **会话级运行锁**（外部评估 S3）：route.ts POST 入口 per-session 占用表（`Map<sessionId, runId>`），占用中返回 409 + 明确文案，finally 释放 | 所有成熟 harness 隐含前提 | 验收：并发两请求同 session → 第二个 409；不同 session 不受影响 |
 | B12 | **中断 / 崩溃会话自愈**：扫描尾部未配对 toolCall → **不改文件**，重建上下文时补合成 toolResult | Claude Code / pi resume | `doc/plan/b12-interrupted-session-heal.md`（材料已归位 · 未定案） ｜ 验收：手工构造孤儿 toolCall 会话文件 → 正常发消息不 400；合成结果进上下文且前端可见 |
 | B5 | **hooks 注册表**：`beforeToolCall` 泛化成 `onBeforeTool` / `onAfterTool`。⚠️ **含 E5**（审批策略硬编码 → per-tool 重构） | CodeWhale / DSH hooks；⚠️ **动红线文件** `lib/agent/index.ts`；⭐ **C1 的 MCP 审批补丁会把规则留在两处，靠 E5 收口**（2026-12-01 拍：先补丁、E5 后做） | `doc/plan/b5-hooks-registry.md`（材料已归位 · 未定案） |
 | B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | 验收：stub fetch 前两次 429 第三次成功 → complete 正常返回 + 轨迹 2 条 retry；401 不重试 |
@@ -354,6 +353,9 @@
 | C20 | **轨迹视图 v2：密列表 + 记录检查器 + 泳道总览**（A3 v1 形态保留可用，**这是优化项不是返工**） | DSH `packages/client/ui-trajectory`（`TrajectoryTable` / `TrajectoryTimeline` / 文案表 / 快照构建）—— file:line 见详案 | 交付证据：密列表 / 检查器 / 泳道总览 / 搜索已落地（分支 `feat/c20-trace-view-v2`，`ef30b39`）；全量单测 **1531 通过 / 2 跳过**，`tsc --noEmit`、ESLint、Prettier、`next build`、`check-plan` / `check-icons` / `check-motion` 通过；真实 weather 会话冒烟 16 条 / 5 轮 / 31.44s；用户 2026-12-17 确认「没啥问题」｜ `doc/plan/observability.md`（详细设计 + 实施记录） |
 | C21 | **轨迹文件瘦身：更新事件（`message_update` / `reasoning_update`）里带了一个没人读的 `.message` 占位对象**——实测 130,682 条更新；删掉它整行少 20.19 MiB，占全部轨迹 39.9%（真正内容在 `delta` 里） | DSH `session-persistence-jsonl`（按类型裁剪 + 可选 zstd 压缩 + 分代文件 `session.vN.jsonl`）；2026-12-17 预研实测见详案 | `doc/plan/observability.md`（§6.3 已实施 · 未提交） |
 | C96 | **轨迹 tab 慢：串行 N+1 全量拉取 + 全量事件传输** —— 每个 run 一次 HTTP 且**顺序 await**；每次请求把整份 JSONL 解成 entries 传前端（其中 98% 是 `message_update` / `reasoning_update` 增量）；`live` 时每 2s 整份重取；`TraceViewer` 一次 `map` 全部记录、无虚拟列表 | 2026-12-09 用户原话：「现在的轨迹就算是 很少的对话 也要渲染好久」。当天实测一个 6 run 的会话：**4.87MB / 14,552 条事件**（7,476 `message_update` + 6,816 `reasoning_update`，解析 116ms），而折叠后只有约百条记录 ⇒ 传了 **~99% 的中间态**。三处代码：`app/lib/use-traces.ts:60-75` 串行 fetch、`app/api/traces/[runId]/route.ts:68` 全量 `readTrace`、`app/components/trace-viewer/index.tsx:99` 全量 `map`。对照：同一会话的 `session.jsonl` 只有 **0.16MB / 62 条消息**（C87 的成本基线） | `doc/plan/observability.md`（§6.3 已实施 · 未提交） |
+| B11 | **会话级运行锁**（外部评估 S3）：route.ts POST 入口 per-session 占用表（`Map<sessionId, runId>`），占用中返回 409 + 明确文案，finally 释放 | 所有成熟 harness 隐含前提 | 已并入 C27（跟它，不跟本项）｜验收：并发两请求同 session → 第二个 409；不同 session 不受影响 |
+| C27 | **刷新后重连正在跑的 run**（2026-09-14 从「条件触发」**升为排期项**）：runStore 是内存态，刷新即丢 —— **在作品里是明显短板** | opencode `Session Runtime` 形态（run 与 POST 连接**解耦** + 可重连订阅）；对照我们的 `app/lib/run-store.ts`（内存态 zustand） | `doc/plan/c27-run-reconnect.md`（2026-12-18 第二版：与 C115 合并成一批；2026-12-21 已定案，N1–N10 全确认；并入 B11 会话级运行锁；交付 2026-12-21：b9c5710..f650167，用户验收「我暂时没测出问题」） |
+| C115 | **长会话读取与切换性能**：刷新、切换、新建会话不再被会话文件的全文读取与解析卡住（列表只读摘要、历史先取尾部一页、取消过期加载、缓存按文件大小与修改时间复用） | 2026-12-18 真实长任务场景：刷新默认会话时旧历史加载不取消；Node 单线程被全文 JSON.parse 与同步读取占住，新建会话请求也要排队；DSH 实测最大会话 66.1MB / 121,588 行，全量 JSON.parse 约 486ms、内存约 1GB（量级参考，非 statve 基准）；与 C27 共用一条读取链路，合并设计见同一详案 | `doc/plan/c27-run-reconnect.md`（与 C27 共用详案；2026-12-21 已定案并交付，同一批 b9c5710..f650167，全量 1592/2） |
 
 ### 7.4 落地原则（核心规则）
 

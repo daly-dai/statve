@@ -75,8 +75,11 @@ function CacheRow({
 export function ContextMeter({
   pressure,
   cacheStats,
+  pending = false,
 }: {
   pressure: ContextPressure | undefined;
+  /** 独立读数还没回来：显示虚线圈占位，不显示 0% */
+  pending?: boolean;
   /**
    * 这一轮的缓存命中读数（C68）。
    * `undefined` = provider 没报 ⇒ 面板里那三行**整块不出现** —— 显示 0% 是在说谎。
@@ -116,6 +119,19 @@ export function ContextMeter({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [available, open]);
+
+  if (pending) {
+    return (
+      <span className={styles.root}>
+        <span
+          className={styles.pendingRing}
+          role="img"
+          aria-label="上下文占用加载中"
+          title="上下文占用加载中"
+        />
+      </span>
+    );
+  }
 
   if (context === null) return null;
   const percent = context.percent;

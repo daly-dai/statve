@@ -20,6 +20,27 @@ export type ChatHistoryResult = {
 };
 
 /**
+ * GET /api/chat/messages → 一页历史（buildContext 的显示投影尾部）。
+ * nextCursor 原样带回就是更早一页；null = 到开头。
+ */
+export type HistoryPageResult = {
+  sessionId: string;
+  messages: AgentMessage[];
+  nextCursor: string | null;
+  /** 文件版本（大小 + 修改时间）：历史缓存校验用 */
+  version: string;
+};
+
+/** GET /api/chat/readouts → 独立轻读数（统计 / 占用 / 任务清单） */
+export type ReadoutsResult = {
+  sessionId: string;
+  stats: SessionStats;
+  todos: TodoItem[];
+  contextPressure: ContextPressure;
+  version: string;
+};
+
+/**
  * POST /api/chat/approve 参数：回传用户对挂起确认的决定。
  * ⭐ 2026-11-17 只剩"允许 / 拒绝"（C55 补记 14）：本会话允许 / 一直允许已删 ——
  * 审批不产生记忆，想整轮不被打断走 `<ApprovalModeMenu>`。
@@ -35,7 +56,7 @@ export type ApproveResult = { ok: true; allow: boolean };
 /** 审批模式（B1-②）：suggest 默认（只读放行+弹框）/ bypass 全放 / never 全拒 */
 export type ApprovalMode = "suggest" | "bypass" | "never";
 
-/** GET /api/chat/approval-mode → 当前审批模式 */
+/** GET /api/chat/approval-mode?sessionId= → 该会话的审批模式 */
 export type ApprovalModeInfo = { mode: ApprovalMode };
 
 /** POST /api/chat/approval-mode → 切换成功 */

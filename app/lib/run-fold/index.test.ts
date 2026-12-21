@@ -58,10 +58,11 @@ describe("EMPTY_RUN / freshRun", () => {
     expect(deriveRunPhase(EMPTY_RUN)).toBe("idle");
   });
 
-  it("freshRun 保留会话内容（messages/stats/todos），清 run 瞬态", () => {
+  it("freshRun 保留历史/stats/todos，清掉上一轮草稿与 run 瞬态", () => {
     const base: typeof EMPTY_RUN = {
       ...EMPTY_RUN,
-      messages: [userMsg("上一轮")],
+      historyMessages: [userMsg("上一轮")],
+      messages: [userMsg("上一轮的草稿")],
       stats: STATS,
       todos: TODOS,
       contextPressure: { contextWindow: 128_000 },
@@ -78,8 +79,9 @@ describe("EMPTY_RUN / freshRun", () => {
     };
     const next = freshRun(base);
 
-    // 会话内容跨 run 延续
-    expect(next.messages).toEqual([userMsg("上一轮")]);
+    // 历史页跨 run 延续；草稿只属于上一轮，新 run 从空草稿开始
+    expect(next.historyMessages).toEqual([userMsg("上一轮")]);
+    expect(next.messages).toEqual([]);
     expect(next.stats).toEqual(STATS);
     expect(next.todos).toEqual(TODOS);
     // run 瞬态清零
@@ -181,25 +183,32 @@ describe("foldRunFrame —— 帧折叠", () => {
     expect(next.observed).toHaveLength(2); // 两个事件都记录了
   });
 
-  it("done 帧：权威替换 + 清挂起 + 复位 compacting + lastOutcome=done", () => {
+  it("done 帧：不改画面消息（由客户端重取尾页）+ 清挂起 + 复位 + lastOutcome=done", () => {
     const busy = {
       ...EMPTY_RUN,
+      messages: [userMsg("已说了一半")],
       loading: true,
       compacting: true,
       pendingApproval: { toolCallId: "t1", toolName: "write_file", args: {} },
       pendingAsk: { toolCallId: "t2", questions: [{ question: "继续吗？" }] },
+      olderCursor: "cursor-old",
+      loadingOlder: true,
+      olderError: "旧错",
+      historyLoading: true,
+      historyError: "旧历史错",
+      readoutsPending: true,
+      readoutsError: "旧读数错",
     };
     const doneFrame: StreamFrame = {
       type: "done",
-      messages: [userMsg("结果")],
-      tools: [],
       runId: "run-9",
       stats: STATS,
       todos: TODOS,
       contextPressure: { contextWindow: 128_000, pressureTokens: 5000 },
     };
     const next = foldRunFrame(busy, doneFrame, 7);
-    expect(next.messages).toEqual([userMsg("结果")]);
+    // done 只带权威小字段；最终消息由客户端重取尾页后替换（C27 阶段 3）
+    expect(next.messages).toEqual([userMsg("已说了一半")]);
     expect(next.runId).toBe("run-9");
     expect(next.stats).toEqual(STATS);
     expect(next.todos).toEqual(TODOS);
@@ -211,6 +220,14 @@ describe("foldRunFrame —— 帧折叠", () => {
     expect(next.pendingAsk).toBeNull();
     expect(next.compacting).toBe(false);
     expect(next.lastOutcome).toBe("done");
+    // 游标 / 占位要清掉：此时由重取尾页来恢复可翻页状态
+    expect(next.olderCursor).toBeNull();
+    expect(next.loadingOlder).toBe(false);
+    expect(next.olderError).toBe("");
+    expect(next.historyLoading).toBe(false);
+    expect(next.historyError).toBe("");
+    expect(next.readoutsPending).toBe(false);
+    expect(next.readoutsError).toBe("");
   });
 
   it("error 帧：写 error + 复位 compacting + lastOutcome=error（不动转录稿）", () => {
@@ -350,7 +367,8 @@ describe("applyHistory / applyCommandResult —— 冷会话恢复与命令回�
       todos: TODOS,
       contextPressure: { contextWindow: 128_000, pressureTokens: 3000 },
     });
-    expect(next.messages).toEqual([userMsg("历史一")]);
+    expect(next.historyMessages).toEqual([userMsg("历史一")]);
+    expect(next.messages).toEqual([]);
     expect(next.stats).toEqual(STATS);
     expect(next.todos).toEqual(TODOS);
     expect(next.contextPressure).toEqual({
@@ -384,7 +402,8 @@ describe("applyHistory / applyCommandResult —— 冷会话恢复与命令回�
       contextPressure: { contextWindow: 128_000, pressureTokens: 1000 },
       feedback: "",
     });
-    expect(next.messages).toEqual([userMsg("压缩后有卡片")]);
+    expect(next.historyMessages).toEqual([userMsg("压缩后有卡片")]);
+    expect(next.messages).toEqual([]);
     expect(next.stats).toEqual(STATS);
     expect(next.todos).toEqual(TODOS);
     expect(next.contextPressure).toEqual({

@@ -22,9 +22,15 @@ import { useRunStore, useSessionReading } from "./run-store";
 /** 当前会话（右栏显示的这一条）的结局，只要发生在这个页面里就算"看过" */
 export function useMarkSessionRead(sessionId: string): void {
   const record = useSessionReading(sessionId);
+  const remoteUnread = useRunStore((state) => state.remoteUnread[sessionId]);
 
   useEffect(() => {
     if (!sessionId || !record) return;
     useRunStore.getState().markRead(sessionId);
   }, [sessionId, record]);
+
+  useEffect(() => {
+    if (!sessionId || !remoteUnread) return;
+    useRunStore.getState().acknowledgeRemote(sessionId);
+  }, [sessionId, remoteUnread]);
 }

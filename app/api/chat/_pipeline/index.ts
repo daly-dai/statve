@@ -205,11 +205,9 @@ export async function runPipeline(params: RunPipelineParams) {
     onCompacting: (tokensBefore) => send({ type: "compacting", tokensBefore }),
   });
 
-  // 3) 推送最终权威结果（全量历史 + 统计 + 任务清单 + 上下文占用）
+  // 3) 推送最终权威结果（小字段；全量历史不再随 done 发——客户端收到后重取尾页）
   send({
     type: "done",
-    messages: store.buildContext(),
-    tools: toolRegistry.definitions(),
     runId: recorder.runId,
     stats: store.stats(),
     todos: store.getLatestTodos() ?? [],

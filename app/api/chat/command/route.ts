@@ -18,6 +18,7 @@ import { createSessionStore } from "../_pipeline/context";
 import { selectModelSafe } from "../_pipeline/model";
 import { parseSlashName } from "@/lib/commands/parse";
 import { createNoticeMessage } from "@/lib/message";
+import { runHub } from "../_lib/run-hub";
 
 export const runtime = "nodejs";
 
@@ -43,6 +44,10 @@ export async function POST(req: NextRequest) {
   if (typeof line !== "string" || line.trim().length === 0) {
     return NextResponse.json({ error: "缺少 line 字段" }, { status: 400 });
   }
+
+  // N7：目标会话有活跃 run 时 /clear、/compact → 409（不替你自动停；别的会话在跑不影响）
+  const blocked = busyCommandResponse(sessionId, line);
+  if (blocked) return blocked;
 
   // 命令执行需要 store（/compact 落盘）+ model（生成摘要）——每请求组装。
   // 会话必须已经存在：命令作用在某个会话上，"顺手建一个空的"没有意义。
@@ -97,4 +102,22 @@ export async function POST(req: NextRequest) {
 
   console.log(`[command/done] ${line} → ${result.kind}`);
   return NextResponse.json({ result });
+}
+
+/** N7：会改写会话文件的两条命令在目标会话有活跃 run 时拒绝（别的命令不受影响） */
+function busyCommandResponse(
+  sessionId: string,
+  line: string,
+): NextResponse | null {
+  const command = parseSlashName(line);
+  if (!command) return null;
+  if (command.name !== "clear" && command.name !== "compact") return null;
+  if (!runHub.hasActive(sessionId)) return null;
+  return NextResponse.json(
+    {
+      error: "该会话正在运行，先停止并等它收尾再执行这条命令",
+      code: "session_busy",
+    },
+    { status: 409 },
+  );
 }

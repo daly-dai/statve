@@ -29,6 +29,7 @@ import { SessionRow } from "./session-row";
 import { WorkspaceGroup } from "../workspace-group";
 import { FolderPlusIcon } from "../ui/icons";
 import { useSelectionPill } from "@/app/lib/motion/use-selection-pill";
+import { useRunStore } from "@/app/lib/run-store";
 import styles from "./session-list.module.css";
 
 type SessionListProps = {
@@ -58,6 +59,7 @@ export function SessionList({
   onOpenWorkspaceFolder,
   onDeleteWorkspace,
 }: SessionListProps) {
+  const actionError = useRunStore((state) => state.sessionActionError);
   // 行内重命名：editingId 是正在编辑的会话，draft 是输入框草稿
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -179,6 +181,19 @@ export function SessionList({
           data-hidden={pillHidden ? "true" : undefined}
           aria-hidden="true"
         />
+        {actionError && (
+          <div className={styles.actionError} role="alert">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className={styles.actionErrorClose}
+              aria-label="关闭提示"
+              onClick={() => useRunStore.getState().clearSessionActionError()}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {groups.length === 0 ? (
           <p className={styles.sessionEmpty}>
             还没有工作空间。点右上角 ＋
