@@ -21,7 +21,11 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import type { SessionSummary } from "../../lib/use-sessions";
 import { formatClock } from "../../lib/format";
-import { useSessionReading, useSessionRunPhase } from "../../lib/run-store";
+import {
+  useRunStore,
+  useSessionReading,
+  useSessionRunPhase,
+} from "../../lib/run-store";
 import { sessionDotFor, type DotKind } from "../../lib/session-dot";
 import { Menu } from "../ui/menu";
 import styles from "./session-list.module.css";
@@ -63,6 +67,7 @@ const DOT_TITLES: Record<DotKind, string> = {
   waiting: "等你确认",
   done: "跑完了，你还没看",
   error: "失败了，你还没看",
+  offline: "连接中断（状态未知）",
 };
 
 export function SessionRow({
@@ -95,11 +100,27 @@ export function SessionRow({
   // 时它们求值结果不变 → 本行不重渲。
   const phase = useSessionRunPhase(session.id);
   const reading = useSessionReading(session.id);
-  const dot = sessionDotFor({
-    phase,
-    isCurrent: current,
-    record: reading,
-  });
+  const polledPhase = useRunStore(
+    (state) =>
+      state.runningActive.find((run) => run.sessionId === session.id)?.phase,
+  );
+  const disconnected = useRunStore(
+    (state) => state.runs[session.id]?.disconnected === true,
+  );
+  const remoteUnread = useRunStore((state) => state.remoteUnread[session.id]);
+  // N5：非当前会话的「正在发生」以轮询结果为准（当前会话仍用本地实时阶段）
+  const effectivePhase = current ? phase : (polledPhase ?? "idle");
+  let dot: DotKind;
+  if (!current && !polledPhase && remoteUnread) {
+    dot = remoteUnread.outcome === "done" ? "done" : "error";
+  } else {
+    dot = sessionDotFor({
+      phase: effectivePhase,
+      isCurrent: current,
+      record: reading,
+      disconnected,
+    });
+  }
 
   // 行内容三态互斥，优先级：删除确认 > 重命名编辑 > 正常展示。
   // （原先是嵌套三目，"哪一态"要数冒号才看得出来，改成显式分支。）

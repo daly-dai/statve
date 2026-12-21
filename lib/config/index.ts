@@ -177,7 +177,7 @@ export const config = {
   approval: {
     /** 超时兜底：默认 5 小时（前端不展示时间，用户不该有催促感） */
     timeoutMs: num("APPROVAL_TIMEOUT_MS", 5 * 60 * 60 * 1000),
-    /** 审批模式默认值（运行时可在页面上切，见 `lib/approvalMode.ts`）。
+    /** 审批模式默认值（每个会话可单独切，见 `lib/approval-mode/index.ts`）。
      *  ⚠️ 2026-12-08 更正：下面的说明按**今天**的行为写（旧说明已过期）——
      *  suggest：「**只有明确声明破坏性的工具**才弹框」+ 越界弹危险框；
      *           bash 不再做"只读命令分析"（2026-11-17 删），一律弹框；

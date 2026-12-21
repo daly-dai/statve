@@ -63,7 +63,8 @@ export function advanceRead(record: ReadingRecord): ReadingRecord {
 }
 
 /** 一行的点："none" 表示不渲染（CSS 只认这四个 data-dot 值） */
-export type DotKind = "none" | "running" | "waiting" | "done" | "error";
+export type DotKind =
+  "none" | "running" | "waiting" | "done" | "error" | "offline";
 
 /**
  * 这一行该亮什么点。
@@ -77,7 +78,11 @@ export function sessionDotFor(input: {
   /** 右栏正在显示的是不是它 */
   isCurrent: boolean;
   record: ReadingRecord | undefined;
+  /** N6：重试用尽后的「连接中断（状态未知）」——当前行也亮、优先于其它所有态 */
+  disconnected?: boolean;
 }): DotKind {
+  // 规则 0：状态未知不是任何「正在发生」或「结局」；它是本会话专属的断线标记
+  if (input.disconnected) return "offline";
   // 规则 1：当前会话永不点（比两家参考项目都严 —— 它们会为在跑的当前会话点）
   if (input.isCurrent) return "none";
   // 卡住等你：必须提醒（我切过去看一眼没处理就走，它仍然卡着等我）

@@ -20,7 +20,7 @@ import type { JsonlSessionStore } from "@/lib/session";
 import type { Skill, SkillDiagnostic } from "@/lib/skill";
 import type { ToolContext, ToolRegistry } from "@/lib/tools";
 import type { TraceRecorder } from "@/lib/trace";
-import type { ApprovalMode } from "@/lib/approvalMode";
+import type { ApprovalMode } from "@/lib/approval-mode";
 import { buildSkillCatalog, loadSkills, messageText } from "@/lib";
 import { buildCodemodeCatalog } from "@/lib/codemode";
 import {

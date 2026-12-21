@@ -11,7 +11,7 @@
 
 import type { PromptBlock } from "@/app/api/chat/_pipeline/prompt";
 import type { ContextPressure } from "@/app/lib/context-occupancy";
-import type { ApprovalMode } from "@/lib/approvalMode";
+import type { ApprovalMode } from "@/lib/approval-mode";
 import type { McpServerReadout } from "@/lib/mcp/status";
 import type { SkillDiagnostic } from "@/lib/skill";
 import type { SessionStats } from "@/lib/types";
