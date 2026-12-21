@@ -30,6 +30,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isValidSessionId, sessionManager } from "@/lib/session";
 import { loadWorkspaces } from "@/lib/workspace";
 import { config } from "@/lib/config";
+import { runHub } from "../chat/_lib/run-hub";
 
 export const runtime = "nodejs";
 
@@ -102,6 +103,13 @@ export async function PATCH(req: NextRequest) {
   if (!title) {
     return NextResponse.json({ error: "标题不能为空" }, { status: 400 });
   }
+  if (runHub.hasActive(id)) {
+    // 改名要重写会话来头文件；run 正在追加写同一个文件 → 拒绝
+    return NextResponse.json(
+      { error: "该会话正在运行，先停止并等它收尾再改名", code: "session_busy" },
+      { status: 409 },
+    );
+  }
 
   try {
     await sessionManager.rename(id, title);
@@ -121,6 +129,14 @@ export async function DELETE(req: NextRequest) {
 
   if (!isValidSessionId(id)) {
     return NextResponse.json({ error: "非法会话 id" }, { status: 400 });
+  }
+  if (runHub.hasActive(id)) {
+    // N7：活跃中的会话「算非空」；ifEmpty 的清理只是删掉建了没用的空会话
+    if (ifEmpty) return NextResponse.json({ ok: true, deleted: false });
+    return NextResponse.json(
+      { error: "该会话正在运行，先停止并等它收尾再删除", code: "session_busy" },
+      { status: 409 },
+    );
   }
 
   try {
