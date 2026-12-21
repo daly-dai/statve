@@ -18,3 +18,18 @@ export {
   sessionManager,
 } from "./manager";
 export type { SessionLocation, SessionSummary } from "./manager";
+export {
+  clearSessionReadCache,
+  hasAnyMessage,
+  readHistoryPage,
+  readSessionReadouts,
+  readSessionHeader,
+  readSessionSummary,
+  StaleCursorError,
+} from "./read";
+export type {
+  HistoryPage,
+  HistoryPageOptions,
+  SessionFileSummary,
+  SessionReadouts,
+} from "./read";

@@ -22,15 +22,19 @@ import {
   readdir,
   rename as renameFile,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionEntry } from "../../types";
 import { DEFAULT_SESSION_TITLE } from "../../types";
-import { messageText } from "../../message";
 import { config } from "../../config";
 import { JsonlSessionStore } from "../store";
+import {
+  forgetSessionReadCache,
+  hasAnyMessage,
+  readSessionHeader,
+  readSessionSummary,
+} from "../read";
 import {
   encodeSegment,
   isValidSessionId,
@@ -77,7 +81,7 @@ export class SessionManager {
     const summaries: SessionSummary[] = [];
 
     for (const found of await scanSessions(this.root)) {
-      const summary = await summarizeSessionFile(found);
+      const summary = await readSessionSummary(found.logPath);
       // 坏会话跳过，不挂掉整个列表（半创建的目录 / 手工放进去的垃圾）
       if (summary) summaries.push(summary);
     }
@@ -156,23 +160,20 @@ export class SessionManager {
       const location = await this.locate(id);
       if (!location) return false;
 
-      const lines = (await readFile(location.logPath, "utf8")).split("\n");
-      if (!lines[0]?.trim()) return false;
+      // ① 已经有消息了 ⇒ 这不是"第一句话"。只扫到第一条消息就停，不读全文件
+      if (await hasAnyMessage(location.logPath)) return false;
 
-      const entries = lines
-        .filter((line) => line.trim())
-        .map((line) => JSON.parse(line) as SessionEntry);
-      // ① 已经有消息了 ⇒ 这不是"第一句话"
-      if (entries.some((entry) => entry.type === "message")) return false;
-
-      const header = entries[0];
-      if (header.type !== "session") return false;
+      const header = await readSessionHeader(location.logPath);
+      if (!header) return false;
       // ② 用户起过名字 ⇒ 不动
       const current = header.title?.trim();
       if (current && current !== DEFAULT_SESSION_TITLE) return false;
 
+      const lines = (await readFile(location.logPath, "utf8")).split("\n");
+      if (!lines[0]?.trim()) return false;
       lines[0] = JSON.stringify({ ...header, title });
       await writeLinesAtomically(location.logPath, lines);
+      forgetSessionReadCache(location.logPath);
       return true;
     } catch {
       return false;
@@ -185,6 +186,7 @@ export class SessionManager {
     if (!location) throw new Error(`会话不存在：${id}`);
     // force: 目录已空/只剩轨迹也能删干净；recursive: 轨迹与日志一起走
     await rm(location.dir, { recursive: true, force: true });
+    forgetSessionReadCache(location.logPath);
   }
 
   /**
@@ -203,6 +205,7 @@ export class SessionManager {
       const location = await readLocation(found);
       if (!location || location.cwd !== cwd) continue;
       await rm(location.dir, { recursive: true, force: true });
+      forgetSessionReadCache(location.logPath);
       deleted += 1;
     }
 
@@ -225,7 +228,11 @@ export class SessionManager {
     const location = await this.locate(id);
     if (!location) throw new Error(`会话不存在：${id}`);
     // 有内容 ⇒ 一个字节不动（这是本方法存在的全部意义）
-    if (await hasMessages(location.logPath)) return false;
+    try {
+      if (await hasAnyMessage(location.logPath)) return false;
+    } catch {
+      return false; // 读坏 = 拿不准 = 不删（fail-closed）
+    }
     await this.delete(id);
     return true;
   }
@@ -312,70 +319,9 @@ async function listProjectDirs(root: string): Promise<string[]> {
 async function readLocation(
   found: FoundSession,
 ): Promise<SessionLocation | undefined> {
-  const header = await readHeader(found.logPath);
+  const header = await readSessionHeader(found.logPath);
   if (!header) return undefined;
   return { dir: found.dir, logPath: found.logPath, cwd: header.cwd };
-}
-
-async function readHeader(
-  logPath: string,
-): Promise<Extract<SessionEntry, { type: "session" }> | undefined> {
-  try {
-    const raw = await readFile(logPath, "utf8");
-    const firstLine = raw.split("\n").find((line) => line.trim());
-    if (!firstLine) return undefined;
-    const header = JSON.parse(firstLine) as SessionEntry;
-    return header.type === "session" ? header : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** 读一个会话文件，压成列表用的一条摘要。坏文件返回 null（不挂掉整个列表） */
-async function summarizeSessionFile(
-  found: FoundSession,
-): Promise<SessionSummary | null> {
-  try {
-    const raw = await readFile(found.logPath, "utf8");
-    const mtime = await stat(found.logPath).then((s) => s.mtimeMs);
-
-    let id: string | undefined;
-    let cwd: string | undefined;
-    let title: string | undefined;
-    let preview: string | undefined;
-
-    for (const line of raw.split("\n").filter(Boolean)) {
-      const entry = JSON.parse(line) as SessionEntry;
-      if (entry.type === "session") {
-        id = entry.id;
-        cwd = entry.cwd;
-        title = entry.title;
-        continue;
-      }
-      // 预览是单行展示：messageText 保留结构（模型/摘要用），
-      // 这里把换行压成空格再截断，避免会话列表出现换行。
-      if (
-        entry.type === "message" &&
-        preview === undefined &&
-        entry.message.role === "user"
-      ) {
-        preview = truncate(messageText(entry.message).replace(/\n/g, " "), 60);
-      }
-    }
-
-    // 没有头 = 不是会话（半创建目录 / 别的什么东西），不列
-    if (!id || !cwd) return null;
-
-    return {
-      id,
-      cwd,
-      ...(title ? { title } : {}),
-      updatedAt: mtime,
-      ...(preview ? { preview } : {}),
-    };
-  } catch {
-    return null;
-  }
 }
 
 function truncate(input: string, max: number): string {
@@ -404,21 +350,4 @@ async function writeLinesAtomically(
   const tmpPath = `${logPath}.tmp`;
   await writeFile(tmpPath, lines.join("\n"), "utf8");
   await renameFile(tmpPath, logPath);
-}
-
-/**
- * 会话文件里有没有**对话消息**（`compaction` / `todo` 不算：没有消息时它们也不存在）。
- *
- * ⚠️ 读坏 / 解析失败时返回 `true`（= 当作"有内容"）：清理是可选动作，宁可不删。
- */
-async function hasMessages(logPath: string): Promise<boolean> {
-  try {
-    const raw = await readFile(logPath, "utf8");
-    for (const line of raw.split("\n").filter(Boolean)) {
-      if ((JSON.parse(line) as SessionEntry).type === "message") return true;
-    }
-    return false;
-  } catch {
-    return true;
-  }
 }

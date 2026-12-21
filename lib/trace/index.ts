@@ -148,13 +148,31 @@ export class TraceRecorder {
     sessionId: string,
   ): TraceRecorder {
     const runId = generateRunId();
-    // 五个字段四个是字符串：用具名对象传参，调用点读起来就知道谁是谁
-    return new TraceRecorder({
-      runId,
+    return TraceRecorder.createWithRunId({
+      sessionDirPath,
       model,
       sessionId,
-      startedAt: Date.now(),
-      filePath: tracePath(sessionDirPath, runId),
+      runId,
+    });
+  }
+
+  /**
+   * 用调用方给定的 runId 建记录器（C27）：runId 要先交给 RunHub 占位 /
+   * 出现在快照里，所以不能等 recorder 自己生成。
+   */
+  static createWithRunId(params: {
+    sessionDirPath: string;
+    model: string;
+    sessionId: string;
+    runId: string;
+    startedAt?: number;
+  }): TraceRecorder {
+    return new TraceRecorder({
+      runId: params.runId,
+      model: params.model,
+      sessionId: params.sessionId,
+      startedAt: params.startedAt ?? Date.now(),
+      filePath: tracePath(params.sessionDirPath, params.runId),
     });
   }
 
@@ -216,7 +234,7 @@ export class TraceRecorder {
 // 就要读那 1KB，见 readTraceMeta）。
 // ------------------------------------------------------------
 
-function generateRunId(): string {
+export function generateRunId(): string {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const random = Math.random().toString(36).slice(2, 8);
   return `run_${stamp}_${random}`;
