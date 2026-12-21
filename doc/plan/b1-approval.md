@@ -168,8 +168,8 @@
 
 ### 一、它们在哪、怎么切
 
-- 页面左下角「审批 建议 / YOLO / 禁止」；接口 `GET|POST /api/chat/approval-mode`
-- 状态住 `globalThis.__approvalMode`（`lib/approvalMode.ts`）——**进程级一份、所有会话共享**，重启恢复默认
+- 页面左下角「审批 建议 / YOLO / 禁止」；接口 `GET|POST /api/chat/approval-mode`（带 `sessionId`）
+- 状态住 `globalThis.__approvalModes`（`lib/approval-mode/index.ts`）——**每个会话各一份、互不影响**（2026-12-21 改）；内存态，切会话 / 刷新保留，服务重启恢复默认
 - 默认值来自 `config.approval.mode`（`APPROVAL_MODE` 可配），默认 `suggest`
 
 ### 二、判定顺序（三种模式共用同一条链）
@@ -221,7 +221,7 @@
    而文件工具越界仍被拒绝。**同一件事两种行为**；要不要统一是一条待拍板（见 `PLAN.md` 池子）。
 2. **`never` 对"缺注解的工具"是放行**（C83 的连带后果）。`never` 的语义一直是
    "**需要问的**一律拒绝"，不是"拒绝一切"；缺注解 ⇒ 不需要问 ⇒ 照常执行。
-3. **模式是进程级、不是会话级**：切一次，所有会话一起变。
+3. ~~**模式是进程级、不是会话级**：切一次，所有会话一起变。~~（2026-12-21 随 C27 多会话验收已改为按会话独立，见文末补记。）
 
 （另：`list_files` 缺 `path` 时补 `"."` 的改写只发生在"建议"分支；`bypass`/`never` 不补 ——
 但 `list` 工具自己也会兜底默认 `"."`，所以**没有实际影响**，这里只是解释得清。）
@@ -230,10 +230,17 @@
 
 | 住哪 | 管什么 |
 |---|---|
-| `lib/approvalMode.ts` | 模式状态（`globalThis`）+ 默认值解析 |
+| `lib/approval-mode/index.ts` | 模式状态（`globalThis` 下按 sessionId 各存一份）+ 默认值解析 |
 | `app/api/chat/_pipeline/approval/index.ts` | **判据**（纯函数 `decideToolCall`，全部决策在这一处） |
 | `app/api/chat/route.ts` 的 `handleToolApproval` | **副作用**：推 `tool_permission_request` 帧、挂起 Promise、发一次性凭据、越界获批补审计 |
 | `lib/permission/tool-escape` | 越界判定（`PATH_TOOLS` 名单 = 只有文件工具） |
 | `app/components/approval-dialog` | 弹框（两档；越界时按钮文案变「仍要执行」） |
 | `app/components/approval-mode-menu` | 三段切换器 |
 | `lib/permission/approval-outcome.ts` | `approved` / `denied` / `timeout` |
+
+### 补记（2026-12-21，随 C27 多会话验收）：审批模式改为每个会话独立
+
+- **触发**：用户验收 C27 时发现“一条会话选了 YOLO，切到别的会话也像 YOLO”——旧设计是进程级一份，在多会话并行下会串。
+- **现在的语义**：服务端 `sessionId → ApprovalMode`（存 `globalThis` 的 Map，不写盘）；没设过的会话取 `config.approval.mode` 默认（通常是「建议」）。切会话、刷新页面保留各会话自己的值；服务重启全部恢复默认。`GET|POST /api/chat/approval-mode` 必须带 `sessionId`；工具审批决策按该 run 的 `sessionId` 读取。
+- **前端**：`useApprovalMode(currentId)` 按会话读写；请求观察页显示的也是该会话自己的模式。
+- **顺带修正**：`lib/approvalMode.ts` 迁到 `lib/approval-mode/index.ts` 并补单测（实现与测试同目录）。上面“设计 / 代码地图”里旧的进程级描述是当时的历史，以此补记为准。
