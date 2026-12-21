@@ -18,6 +18,17 @@
   align-items: center;
 }
 
+/* 独立读数未回来时：虚线圈占位（与真实圆环同 14px，外留 7px 对齐 28px 命中区） */
+.pendingRing {
+  box-sizing: border-box;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 7px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 50%;
+}
+
 /* 28px 圆形命中区（DSH 同款，与发送按钮同列） */
 .trigger {
   display: grid;

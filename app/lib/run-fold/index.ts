@@ -43,6 +43,11 @@ export type RunOutcome = "none" | "done" | "error";
 
 /** 一桶会话的完整 run 状态（= 原 useAgentRun 的全部 useState 集合） */
 export type RunState = {
+  /** 已加载的落盘历史页（不含本轮草稿；UI 显示 = 历史 + 草稿合成） */
+  historyMessages: AgentMessage[];
+  /** 历史页对应的文件版本（大小 + 修改时间）；客户端缓存校验用 */
+  historyVersion: string;
+  /** 本轮草稿：本轮已流出、还没（或部分）落盘的消息 */
   messages: AgentMessage[];
   observed: ObservedEvent[];
   loading: boolean;
@@ -60,12 +65,36 @@ export type RunState = {
   commandRunning: boolean;
   /** 上次 run 结局（startRun 时重置为 none；done/error 帧写入） */
   lastOutcome: RunOutcome;
+  /** 历史尾页：再往前一页的游标；null = 已到开头（或还没加载过历史） */
+  olderCursor: string | null;
+  /** 正在取更早一页（转录稿顶部提示） */
+  loadingOlder: boolean;
+  /** 取更早一页失败的原因（顶部可重试） */
+  olderError: string;
+  /** 历史尾页是否还在加载（首屏占位 + 禁用输入台） */
+  historyLoading: boolean;
+  /** 历史尾页加载失败的原因（显示重试；不假装空会话） */
+  historyError: string;
+  /** 独立读数是否还在路上：UI 显示占位，不显示假的 0 */
+  readoutsPending: boolean;
+  /** 独立读数失败的原因 */
+  readoutsError: string;
+  /** 每成功前置一页 +1：TranscriptPane 据此补偿滚动位置 */
+  olderLoadedSeq: number;
+  /** snapshot 带来的水位线：run 开始前已有多少条显示历史；没有活跃 run 时 null */
+  baseMessageCount: number | null;
+  /** N6：流断了、正在自动重连时的第几次（1..4）；0 = 不在重连 */
+  reconnectAttempt: number;
+  /** N6：自动重试用尽——连接中断（状态未知），不是失败 */
+  disconnected: boolean;
 };
 
 /** 空会话的统计（读接口失败/清空后的兜底） */
 const ZERO_STATS: SessionStats = { turns: 0, tools: 0, tokens: 0 };
 
 export const EMPTY_RUN: RunState = {
+  historyMessages: [],
+  historyVersion: "",
   messages: [],
   observed: [],
   loading: false,
@@ -82,6 +111,17 @@ export const EMPTY_RUN: RunState = {
   commandFeedback: "",
   commandRunning: false,
   lastOutcome: "none",
+  olderCursor: null,
+  loadingOlder: false,
+  olderError: "",
+  historyLoading: false,
+  historyError: "",
+  readoutsPending: false,
+  readoutsError: "",
+  olderLoadedSeq: 0,
+  baseMessageCount: null,
+  reconnectAttempt: 0,
+  disconnected: false,
 };
 
 /** 从一份旧桶（或 EMPTY_RUN）复制出干净桶——切会话/新 run 起点 */
@@ -92,6 +132,8 @@ export function freshRun(base: RunState = EMPTY_RUN): RunState {
     // 多轮对话跨 run 延续，原 send 不清 messages 同理），只清本次 run 的瞬态。
     // 各容器字段给新引用，避免与 EMPTY_RUN 共享数组（折叠从不原地改，
     // 但桶可能被调用方持有，共享引用是隐性雷）。
+    // 草稿只属于上一轮：新 run 从空草稿开始；历史页照旧保留
+    messages: [],
     observed: [],
     loading: false,
     error: "",
@@ -103,6 +145,9 @@ export function freshRun(base: RunState = EMPTY_RUN): RunState {
     compacting: false,
     commandFeedback: "",
     lastOutcome: "none",
+    baseMessageCount: null,
+    reconnectAttempt: 0,
+    disconnected: false,
   };
 }
 
@@ -203,7 +248,6 @@ export function foldRunFrame(
     case "done":
       return {
         ...state,
-        messages: frame.messages,
         runId: frame.runId,
         stats: frame.stats,
         contextPressure: frame.contextPressure,
@@ -212,6 +256,17 @@ export function foldRunFrame(
         todos: frame.todos, // done 是任务清单权威值（tool_todo 只是过程）
         compacting: false,
         lastOutcome: "done",
+        // done 只给权威小字段；画面由客户端重取尾页后再校准
+        olderCursor: null,
+        loadingOlder: false,
+        olderError: "",
+        historyLoading: false,
+        historyError: "",
+        readoutsPending: false,
+        readoutsError: "",
+        baseMessageCount: null,
+        reconnectAttempt: 0,
+        disconnected: false,
       };
 
     case "error":
@@ -220,6 +275,8 @@ export function foldRunFrame(
         error: frame.message,
         compacting: false,
         lastOutcome: "error",
+        reconnectAttempt: 0,
+        disconnected: false,
       };
 
     case "tool_permission_request":
@@ -271,7 +328,10 @@ export function applyHistory(
 ): RunState {
   return {
     ...state,
-    messages: history.messages,
+    historyMessages: history.messages,
+    historyVersion: "",
+    messages: [],
+    baseMessageCount: null,
     stats: history.stats,
     todos: history.todos ?? state.todos,
     contextPressure: history.contextPressure ?? state.contextPressure,
@@ -291,7 +351,10 @@ export function applyCommandResult(
 ): RunState {
   return {
     ...state,
-    messages: result.messages,
+    historyMessages: result.messages,
+    historyVersion: "",
+    messages: [],
+    baseMessageCount: null,
     stats: result.stats,
     todos: result.todos,
     contextPressure: result.contextPressure,
