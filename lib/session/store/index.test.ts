@@ -10,7 +10,7 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JsonlSessionStore, estimateTokens, summarizeEntries } from ".";
@@ -34,15 +34,21 @@ async function compact(
   );
 }
 
-function makeStore(): { store: JsonlSessionStore; cleanup: () => void } {
+function makeStore(): {
+  store: JsonlSessionStore;
+  filePath: string;
+  cleanup: () => void;
+} {
   const dir = mkdtempSync(join(tmpdir(), "session-store-test-"));
+  const filePath = join(dir, "test.jsonl");
   const store = new JsonlSessionStore({
-    filePath: join(dir, "test.jsonl"),
+    filePath,
     cwd: dir,
     sessionId: "test-session",
   });
   return {
     store,
+    filePath,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -437,5 +443,65 @@ describe("思考 —— 估算算进去、摘要排除掉（C58 P1）", () => {
 
     expect(summary).toContain("答案");
     expect(summary).not.toContain("想了很多很多");
+  });
+});
+
+// ---------- C115 1b：异步打开（不阻塞事件循环） ----------
+
+describe("JsonlSessionStore.open —— 异步加载", () => {
+  it("打开已有会话：条目与 id 计数都恢复，接着 append 不撞 id", async () => {
+    const { store, filePath, cleanup } = makeStore();
+    try {
+      await store.appendMessage(createUserMessage("一"));
+      await store.appendMessage(createUserMessage("二"));
+      const opened = await JsonlSessionStore.open({
+        filePath,
+        cwd: "",
+        sessionId: "test-session",
+      });
+      expect(opened.getEntries()).toEqual(store.getEntries());
+
+      const nextId = await opened.appendMessage(createUserMessage("三"));
+      expect(nextId).toBe("entry_3");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("大文件加载期间事件循环仍在转（定时器能插进来）", async () => {
+    const { filePath, cleanup } = makeStore();
+    try {
+      const header = readFileSync(filePath, "utf8").trim();
+      const lines = [header];
+      for (let i = 1; i <= 3000; i += 1) {
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: `entry_${i}`,
+            timestamp: new Date().toISOString(),
+            message: createUserMessage(`消息 ${i}`),
+          }),
+        );
+      }
+      writeFileSync(filePath, `${lines.join("\n")}\n`, "utf8");
+
+      let ticks = 0;
+      const timer = setInterval(() => {
+        ticks += 1;
+      }, 0);
+      try {
+        const opened = await JsonlSessionStore.open({
+          filePath,
+          cwd: "",
+          sessionId: "test-session",
+        });
+        expect(opened.getEntries().length).toBe(3001);
+        expect(ticks).toBeGreaterThan(0);
+      } finally {
+        clearInterval(timer);
+      }
+    } finally {
+      cleanup();
+    }
   });
 });

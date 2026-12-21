@@ -96,7 +96,7 @@ export async function createSessionStore(
   const location = await sessionManager.locate(sessionId);
   if (!location) throw new Error(`会话不存在：${sessionId}`);
 
-  return new JsonlSessionStore({
+  return JsonlSessionStore.open({
     filePath: location.logPath,
     cwd: location.cwd,
     sessionId,
@@ -107,17 +107,26 @@ export async function createRequestContext(params: {
   sessionId: string;
   location: SessionLocation;
   modelLabel: string;
+  /** C27：runId 先交给 RunHub 占位，recorder 必须用同一个 */
+  runId?: string;
 }): Promise<RequestContext> {
-  const store = new JsonlSessionStore({
+  const store = await JsonlSessionStore.open({
     filePath: params.location.logPath,
     cwd: params.location.cwd,
     sessionId: params.sessionId,
   });
-  const recorder = TraceRecorder.create(
-    params.location.dir,
-    params.modelLabel,
-    params.sessionId,
-  );
+  const recorder = params.runId
+    ? TraceRecorder.createWithRunId({
+        sessionDirPath: params.location.dir,
+        model: params.modelLabel,
+        sessionId: params.sessionId,
+        runId: params.runId,
+      })
+    : TraceRecorder.create(
+        params.location.dir,
+        params.modelLabel,
+        params.sessionId,
+      );
   await recorder.init();
   return {
     store,
