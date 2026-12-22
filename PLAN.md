@@ -181,7 +181,6 @@
 | C4 | 定时任务 | DSH schedule | — |
 | C7 | 设置页 | DSH settings / pi .pi/；← **依赖 C6（工作区）** | `doc/plan/c7-config.md` |
 | C9 | 代码执行器（python） | smolagents local_python_executor；← **依赖 C2（沙箱）** | — |
-| C25 | **多模型支持**（2026-12-22 用户定目标）：① 支持国内几家顶尖大模型厂商（含百炼千问、小米等） ② 支持自定义厂商 ③ 添加模型配置页面 + 输入框下方模型选择器（验证本版暂不做） | pi `packages/ai`（pi-ai 1.11 已安装）；DSH `llm-pi-ai`、pi-web `ModelRuntime` 的接入与选择层可参考；我们的 `config.provider` + `TeachingModel` 接缝已留 | `doc/plan/c25-multi-provider.md`（详案+实施步骤草案已出 · 待审） |
 | C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
@@ -356,6 +355,7 @@
 | B11 | **会话级运行锁**（外部评估 S3）：route.ts POST 入口 per-session 占用表（`Map<sessionId, runId>`），占用中返回 409 + 明确文案，finally 释放 | 所有成熟 harness 隐含前提 | 已并入 C27（跟它，不跟本项）｜验收：并发两请求同 session → 第二个 409；不同 session 不受影响 |
 | C27 | **刷新后重连正在跑的 run**（2026-09-14 从「条件触发」**升为排期项**）：runStore 是内存态，刷新即丢 —— **在作品里是明显短板** | opencode `Session Runtime` 形态（run 与 POST 连接**解耦** + 可重连订阅）；对照我们的 `app/lib/run-store.ts`（内存态 zustand） | `doc/plan/c27-run-reconnect.md`（2026-12-18 第二版：与 C115 合并成一批；2026-12-21 已定案，N1–N10 全确认；并入 B11 会话级运行锁；交付 2026-12-21：b9c5710..f650167，用户验收「我暂时没测出问题」） |
 | C115 | **长会话读取与切换性能**：刷新、切换、新建会话不再被会话文件的全文读取与解析卡住（列表只读摘要、历史先取尾部一页、取消过期加载、缓存按文件大小与修改时间复用） | 2026-12-18 真实长任务场景：刷新默认会话时旧历史加载不取消；Node 单线程被全文 JSON.parse 与同步读取占住，新建会话请求也要排队；DSH 实测最大会话 66.1MB / 121,588 行，全量 JSON.parse 约 486ms、内存约 1GB（量级参考，非 statve 基准）；与 C27 共用一条读取链路，合并设计见同一详案 | `doc/plan/c27-run-reconnect.md`（与 C27 共用详案；2026-12-21 已定案并交付，同一批 b9c5710..f650167，全量 1592/2） |
+| C25 | **多模型支持**：国内厂商（DeepSeek / 千问 Token Plan / 智谱 GLM / Kimi / MiniMax / 小米）+ 百炼等自定义 OpenAI 兼容厂商；配置页「模型」tab + 输入框模型选择器；内置厂商填 key 后「验证并获取模型」→ 只勾选要用的 1–N 个保存，之后列表/选择器只出现已勾选；自定义永远手填。共用弹框壳（配置定高 760 / 添加 700）并迁移配置、选文件夹 | 用户 2026-12-22 逐项确认（含验证拉列表、只在点验证时刷新、切模型容量检查与缺失 usage 降级）；pi `packages/ai`（pi-ai 1.11 已装，动态验证由我们调厂商列模型接口）；DSH `llm-pi-ai` 与 pi-web `ModelRuntime` 的接入/选择层可参考；`config.provider` + `TeachingModel` 接缝已留 | `doc/plan/c25-multi-provider.md`（详案 + 验收已定；2026-12-22 交付：`b9e8f54`（后端核心）、`6982442`（界面）+ docs 收尾提交；全量 1653 passed / 2 skipped；未做真实 key 真机） |
 
 ### 7.4 落地原则（核心规则）
 
