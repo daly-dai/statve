@@ -11,6 +11,7 @@
 //   message   消息本体
 //   compaction 旧消息摘要（上下文超窗口时替代被压缩的部分）
 //   todo      任务清单快照
+//   settings  会话级设置快照（模型、思考档位；C25）
 //
 // **线性日志**（C18 砍树，2026-09-14）：条目按写入顺序排列，顺序即对话顺序。
 // 这里原先是一棵"会话树"（id/parentId + switchLeaf），但它是预挖的空壳——
@@ -34,14 +35,21 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type {
   AgentMessage,
   SessionEntry,
+  SessionModelRef,
+  SessionSettings,
   SessionStats,
   TodoItem,
 } from "../../types";
-import { createCompactionSummaryMessage, isTextContent } from "../../message";
+import {
+  createCompactionSummaryMessage,
+  isTextContent,
+  usageWasReported,
+} from "../../message";
 
 type MessageEntry = Extract<SessionEntry, { type: "message" }>;
 export type CompactionEntry = Extract<SessionEntry, { type: "compaction" }>;
 type TodoEntry = Extract<SessionEntry, { type: "todo" }>;
+type SettingsEntry = Extract<SessionEntry, { type: "settings" }>;
 
 const LOAD_YIELD_EVERY_LINES = 200;
 
@@ -132,18 +140,22 @@ export class JsonlSessionStore {
     let turns = 0;
     let tools = 0;
     let tokens = 0;
+    let tokensKnown = true;
 
     for (const entry of this.entries) {
       if (entry.type !== "message") continue;
       if (entry.message.role === "assistant") {
         turns += 1;
         tokens += entry.message.usage.totalTokens;
+        if (!usageWasReported(entry.message)) tokensKnown = false;
       } else if (entry.message.role === "toolResult") {
         tools += 1;
       }
     }
 
-    return { turns, tools, tokens };
+    return tokensKnown
+      ? { turns, tools, tokens }
+      : { turns, tools, tokens, tokensKnown: false };
   }
 
   /** 清空会话：删文件 + 重置内存态 + 重写头 */
@@ -191,6 +203,54 @@ export class JsonlSessionStore {
       if (entry.type === "todo") return entry.todos;
     }
     return undefined;
+  }
+
+  /**
+   * 追加一份完整的会话级设置快照（C25）。调用方负责把“当前模型 + 本次档位”
+   * 一起交进来：只写变化字段会让读的时候重新需要拼多条记录，正是本方案要消掉的。
+   */
+  async appendSettings(settings: {
+    model: SessionModelRef;
+    reasoning?: string;
+  }): Promise<string> {
+    const id = this.nextId();
+    const entry: SettingsEntry = {
+      type: "settings",
+      id,
+      timestamp: new Date().toISOString(),
+      model: { ...settings.model },
+      ...(settings.reasoning ? { reasoning: settings.reasoning } : {}),
+    };
+    await this.appendEntry(entry);
+    return id;
+  }
+
+  /**
+   * 当前生效的会话级设置；从没配置过 → undefined（由默认模型 / 默认档位决定）。
+   *
+   * 顺序折叠而不是只找最后一条：旧日志里 model / reasoning 是两种事件，
+   * 且 model 自带默认档位并作为旧档位的分界。现在新日志只写 settings，
+   * 这里保留旧分支只为不改写、不丢失已有会话；新 settings 会整份替换旧状态。
+   */
+  getLatestSettings(): SessionSettings | undefined {
+    let current: SessionSettings | undefined;
+    for (const entry of this.entriesInOrder()) {
+      if (entry.type === "settings") {
+        current = {
+          model: { ...entry.model },
+          ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
+        };
+      } else if (entry.type === "model") {
+        current = {
+          model: { provider: entry.provider, model: entry.model },
+          ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
+        };
+      } else if (entry.type === "reasoning") {
+        // 旧语义：reasoning 条目只覆盖档位，模型还是之前钉住的那个。
+        current = { ...(current ?? {}), reasoning: entry.level };
+      }
+    }
+    return current;
   }
 
   /**

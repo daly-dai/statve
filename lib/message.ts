@@ -86,3 +86,16 @@ export function isTextContent(
 ): block is TextContent {
   return block.type === "text";
 }
+
+/**
+ * 这一笔助手回复是否真的带回了厂商用量（C25）。
+ *
+ * 成功回复却 totalTokens=0，视为厂商没报 usage —— 不能当「真的花了 0 token」。
+ * error / aborted 的占位 usage 不算「没报」：它们本来就不是一次完整调用。
+ */
+export function usageWasReported(message: AssistantMessage): boolean {
+  if (message.stopReason === "error" || message.stopReason === "aborted") {
+    return true;
+  }
+  return message.usage.totalTokens > 0;
+}

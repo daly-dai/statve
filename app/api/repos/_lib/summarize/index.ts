@@ -16,7 +16,7 @@
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { selectModel } from "@/lib/selectModel";
+import { resolveDefaultBackgroundModel } from "@/lib/models/runtime";
 import { createUserMessage, messageText } from "@/lib/message";
 import { config } from "@/lib/config";
 import type { TeachingModel } from "@/lib/model";
@@ -117,7 +117,9 @@ export async function summarizeUpdate(params: {
 
   let model: TeachingModel;
   try {
-    ({ model } = selectModel());
+    const resolved = await resolveDefaultBackgroundModel();
+    if (!resolved.ok) throw new Error(resolved.error);
+    ({ model } = resolved);
   } catch {
     // 未配置 API key / MOCK 模式不可用 → 降级
     return { text: "", degraded: true };

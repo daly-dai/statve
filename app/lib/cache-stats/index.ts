@@ -91,3 +91,26 @@ export function cacheStatsOf(
     partial: stopped,
   };
 }
+
+/**
+ * 缓存数属于产出它的模型：切完模型、新一笔还没回来前，不拿旧模型的命中率冒充。
+ * 旧 env / Mock 路径的助手消息没有 provider/api origin，照旧显示。
+ */
+export function cacheStatsForModel(
+  messages: readonly AgentMessage[],
+  current: { kind: string; provider: string; model: string } | null,
+  stats: CacheStats | undefined,
+): CacheStats | undefined {
+  if (!current || !stats) return stats;
+  if (current.kind === "legacy" || current.kind === "mock") return stats;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "assistant") continue;
+    const origin = message.origin;
+    return origin?.provider === current.provider &&
+      origin.model === current.model
+      ? stats
+      : undefined;
+  }
+  return undefined;
+}

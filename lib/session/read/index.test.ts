@@ -291,6 +291,10 @@ describe("独立轻读数（readSessionReadouts）", () => {
         { content: "写读取层", status: "in_progress" },
         { content: "补测试", status: "pending" },
       ]);
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+      });
 
       const prep = store.prepareCompaction(1, 2);
       expect(prep).toBeDefined();
@@ -300,6 +304,10 @@ describe("独立轻读数（readSessionReadouts）", () => {
       const readout = await readSessionReadouts(logPath);
       expect(readout.stats).toEqual(store.stats());
       expect(readout.todos).toEqual(store.getLatestTodos() ?? []);
+      expect(readout.model).toEqual({
+        provider: "deepseek",
+        model: "deepseek-flash",
+      });
       expect(readout.pressureTokens).toBe(estimateTokens(store.buildContext()));
       expect(readout.version).toMatch(/^\d+:/);
     } finally {
@@ -320,6 +328,59 @@ describe("独立轻读数（readSessionReadouts）", () => {
       expect(second.version).not.toBe(first.version);
     } finally {
       cleanup();
+    }
+  });
+
+  it("读数盘的模型认最新 settings，也兼容只有旧 model 条目的日志", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+      });
+      const first = await readSessionReadouts(logPath);
+      expect(first.model).toEqual({
+        provider: "deepseek",
+        model: "deepseek-flash",
+      });
+
+      await store.appendSettings({
+        model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+      });
+      const second = await readSessionReadouts(logPath);
+      expect(second.model).toEqual({
+        provider: "custom-bailian",
+        model: "qwen3.7-plus",
+      });
+    } finally {
+      cleanup();
+    }
+
+    const legacyDir = mkdtempSync(join(tmpdir(), "session-read-legacy-"));
+    try {
+      const legacyPath = join(legacyDir, "session.jsonl");
+      const legacy = [
+        { type: "session", id: "s_legacy", timestamp: "t0", cwd: "" },
+        {
+          type: "model",
+          id: "entry_1",
+          timestamp: "t1",
+          provider: "deepseek",
+          model: "deepseek-v4-pro",
+        },
+      ];
+      writeFileSync(
+        legacyPath,
+        `${legacy.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+        "utf8",
+      );
+      const readout = await readSessionReadouts(legacyPath);
+      expect(readout.model).toEqual({
+        provider: "deepseek",
+        model: "deepseek-v4-pro",
+      });
+    } finally {
+      rmSync(legacyDir, { recursive: true, force: true });
     }
   });
 });

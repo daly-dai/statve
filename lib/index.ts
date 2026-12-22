@@ -32,6 +32,8 @@ export type {
   Usage,
   TodoItem,
   SessionEntry,
+  SessionModelRef,
+  SessionSettings,
   SessionStats,
   SessionResponse,
 } from "./types";

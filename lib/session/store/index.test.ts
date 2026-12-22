@@ -505,3 +505,227 @@ describe("JsonlSessionStore.open —— 异步加载", () => {
     }
   });
 });
+
+describe("C25：会话 settings 快照与缺失 usage", () => {
+  it("appendSettings 追加完整快照，getLatestSettings 取最新；不进上下文", async () => {
+    const { store, filePath, cleanup } = makeStore();
+    try {
+      expect(store.getLatestSettings()).toBeUndefined();
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+      });
+      await store.appendSettings({
+        model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+        reasoning: "low",
+      });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+        reasoning: "low",
+      });
+      expect(store.buildContext()).toEqual([]);
+
+      const written = readFileSync(filePath, "utf8")
+        .trim()
+        .split("\n")
+        .slice(1)
+        .map((line) => JSON.parse(line) as SessionEntry);
+      expect(written).toMatchObject([
+        {
+          type: "settings",
+          model: { provider: "deepseek", model: "deepseek-flash" },
+          reasoning: "high",
+        },
+        {
+          type: "settings",
+          model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+          reasoning: "low",
+        },
+      ]);
+      expect(written.every((entry) => entry.type === "settings")).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("settings 省略 reasoning = 当前模型没有档位，不能继承上一条", async () => {
+    const { store, cleanup } = makeStore();
+    try {
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+      });
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "max",
+      });
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "no-reasoning-model" },
+      });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "no-reasoning-model" },
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("旧 model/reasoning 只读兼容：按旧分界语义折叠，不改文件；新 settings 覆盖旧状态", async () => {
+    const { filePath, cleanup } = makeStore();
+    try {
+      const legacy = [
+        { type: "session", id: "test-session", timestamp: "t0", cwd: "" },
+        {
+          type: "model",
+          id: "entry_1",
+          timestamp: "t1",
+          provider: "deepseek",
+          model: "deepseek-flash",
+          reasoning: "high",
+        },
+        {
+          type: "reasoning",
+          id: "entry_2",
+          timestamp: "t2",
+          level: "low",
+        },
+      ];
+      writeFileSync(
+        filePath,
+        `${legacy.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+        "utf8",
+      );
+      const rawBefore = readFileSync(filePath, "utf8");
+      const opened = await JsonlSessionStore.open({
+        filePath,
+        cwd: "",
+        sessionId: "test-session",
+      });
+      expect(opened.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "low",
+      });
+      expect(readFileSync(filePath, "utf8")).toBe(rawBefore);
+
+      await opened.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "high",
+      });
+      expect(opened.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "high",
+      });
+      const after = readFileSync(filePath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as SessionEntry);
+      expect(after.map((entry) => entry.type)).toEqual([
+        "session",
+        "model",
+        "reasoning",
+        "settings",
+      ]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("旧日志的 model 仍是档位分界：新 model 没带档位就清空旧档位", async () => {
+    const { filePath, cleanup } = makeStore();
+    try {
+      const legacy = [
+        { type: "session", id: "test-session", timestamp: "t0", cwd: "" },
+        {
+          type: "model",
+          id: "entry_1",
+          timestamp: "t1",
+          provider: "deepseek",
+          model: "deepseek-flash",
+          reasoning: "high",
+        },
+        {
+          type: "reasoning",
+          id: "entry_2",
+          timestamp: "t2",
+          level: "low",
+        },
+        {
+          type: "model",
+          id: "entry_3",
+          timestamp: "t3",
+          provider: "deepseek",
+          model: "no-reasoning-model",
+        },
+      ];
+      writeFileSync(
+        filePath,
+        `${legacy.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+        "utf8",
+      );
+      const opened = await JsonlSessionStore.open({
+        filePath,
+        cwd: "",
+        sessionId: "test-session",
+      });
+      expect(opened.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "no-reasoning-model" },
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("旧日志只有 reasoning、还没有 model：兼容读取但不伪造模型", async () => {
+    const { filePath, cleanup } = makeStore();
+    try {
+      const legacy = [
+        { type: "session", id: "test-session", timestamp: "t0", cwd: "" },
+        {
+          type: "reasoning",
+          id: "entry_1",
+          timestamp: "t1",
+          level: "low",
+        },
+      ];
+      writeFileSync(
+        filePath,
+        `${legacy.map((entry) => JSON.stringify(entry)).join("\n")}\n`,
+        "utf8",
+      );
+      const opened = await JsonlSessionStore.open({
+        filePath,
+        cwd: "",
+        sessionId: "test-session",
+      });
+      expect(opened.getLatestSettings()).toEqual({ reasoning: "low" });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("成功回复但 usage 全 0 → tokensKnown=false；settings 条目不干扰统计", async () => {
+    const { store, cleanup } = makeStore();
+    try {
+      await store.appendMessage(createUserMessage("hi"));
+      await store.appendMessage({
+        role: "assistant",
+        content: [text("没报 usage")],
+        stopReason: "stop",
+        usage: { input: 0, output: 0, totalTokens: 0 },
+        timestamp: 1,
+      });
+      await store.appendSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+      });
+      const stats = store.stats();
+      expect(stats).toMatchObject({
+        turns: 1,
+        tools: 0,
+        tokens: 0,
+        tokensKnown: false,
+      });
+    } finally {
+      cleanup();
+    }
+  });
+});

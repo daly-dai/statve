@@ -17,13 +17,13 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib/session";
-import { config, getApprovalMode } from "@/lib";
+import { getApprovalMode } from "@/lib";
+import { resolveSessionModel } from "@/lib/models/runtime";
 import type { RequestModelInfo } from "@/app/lib/request-view";
 import {
   createSessionStore,
   toolContextForWorkspace,
 } from "../chat/_pipeline/context";
-import { selectModelSafe } from "../chat/_pipeline/model";
 import { describeRequest } from "../chat/_pipeline/request-view";
 
 export const runtime = "nodejs";
@@ -46,19 +46,20 @@ export async function GET(req: NextRequest) {
   }
 
   // 缺 key 时模型不可用，但提示词 / 工具照常能看 —— 所以只是 model 字段带 error
-  const selected = selectModelSafe();
+  const store = await createSessionStore(sessionId);
+  const selected = await resolveSessionModel({ store });
   const model: RequestModelInfo = selected.ok
     ? {
-        label: selected.label,
-        model: selected.label === "mock" ? "mock" : config.provider.model,
-        contextWindow: config.provider.contextWindow,
+        label: selected.info.label,
+        model: selected.info.model,
+        contextWindow: selected.info.contextWindow,
       }
     : { error: selected.error };
 
   try {
     const view = await describeRequest({
       sessionId,
-      store: await createSessionStore(sessionId),
+      store,
       toolContext: toolContextForWorkspace(location.cwd),
       model,
       approval: getApprovalMode(sessionId),
