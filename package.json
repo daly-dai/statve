@@ -25,6 +25,7 @@
     ]
   },
   "dependencies": {
+    "@earendil-works/pi-ai": "^1.11.0",
     "@joplin/turndown-plugin-gfm": "^1.0.68",
     "@modelcontextprotocol/client": "2.4.0",
     "highlight.js": "^11.12.0",
