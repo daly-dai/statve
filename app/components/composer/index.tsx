@@ -22,6 +22,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
+import type { ReactNode } from "react";
 import { TriggerMenu } from "../trigger-menu";
 import { ContextMeter } from "../context-meter";
 import { ConnectionNotice, type ConnectionState } from "../connection-notice";
@@ -54,7 +55,9 @@ function readoutText(
 ): string {
   if (readouts.pending) return "读数加载中…";
   if (readouts.error) return "读数暂不可用";
-  return `${stats.turns} 轮 · ${stats.tools} 工具 · ${formatTokens(stats.tokens)} token`;
+  const tokenText =
+    stats.tokensKnown === false ? "—" : formatTokens(stats.tokens);
+  return `${stats.turns} 轮 · ${stats.tools} 工具 · ${tokenText} token`;
 }
 
 /** 发送 / 停止钮的真实弹簧参数（原型同款：按下 0.9、松手带一点回弹） */
@@ -78,6 +81,10 @@ type ComposerProps = {
   };
   /** 这一轮的缓存命中读数（C68）：圆环面板里的三行。缺席 = provider 没报 */
   cacheStats: CacheStats | undefined;
+  /** 输入框右下角的模型入口（C25）：由页面接 ModelPicker，Composer 不认识模型服务 */
+  modelPicker: ReactNode;
+  /** 当前模型不可用时的提示（C25，输入框上方；不静默回退） */
+  modelNotice?: string;
   /** 空会话：卡片内顶部那行工作空间名 + 换一句 placeholder */
   empty: { visible: boolean; workspaceName?: string };
   /**
@@ -96,6 +103,8 @@ export function Composer({
   contextPressure,
   ui,
   cacheStats,
+  modelPicker,
+  modelNotice,
   empty,
   state,
 }: ComposerProps) {
@@ -122,6 +131,14 @@ export function Composer({
   return (
     <>
       <ConnectionNotice state={ui.connection} />
+      {modelNotice ? (
+        <div className={styles.modelNotice} role="alert">
+          <span className={styles.noticeMark} aria-hidden="true">
+            !
+          </span>
+          <span>{modelNotice}</span>
+        </div>
+      ) : null}
       <form
         className={formClass}
         onSubmit={(event) => {
@@ -187,11 +204,7 @@ export function Composer({
               onChange={approval.onChange}
             />
             <div className={styles.consoleActionsRight}>
-              <ContextMeter
-                pressure={contextPressure}
-                cacheStats={cacheStats}
-                pending={ui.readouts.pending}
-              />
+              {modelPicker}
               <SubmitButton run={run} input={input} />
             </div>
           </div>
@@ -203,6 +216,11 @@ export function Composer({
           <span className={styles.statusStats}>
             {readoutText(stats, ui.readouts)}
           </span>
+          <ContextMeter
+            pressure={contextPressure}
+            cacheStats={cacheStats}
+            pending={ui.readouts.pending}
+          />
         </div>
       </form>
     </>

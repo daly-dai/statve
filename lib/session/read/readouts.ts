@@ -8,7 +8,10 @@
 // ============================================================
 
 import { stat } from "node:fs/promises";
-import { createCompactionSummaryMessage } from "../../message";
+import {
+  createCompactionSummaryMessage,
+  usageWasReported,
+} from "../../message";
 import { estimateMessageTokens } from "../store";
 import type { SessionStats, TodoItem } from "../../types";
 import { entriesForward } from "./forward";
@@ -19,6 +22,8 @@ export type SessionReadouts = {
   todos: TodoItem[];
   /** = estimateTokens(buildContext()) */
   pressureTokens: number;
+  /** 会话最新选过的模型（C25）；没选过 → undefined */
+  model?: { provider: string; model: string };
   version: string;
 };
 
@@ -34,6 +39,7 @@ type FirstPass = {
   stats: SessionStats;
   todos: TodoItem[];
   latestCompaction: CompactionFacts | null;
+  model?: { provider: string; model: string };
 };
 
 const readoutsCache = new Map<string, SessionReadouts>();
@@ -56,6 +62,7 @@ export async function readSessionReadouts(
     stats: first.stats,
     todos: first.todos,
     pressureTokens,
+    ...(first.model ? { model: first.model } : {}),
     version,
   };
   readoutsCache.set(logPath, value);
@@ -74,25 +81,25 @@ async function firstPass(
   logPath: string,
   endOffset: number,
 ): Promise<FirstPass> {
+  let tokensKnown = true;
   const stats: SessionStats = { turns: 0, tools: 0, tokens: 0 };
   let todos: TodoItem[] = [];
   let latestCompaction: CompactionFacts | null = null;
+  let model: FirstPass["model"];
 
   for await (const entry of entriesForward(logPath, endOffset)) {
-    if (entry.type === "message") {
-      if (entry.message.role === "assistant") {
-        stats.turns += 1;
-        stats.tokens += entry.message.usage.totalTokens;
-      } else if (entry.message.role === "toolResult") {
-        stats.tools += 1;
-      }
-      continue;
-    }
-    if (entry.type === "todo") {
+    if (entry.type === "message" && entry.message.role === "assistant") {
+      stats.turns += 1;
+      stats.tokens += entry.message.usage.totalTokens;
+      if (!usageWasReported(entry.message)) tokensKnown = false;
+    } else if (
+      entry.type === "message" &&
+      entry.message.role === "toolResult"
+    ) {
+      stats.tools += 1;
+    } else if (entry.type === "todo") {
       todos = entry.todos;
-      continue;
-    }
-    if (entry.type === "compaction") {
+    } else if (entry.type === "compaction") {
       latestCompaction = {
         id: entry.id,
         firstKeptEntryId: entry.firstKeptEntryId,
@@ -100,10 +107,16 @@ async function firstPass(
         tokensBefore: entry.tokensBefore,
         timestamp: entry.timestamp,
       };
+    } else if (entry.type === "settings") {
+      model = { provider: entry.model.provider, model: entry.model.model };
+    } else if (entry.type === "model") {
+      // 旧日志只读兼容：新格式只有 settings，不再写 model 条目。
+      model = { provider: entry.provider, model: entry.model };
     }
   }
 
-  return { stats, todos, latestCompaction };
+  if (!tokensKnown) stats.tokensKnown = false;
+  return { stats, todos, latestCompaction, ...(model ? { model } : {}) };
 }
 
 /**

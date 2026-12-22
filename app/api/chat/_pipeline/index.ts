@@ -37,9 +37,12 @@ import { prepareModelRequest } from "./request-view";
 import { getMcpHost } from "@/lib/mcp/runtime";
 import { maybeCompact } from "./compact";
 import { computeContextPressure } from "./context";
+import type { ModelInfo } from "@/lib/models/types";
 
 export type RunPipelineParams = {
   model: TeachingModel;
+  /** 当前会话模型元数据（contextWindow 等；C25） */
+  modelInfo: ModelInfo;
   userMessage: AgentMessage;
   store: JsonlSessionStore;
   // 轨迹记录器
@@ -70,8 +73,16 @@ export type RunPipelineParams = {
 
 // 运行整个 pipeline：用户消息 + 落盘 + Agent Loop + 压缩 + 推 done
 export async function runPipeline(params: RunPipelineParams) {
-  const { model, userMessage, store, recorder, send, signal, toolContext } =
-    params;
+  const {
+    model,
+    modelInfo,
+    userMessage,
+    store,
+    recorder,
+    send,
+    signal,
+    toolContext,
+  } = params;
 
   // 1) 用户消息生命周期事件：既进 SSE（前端画气泡），也进轨迹（黑匣子）
   const userStart = { type: "message_start" as const, message: userMessage };
@@ -201,6 +212,7 @@ export async function runPipeline(params: RunPipelineParams) {
   await maybeCompact({
     store,
     model,
+    contextWindow: modelInfo.contextWindow,
     signal,
     onCompacting: (tokensBefore) => send({ type: "compacting", tokensBefore }),
   });
@@ -211,7 +223,7 @@ export async function runPipeline(params: RunPipelineParams) {
     runId: recorder.runId,
     stats: store.stats(),
     todos: store.getLatestTodos() ?? [],
-    contextPressure: computeContextPressure(store),
+    contextPressure: computeContextPressure(store, modelInfo.contextWindow),
   });
 }
 

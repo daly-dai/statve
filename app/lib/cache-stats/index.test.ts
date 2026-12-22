@@ -9,7 +9,7 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
-import { cacheStatsOf } from ".";
+import { cacheStatsForModel, cacheStatsOf } from ".";
 import type { AgentMessage, Usage } from "@/lib/types";
 
 /** 一条用户消息（作为轮次分隔） */
@@ -183,5 +183,63 @@ describe("cacheStatsOf —— 没报就是没报", () => {
     const stats = cacheStatsOf(messages);
     if (stats?.kind !== "measured") throw new Error("应是 measured");
     expect(stats.percent).toBe(105);
+  });
+});
+
+describe("cacheStatsForModel —— 旧模型的命中率不冒充新模型", () => {
+  const stats = {
+    kind: "measured" as const,
+    calls: 1,
+    input: 100,
+    cached: 80,
+    percent: 80,
+    partial: false,
+  };
+  const withOrigin = (provider: string, model: string): AgentMessage => ({
+    role: "assistant",
+    content: [{ type: "text", text: "ok" }],
+    stopReason: "stop",
+    usage: usage(100, 80),
+    origin: { baseUrl: "https://x", provider, model },
+    timestamp: 1,
+  });
+
+  it("最后一条助手回复的产地 = 当前模型 → 保留", () => {
+    const messages = [user("x"), withOrigin("deepseek", "deepseek-flash")];
+    expect(
+      cacheStatsForModel(
+        messages,
+        { kind: "builtin", provider: "deepseek", model: "deepseek-flash" },
+        stats,
+      ),
+    ).toBe(stats);
+  });
+
+  it("切到另一个模型 / 还没回复 → 不显示旧缓存", () => {
+    const messages = [user("x"), withOrigin("deepseek", "deepseek-flash")];
+    expect(
+      cacheStatsForModel(
+        messages,
+        { kind: "builtin", provider: "deepseek", model: "deepseek-v4-pro" },
+        stats,
+      ),
+    ).toBeUndefined();
+    expect(
+      cacheStatsForModel(
+        [user("x")],
+        { kind: "builtin", provider: "deepseek", model: "deepseek-flash" },
+        stats,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("旧 env / Mock 没有 provider origin → 照原样显示", () => {
+    expect(
+      cacheStatsForModel(
+        [],
+        { kind: "legacy", provider: "legacy", model: "x" },
+        stats,
+      ),
+    ).toBe(stats);
   });
 });

@@ -6,7 +6,7 @@
 // 形态来自用户逐条确认过的静态原型（文件已于 2026-12-10 清理）：
 //   · 入口在左侧栏**最底部固定**（不随会话列表滚动）
 //   · 弹框**不是页面**：宽度 min(880px,100%)、高度 min(620px, calc(100vh - 64px))，超出滚动
-//   · **tab 在左边**（176px | 1fr 左右布局）—— 以后还会加：扩展 · 模型 · 审批与沙箱 · 工作区记忆
+//   · **tab 在左边**（176px | 1fr 左右布局）—— C25 已加「模型」；以后还会加：扩展 · 审批与沙箱 · 工作区记忆
 //   · 每行只有**一个开关**，不配「开/关」中文；关掉后整行文字变灰
 //
 // 三条约束（都是踩过的坑，不是审美）：
@@ -24,6 +24,8 @@ import styles from "./config-dialog.module.css";
 import { SkillsPane, Switch } from "./panes";
 // toast 也单独一个文件（2026-12-09，C94）：计时 / 暂停 / 堆叠不该塞进这一页
 import { ToastStack, useToasts, type ToastInput } from "./toast";
+import { Modal } from "@/app/components/ui/modal";
+import { ModelsPane } from "@/app/components/models-pane";
 import {
   getConfig,
   setMcpServerEnabled,
@@ -37,12 +39,13 @@ import type {
   McpTestResult,
 } from "@/app/services/config/types";
 
-type Tab = "mcp" | "skills";
+type Tab = "mcp" | "skills" | "models";
 
 /** 左 tab。顺序 = 以后加新页时它长在哪（扩展 / 模型 / 审批与沙箱 / 工作区记忆） */
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "mcp", label: "MCP server" },
   { id: "skills", label: "技能" },
+  { id: "models", label: "模型" },
 ];
 
 /**
@@ -111,9 +114,11 @@ export function ConfigEntry({
 export function ConfigDialog({
   onClose,
   onCreateSkill,
+  onModelsChanged,
 }: {
   onClose: () => void;
   onCreateSkill?: (skillsRoot: string) => void;
+  onModelsChanged?: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("mcp");
   const [data, setData] = useState<ConfigData | null>(null);
@@ -148,14 +153,6 @@ export function ConfigDialog({
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const toggleMcp = useCallback(
     async (server: ConfigMcpServer) => {
@@ -221,88 +218,66 @@ export function ConfigDialog({
   );
 
   return (
-    <div
-      className={styles.overlay}
-      onMouseDown={(event) => {
-        // 点遮罩关闭：只在"按下的就是遮罩本身"时关 —— 从弹框里拖选文字
-        // 松手时落在遮罩上，用 click 会把弹框误关
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <Modal
+      onClose={onClose}
+      size="wide"
+      title="配置"
+      description="改动即时生效，不需要重启"
+      scroll={false}
     >
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="配置"
-      >
-        {/* toast 层（fixed 定位，不受弹框裁切）；结果不留在行里 */}
-        <ToastStack toasts={toasts} onDismiss={dismissToast} />
-
-        <header className={styles.head}>
-          <div>
-            <h1 className={styles.title}>配置</h1>
-            <div className={styles.subtitle}>改动即时生效，不需要重启</div>
-          </div>
-          <button
-            type="button"
-            className={styles.close}
-            onClick={onClose}
-            aria-label="关闭"
-          >
-            ✕
-          </button>
-        </header>
-
-        <div className={styles.body}>
-          <nav className={styles.nav} aria-label="配置分类">
-            <div className={styles.navLabel}>能力</div>
-            {TABS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={styles.navItem}
-                aria-current={tab === item.id ? "page" : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                {/* ⚠️ 这里原来有个"条目数"（MCP 4 / 技能 39）。2026-12-04 用户：
+      {/* toast 层（fixed 定位，不受弹框裁切）；结果不留在行里 */}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <div className={styles.body}>
+        <nav className={styles.nav} aria-label="配置分类">
+          <div className={styles.navLabel}>能力</div>
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={styles.navItem}
+              aria-current={tab === item.id ? "page" : undefined}
+              onClick={() => setTab(item.id)}
+            >
+              {/* ⚠️ 这里原来有个"条目数"（MCP 4 / 技能 39）。2026-12-04 用户：
                     「skill mcp 禁用之后 左侧 tab 的统计数据没有变化 移除掉……没啥用」
                     —— 它数的是**条目数**，关掉一台/一个不会变，所以既不动也没意义。 */}
-                <span>{item.label}</span>
-              </button>
-            ))}
-            <div className={styles.navFuture}>
-              以后还会有：扩展 · 模型 · 审批与沙箱 · 工作区记忆
-            </div>
-          </nav>
-
-          <div className={styles.panes}>
-            {loadError ? (
-              <div className={styles.loadError} role="alert">
-                读配置失败：{loadError}
-              </div>
-            ) : null}
-            {tab === "mcp" ? (
-              <McpPane
-                data={data}
-                busy={busy}
-                rowErrors={rowErrors}
-                testing={testing}
-                onToggle={toggleMcp}
-                onTest={testMcp}
-              />
-            ) : (
-              <SkillsPane
-                data={data}
-                busy={busy}
-                rowErrors={rowErrors}
-                onToggle={toggleSkill}
-                onCreateSkill={onCreateSkill}
-              />
-            )}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <div className={styles.navFuture}>
+            以后还会有：扩展 · 审批与沙箱 · 工作区记忆
           </div>
+        </nav>
+
+        <div className={styles.panes}>
+          {loadError ? (
+            <div className={styles.loadError} role="alert">
+              读配置失败：{loadError}
+            </div>
+          ) : null}
+          {tab === "mcp" && (
+            <McpPane
+              data={data}
+              busy={busy}
+              rowErrors={rowErrors}
+              testing={testing}
+              onToggle={toggleMcp}
+              onTest={testMcp}
+            />
+          )}
+          {tab === "skills" && (
+            <SkillsPane
+              data={data}
+              busy={busy}
+              rowErrors={rowErrors}
+              onToggle={toggleSkill}
+              onCreateSkill={onCreateSkill}
+            />
+          )}
+          {tab === "models" && <ModelsPane onChanged={onModelsChanged} />}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 

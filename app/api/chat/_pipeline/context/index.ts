@@ -42,10 +42,11 @@ export type RequestContext = {
  *  容量 = provider 上下文窗口。GET 历史与 done 帧共用。 */
 export function computeContextPressure(
   store: JsonlSessionStore,
+  contextWindow: number = config.provider.contextWindow,
 ): ContextPressure {
   return {
     pressureTokens: estimateTokens(store.buildContext()),
-    contextWindow: config.provider.contextWindow,
+    contextWindow,
   };
 }
 

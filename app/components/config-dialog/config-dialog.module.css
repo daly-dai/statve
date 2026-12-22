@@ -113,6 +113,7 @@
 .body {
   flex: 1;
   min-height: 0;
+  height: 100%;
   display: grid;
   /* tab 在左，内容在右（用户 2026-12-04 定） */
   grid-template-columns: 176px minmax(0, 1fr);

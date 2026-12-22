@@ -23,11 +23,12 @@ import { summarizeAndCommit } from "@/lib/commands/compact";
 export async function maybeCompact(params: {
   store: JsonlSessionStore;
   model: TeachingModel;
+  contextWindow: number;
   signal: AbortSignal;
   onCompacting: (tokensBefore: number) => void;
 }): Promise<void> {
   const prep = params.store.prepareCompaction(
-    config.provider.contextWindow - config.provider.reserveTokens,
+    params.contextWindow - config.provider.reserveTokens,
     compactKeepRecent(),
   );
   if (!prep || prep.tokensToSummarize < config.agent.minCompactTokens) {

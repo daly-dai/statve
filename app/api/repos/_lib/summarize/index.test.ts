@@ -6,7 +6,7 @@
 //     无 key（selectModel 抛错）降级 degraded / 模型 error 降级 / 空输出降级
 //   - saveUpdateLog：落盘到 workspace/更新日志/<日期>-<项目>.md
 //
-// mock 策略：vi.mock selectModel（返回 FakeModel）与 config（临时目录）。
+// mock 策略：vi.mock 模型解析（返回 FakeModel）与 config（临时目录）。
 // ============================================================
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -50,8 +50,24 @@ class FakeModel implements TeachingModel {
 
 const fakeModel = new FakeModel();
 
-vi.mock("@/lib/selectModel", () => ({
-  selectModel: vi.fn(() => ({ model: fakeModel, label: "fake" })),
+vi.mock("@/lib/models/runtime", () => ({
+  // 背景摘要走默认模型解析（C25）；这里不需要碰 pi-ai / 配置存储
+  resolveDefaultBackgroundModel: vi.fn(async () => ({
+    ok: true,
+    model: fakeModel,
+    info: {
+      provider: "fake",
+      model: "fake",
+      providerName: "Fake",
+      modelName: "fake",
+      label: "fake",
+      kind: "legacy",
+      contextWindow: 128000,
+      maxTokens: 0,
+    },
+    ref: { provider: "fake", model: "fake" },
+    shouldPin: false,
+  })),
 }));
 
 vi.mock("@/lib/config", () => ({

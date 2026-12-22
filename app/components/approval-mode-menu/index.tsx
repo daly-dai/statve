@@ -18,6 +18,7 @@
 // ============================================================
 
 import { Menu } from "../ui/menu";
+import { ChevronDownIcon } from "../ui/icons";
 import type { ApprovalMode } from "../../services/chat/types";
 import { APPROVAL_MODES } from "@/app/lib/approval-modes";
 import styles from "./approval-mode-menu.module.css";
@@ -49,9 +50,7 @@ export function ApprovalModeMenu({ mode, onChange }: ApprovalModeMenuProps) {
     >
       <span className={styles.label}>审批</span>
       <span className={styles.value}>{current.label}</span>
-      <span className={styles.caret} aria-hidden="true">
-        ▾
-      </span>
+      <ChevronDownIcon size={10} className={styles.caret} />
     </Menu>
   );
 }

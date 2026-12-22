@@ -1,0 +1,129 @@
+/* ============================================================
+   ui/modal —— 共用弹框壳（C25）
+   尺寸是用户确认过的：配置 880×760；添加模型 560×700；选文件夹 680×500。
+   窗口矮时只按视口上限收缩，不随内容长 / 缩。
+   ============================================================ */
+
+.layer {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(17, 19, 21, 0.28);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--plate);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: 0 18px 48px rgba(17, 19, 21, 0.18);
+  outline: none;
+}
+
+.wide {
+  width: min(880px, 100%);
+  height: min(760px, calc(100dvh - 64px));
+}
+
+.form {
+  width: min(560px, 100%);
+  height: min(700px, calc(100dvh - 64px));
+}
+
+.picker {
+  width: min(680px, 100%);
+  height: min(500px, calc(100dvh - 32px));
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.headCopy {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.description {
+  margin-top: 2px;
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink-faint);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.close:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 18px 14px;
+}
+
+.bodyFlush {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.footer {
+  flex: none;
+}
+
+@media (max-width: 760px) {
+  .layer {
+    padding: 12px;
+  }
+
+  .wide,
+  .form {
+    height: min(760px, calc(100dvh - 24px));
+  }
+
+  .form {
+    height: min(700px, calc(100dvh - 24px));
+  }
+
+  .picker {
+    height: min(500px, calc(100dvh - 24px));
+  }
+}

@@ -15,7 +15,7 @@ import { NextResponse } from "next/server";
 import { isValidSessionId } from "@/lib";
 import { createCommands } from "../_pipeline/commands";
 import { createSessionStore } from "../_pipeline/context";
-import { selectModelSafe } from "../_pipeline/model";
+import { resolveSessionModel } from "@/lib/models/runtime";
 import { parseSlashName } from "@/lib/commands/parse";
 import { createNoticeMessage } from "@/lib/message";
 import { runHub } from "../_lib/run-hub";
@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const selected = selectModelSafe();
+  const selected = await resolveSessionModel({ store });
   if (!selected.ok) {
     return NextResponse.json({ error: selected.error }, { status: 400 });
   }

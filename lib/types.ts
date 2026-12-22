@@ -65,7 +65,7 @@ export type UserMessage = {
 export type AssistantMessage = {
   role: "assistant";
   content: Array<TextContent | ToolCallContent | ReasoningContent>;
-  stopReason: "stop" | "toolUse" | "error" | "aborted";
+  stopReason: "stop" | "toolUse" | "length" | "error" | "aborted";
   usage: Usage;
   timestamp: number;
   errorMessage?: string;
@@ -80,7 +80,19 @@ export type AssistantMessage = {
    * 为什么是 `baseUrl` 而不是我们自己的 `provider` 标签：决定线上兼容性的是**端点** ——
    * 同一个 model id 走官方直连和走网关，行为可能不同（DSH 的"网关靠哈希恢复签名"那条坑）。
    */
-  origin?: { baseUrl: string; model: string };
+  origin?: {
+    baseUrl: string;
+    model: string;
+    /** 产地厂商 id / 协议；旧数据没有这两项仍按外来消息处理（C25） */
+    provider?: string;
+    api?: string;
+  };
+  /**
+   * 厂商回放元数据（C25）：pi-ai 的 thinkingSignature / textSignature /
+   * thoughtSignature / responseId 等。**引擎与 UI 都不读它** —— 原样存取，
+   * 只有 PiAiModel 适配器解释。必须可 JSON 序列化（会话文件是 JSONL）。
+   */
+  replay?: Record<string, unknown>;
 };
 
 export type ToolResultMessage = {
@@ -256,6 +268,21 @@ export type TodoItem = {
 // （`todo` 就是同款先例：状态变更靠追加条目表达，不靠改历史行）。
 // compaction 条目记录「旧消息摘要」：上下文超窗口时用它替代被压缩的旧消息。
 // todo 条目记录「任务清单快照」：模型每次整表替换，取最后一条。
+/** 会话配置里的模型指向（独立于 ModelRef，避免 lib 协议层依赖 models 模块） */
+export type SessionModelRef = {
+  provider: string;
+  model: string;
+};
+
+/**
+ * 当前会话级设置（C25）：只表示会话显式保存过的值。
+ * 缺 `model` = 还没钉模型（只有旧日志可能出现）；缺 `reasoning` = 当前没有选定档位。
+ */
+export type SessionSettings = {
+  model?: SessionModelRef;
+  reasoning?: string;
+};
+
 export type SessionEntry =
   | {
       type: "session";
@@ -289,6 +316,39 @@ export type SessionEntry =
       id: string;
       timestamp: string;
       todos: TodoItem[];
+    }
+  | {
+      /**
+       * 会话级设置的完整快照（C25）：每次改设置追加一条，最新一条生效。
+       * 以后加审批等设置只扩展这个对象，不再新增顶层条目类型。
+       */
+      type: "settings";
+      id: string;
+      timestamp: string;
+      /** 每次写快照都钉住模型；旧读兼容的缺省模型见 SessionSettings */
+      model: SessionModelRef;
+      /** 省略 = 当前模型没有选定档位（不能继承上一条的档位） */
+      reasoning?: string;
+    }
+  | {
+      /** 旧格式 · 只读兼容：新写入一律走 settings，不得再追加这种条目 */
+      type: "model";
+      id: string;
+      timestamp: string;
+      provider: string;
+      model: string;
+      /**
+       * 切模型时同时落盘的默认思考档位（C25 后续）。
+       * 有这条 model 条目作为分界：它之前的 reasoning 条目不再生效。
+       */
+      reasoning?: string;
+    }
+  | {
+      /** 旧格式 · 只读兼容：新写入一律走 settings，不得再追加这种条目 */
+      type: "reasoning";
+      id: string;
+      timestamp: string;
+      level: string;
     };
 
 // --- 会话统计（读数盘：会话级累计，由服务端从会话文件算出） ---
@@ -299,6 +359,12 @@ export type SessionStats = {
   tools: number;
   /** token = 所有 assistant 消息 usage.totalTokens 之和 */
   tokens: number;
+  /**
+   * 至少一笔已完成的模型调用没有报 usage 时**显式**为 false；
+   * 此时 tokens 是各笔已知数之和，不能当成真实总量展示（C25）。
+   * 全部报了 / 旧数据没有标记 → 省略（不等于 false）。
+   */
+  tokensKnown?: false;
 };
 
 // --- API 响应 ---

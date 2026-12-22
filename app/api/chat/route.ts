@@ -14,6 +14,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
   createUserMessage,
+  config,
   generateRunId,
   getApprovalMode,
   isValidSessionId,
@@ -28,6 +29,7 @@ import type {
   ToolContext,
   TraceRecorder,
 } from "@/lib";
+import type { ModelInfo } from "@/lib/models/types";
 import type { StreamFrame } from "./_pipeline/frames";
 import {
   decideToolCall,
@@ -35,7 +37,10 @@ import {
   type EscapeDanger,
 } from "./_pipeline/approval";
 import { askUserApproval } from "./_pipeline/approval/pending";
-import { selectModelSafe } from "./_pipeline/model";
+import {
+  contextCapacityFailure,
+  resolveSessionModel,
+} from "@/lib/models/runtime";
 import {
   computeContextPressure,
   createRequestContext,
@@ -48,6 +53,7 @@ import { runEventStream, SSE_HEADERS } from "./_lib/stream-response";
 export const runtime = "nodejs";
 
 // --- POST /api/chat ---
+// eslint-disable-next-line complexity -- C25 加了按会话解析与发前容量守卫，均为线性早退；拆 helper 反而把 Request→Response 的错误路径藏起来
 export async function POST(req: NextRequest) {
   let text: unknown;
   // Phase 2 多会话：body 可选传 sessionId，不传用 default
@@ -71,21 +77,63 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "缺少 text 字段" }, { status: 400 });
   }
 
-  const selected = selectModelSafe();
-  if (!selected.ok) {
-    return NextResponse.json({ error: selected.error }, { status: 400 });
-  }
-
   const trimmedText = text.trim();
   const userMessage = createUserMessage(trimmedText);
   const runId = generateRunId();
+
+  // C25：模型按会话语义解析（会话条目 → 默认 → 旧 env）；运行前先查容量。
+  const store = await createSessionStore(sessionId).catch(() => undefined);
+  if (!store) {
+    return NextResponse.json(
+      { error: `会话不存在：${sessionId}` },
+      { status: 404 },
+    );
+  }
+  const selected = await resolveSessionModel({ store });
+  if (!selected.ok) {
+    return NextResponse.json({ error: selected.error }, { status: 400 });
+  }
+  const tooLarge = contextCapacityFailure({
+    store,
+    contextWindow: selected.info.contextWindow,
+    upcomingText: trimmedText,
+  });
+  if (tooLarge) {
+    return NextResponse.json(
+      {
+        error: tooLarge.message,
+        code: tooLarge.code,
+        currentTokens: tooLarge.currentTokens,
+        contextWindow: tooLarge.contextWindow,
+      },
+      { status: 400 },
+    );
+  }
+  if (runHub.hasActive(sessionId)) {
+    return NextResponse.json(
+      {
+        error: "该会话已有一条 run 正在运行，先停止或等它结束",
+        code: "session_busy",
+      },
+      { status: 409 },
+    );
+  }
+  // 第一次 run 钉住模型：改默认不影响已有会话；旧 env / MOCK 不钉。
+  if (selected.shouldPin && !store.getLatestSettings()?.model) {
+    await store.appendSettings({
+      model: selected.ref,
+      ...(selected.reasoning.current
+        ? { reasoning: selected.reasoning.current }
+        : {}),
+    });
+  }
 
   // 同步占位：从这一刻起这个会话已有主；真正的异步准备 / 执行在背景里跑。
   // 水位线（baseMessageCount）等会话读出来再补，期间订阅者先收不到帧。
   const started = runHub.start({
     sessionId,
     runId,
-    model: selected.label,
+    model: selected.info.label,
   });
   if (!started.ok) {
     return NextResponse.json(
@@ -106,7 +154,8 @@ export async function POST(req: NextRequest) {
     text: trimmedText,
     userMessage,
     model: selected.model,
-    modelLabel: selected.label,
+    modelLabel: selected.info.label,
+    modelInfo: selected.info,
     signal: started.controller.signal,
   });
   return new Response(stream, { headers: SSE_HEADERS });
@@ -120,10 +169,19 @@ async function executeChatRun(params: {
   userMessage: AgentMessage;
   model: TeachingModel;
   modelLabel: string;
+  modelInfo: ModelInfo;
   signal: AbortSignal;
 }): Promise<void> {
-  const { runId, sessionId, text, userMessage, model, modelLabel, signal } =
-    params;
+  const {
+    runId,
+    sessionId,
+    text,
+    userMessage,
+    model,
+    modelLabel,
+    modelInfo,
+    signal,
+  } = params;
   let recorder: TraceRecorder | undefined;
   let runError: string | undefined;
 
@@ -155,6 +213,7 @@ async function executeChatRun(params: {
 
     await runPipeline({
       model,
+      modelInfo,
       userMessage,
       store,
       recorder,
@@ -207,12 +266,19 @@ export async function GET(req: NextRequest) {
       { status: 404 },
     );
   }
+  const selected = await resolveSessionModel({ store });
+  const contextWindow = selected.ok
+    ? selected.info.contextWindow
+    : selected.info?.contextWindow;
   return NextResponse.json({
     sessionId,
     messages: store.buildContext(),
     stats: store.stats(),
     todos: store.getLatestTodos() ?? [],
-    contextPressure: computeContextPressure(store),
+    contextPressure: computeContextPressure(
+      store,
+      contextWindow ?? config.provider.contextWindow,
+    ),
   });
 }
 

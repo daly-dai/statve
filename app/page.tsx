@@ -74,6 +74,9 @@ import { stageDataOf, stageModeOf } from "./lib/stage-mode";
 import { DirectoryBrowser } from "./components/directory-browser";
 import { useTraces } from "./lib/use-traces";
 import { SessionBar } from "./components/session-bar";
+import { ModelPicker } from "./components/model-picker";
+import type { ModelsPickerDto } from "./services/models/types";
+import { cacheStatsForModel } from "./lib/cache-stats";
 export default function Home() {
   useRunningSessions();
   // 会话栏（Phase 2）：列表 + 当前会话 id。currentId 传给 useAgentRun，
@@ -110,21 +113,15 @@ export default function Home() {
     [sessions, workspaces],
   );
 
-  // 「选文件夹」对话框：打开时清掉上一次的错误（否则旧的红字会挂在新对话框里）
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserBusy, setBrowserBusy] = useState(false);
+  const [modelRefreshToken, setModelRefreshToken] = useState(0);
+  const [modelState, setModelState] = useState<{
+    sessionId: string;
+    current: ModelsPickerDto["current"];
+  }>({ sessionId: "", current: null });
 
-  // hook：一次 run 的观测状态和行为。页面从这里拿数据，不再自己发 fetch。
-  //   messages  转录稿消息（当前会话历史 + 本次 run 新增）
-  //   loading   请求进行中（按钮禁用、状态灯判断都用它）
-  //   error     请求/流式错误信息（显示在输入框上方横幅）
-  //   runId     本次 run 的唯一 id（停止按钮要用它）
-  //   model     本次用的模型名（标题行展示）
-  //   send(text)  发送一次 run：fetch → readStream 逐帧消费 → applyFrame
-  //   stats       会话级累计统计（轮次 / 工具 / token 数，服务端从会话文件算出）
-  //   pendingApproval / pendingAsk  挂起的工具确认与模型提问（决策区弹框用）
-  //   toolOutputs  bash 命令的实时输出（toolCallId → 文本）；stop(runId) 停止当前 run
-  //   todos        任务清单（Phase 5）：模型 todo_write 更新，前端只读展示
+  // hook：一次 run 的观测状态与行为（定义与字段说明见 app/lib/use-agent-run.ts）
   const {
     messages,
     loading,
@@ -149,6 +146,17 @@ export default function Home() {
     chat,
     composerDisabled,
   } = useAgentRun(currentId);
+  const currentModel =
+    modelState.sessionId === currentId ? modelState.current : null;
+  const visibleCacheStats = cacheStatsForModel(
+    messages,
+    currentModel,
+    cacheStats,
+  );
+  const modelNotice =
+    currentModel?.available === false
+      ? `当前模型不可用：${currentModel.error ?? "请重新选择或去「配置 → 模型」检查。"}`
+      : undefined;
 
   // 输入台在 run 进行中不可用。
   // ⚠️ C67 起这里**不再看"有没有会话"**：那种情况页面根本不渲染输入台（右栏只留
@@ -325,7 +333,12 @@ export default function Home() {
               它不跟着会话列表滚 —— `.leftColumn` 的第三行（grid auto）就是给它留的。
               关掉后刷一次命令快照：技能启停不换会话，不刷会出现"启用了面板还没有"。 */}
           <ConfigEntry
-            onClosed={command.refreshCommands}
+            onClosed={() => {
+              command.refreshCommands();
+              setModelRefreshToken((value) => value + 1);
+              if (currentId)
+                void useRunStore.getState().refreshReadouts(currentId);
+            }}
             onCreateSkill={createSkillSession}
           />
         </div>
@@ -345,7 +358,7 @@ export default function Home() {
               新会话（标题空 / 还是「新会话」）不显示标题，只留右边 —— 规则在组件里。 */}
               <SessionBar
                 label={labelOfSession(sessions, currentId)}
-                model={model}
+                model={currentModel?.modelName ?? model}
               />
               {/* A3 顶部 tab：对话 / 轨迹 / 请求（C87）。指令台在 .stage 的最后一行，
               三个 tab 共用它——切走也照样能发消息（B17④ 的常驻输入框）。
@@ -429,7 +442,25 @@ export default function Home() {
                     run={{ loading, runId, stop }}
                     stats={stats}
                     contextPressure={contextPressure}
-                    cacheStats={cacheStats}
+                    cacheStats={visibleCacheStats}
+                    modelNotice={modelNotice}
+                    modelPicker={
+                      <ModelPicker
+                        key={currentId}
+                        sessionId={currentId}
+                        disabled={loading}
+                        refreshToken={modelRefreshToken}
+                        onCurrentChange={(current) =>
+                          setModelState({ sessionId: currentId, current })
+                        }
+                        onChanged={(current) => {
+                          setModelState({ sessionId: currentId, current });
+                          void useRunStore
+                            .getState()
+                            .refreshReadouts(currentId);
+                        }}
+                      />
+                    }
                     ui={chat}
                     empty={{ visible: emptyStage, workspaceName }}
                     state={{
