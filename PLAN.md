@@ -181,7 +181,7 @@
 | C4 | 定时任务 | DSH schedule | — |
 | C7 | 设置页 | DSH settings / pi .pi/；← **依赖 C6（工作区）** | `doc/plan/c7-config.md` |
 | C9 | 代码执行器（python） | smolagents local_python_executor；← **依赖 C2（沙箱）** | — |
-| C25 | **多模型支持**（2026-09-14 目的变更后**从「暂缓」翻为「要做」**）：接第二家 provider，**验证 `TeachingModel` 接缝真的能换** | pi `packages/ai`（pi-ai 包，多 provider 抽象）；我们的 `config.provider` + `TeachingModel` 接缝已留（A5 的两次调用已证明端点可分开） | `doc/plan/c25-multi-provider.md`（材料已归位 · 未定案） |
+| C25 | **多模型支持**（2026-12-22 用户定目标）：① 支持国外、国内几家顶尖大模型厂商 ② 支持自定义厂商 ③ 添加模型配置页面 | pi `packages/ai`（pi-ai 包，多 provider 抽象）；DSH `llm-pi-ai`、pi-web `ModelRuntime` 的接入与选择层可参考；我们的 `config.provider` + `TeachingModel` 接缝已留 | `doc/plan/c25-multi-provider.md`（详案+实施步骤草案已出 · 待审） |
 | C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（材料已归位 · 未定案） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
