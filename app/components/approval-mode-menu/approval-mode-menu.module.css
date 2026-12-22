@@ -1,10 +1,10 @@
 /* ============================================================
-   approval-mode-menu.module.css —— 审批模式下拉（C57 尾巴，2026-11-18）
+   approval-mode-menu.module.css —— 审批模式下拉（C25 后续统一胶囊样式）
    归属组件：app/components/approval-mode-menu/index.tsx
    ============================================================
-   触发器只有 22px 高（原来的三个 chip 是 34px），但**命中区**按本项目的
-   `--hit: 34px` 判据用 ::before 撑出来：看得见的小，点得着的大。
-   面板的定位、投影、圆角、焦点样式都住 `ui/menu` 原语里 —— 这里只管宽度。
+   静息时不靠边框和底色抢注意力；悬停或展开才浮出轻边。
+   视觉 30px，透明伪元素把命中区撑到 --hit（34px）。
+   面板的定位、投影、圆角、焦点样式仍住 ui/menu 原语里。
    ============================================================ */
 
 .trigger {
@@ -12,61 +12,65 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  font-family: var(--font-mono);
+  height: 30px;
+  padding: 0 9px 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
   font-size: 12px;
-  color: var(--ink-mid);
+  line-height: 1;
   cursor: pointer;
   transition:
-    color 0.12s,
-    background-color 0.12s;
+    background-color var(--motion-dur-ui) ease,
+    border-color var(--motion-dur-ui) ease;
 }
 
-/* 视觉 22 / 命中 34：向外扩 6px 的透明层 */
+/* 视觉 30 / 命中 34：向外扩 2px 的透明层 */
 .trigger::before {
   content: "";
   position: absolute;
-  inset: -6px;
-  border-radius: 8px;
+  inset: -2px;
+  border-radius: 10px;
 }
 
-.trigger:hover {
+.trigger:hover:not(:disabled) {
+  border-color: var(--line-strong);
   background: var(--feed-hover);
-  color: var(--ink);
 }
 
 .trigger:focus-visible {
-  outline: 2px solid var(--pen-user);
-  outline-offset: 2px;
+  border-color: var(--ink-mid);
 }
 
 .trigger[aria-expanded="true"] {
+  border-color: var(--ink-faint);
   background: var(--feed-active);
 }
 
 .label {
   color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .value {
   color: var(--ink);
+  font-weight: 600;
 }
 
 .caret {
-  font-size: 9px;
+  flex: none;
   color: var(--ink-faint);
-  transition: transform 0.16s;
+  transition: transform var(--motion-dur-ui) ease;
 }
 
 .trigger[aria-expanded="true"] .caret {
   transform: rotate(180deg);
 }
 
-/* 面板宽一点：每项都带一行说明（黑话翻译），窄了「YOLO」那条会折成两行 */
 .panel {
   width: 274px;
 }

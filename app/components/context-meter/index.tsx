@@ -48,7 +48,7 @@ function formatTokens(value: number): string {
 function cacheFootNote(stats: CacheStats | undefined): string {
   if (stats === undefined) return "";
   if (stats.kind === "stopped") return "已停止 · 本轮无数据";
-  if (stats.kind === "unknown") return "provider 未报缓存用量";
+  if (stats.kind === "unknown") return "这家模型未报缓存用量";
   return stats.partial ? "已停止 · 最后一笔未计入" : "";
 }
 

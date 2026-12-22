@@ -29,6 +29,7 @@ import type {
 } from "@/app/services/workspaces/types";
 import styles from "./index.module.css";
 import { ChevronRightIcon, FolderIcon, PencilIcon } from "../ui/icons";
+import { Modal } from "../ui/modal";
 
 type DirectoryBrowserProps = {
   /** 正在提交（登记中）：按钮禁用，避免连点建出两条记录 */
@@ -72,66 +73,20 @@ export function DirectoryBrowser({
     return () => clearTimeout(timer);
   }, [load]);
 
-  // Esc 关闭
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const entries = (listing?.entries ?? []).filter(
     (entry) => showHidden || !entry.hidden,
   );
   const currentPath = listing?.path ?? "";
 
   return (
-    <div
-      className={styles.backdrop}
-      onMouseDown={(event) => {
-        // 只有点"背景"才关（点对话框内部不关）
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div
-        className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="directory-browser-title"
-      >
-        <div className={styles.head}>
-          <h2 className={styles.title} id="directory-browser-title">
-            新增工作空间 · 选一个文件夹
-          </h2>
-
-          <Crumbs crumbs={listing?.crumbs ?? []} onEnter={load} />
-
-          <div className={styles.pathRow}>
-            <PencilIcon size={13} />
-            <input
-              ref={pathInputRef}
-              className={styles.pathInput}
-              value={draftPath}
-              aria-label="直接输入路径"
-              spellCheck={false}
-              onChange={(event) => setDraftPath(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") load(draftPath.trim());
-              }}
-            />
-          </div>
-
-          <DriveBar drives={listing?.drives ?? []} onEnter={load} />
-        </div>
-
-        <BrowserList
-          entries={entries}
-          truncated={listing?.truncated ?? false}
-          empty={entries.length === 0 && !loadError}
-          onEnter={load}
-        />
-
+    <Modal
+      size="picker"
+      onClose={onClose}
+      title="新增工作空间 · 选一个文件夹"
+      scroll={false}
+      bodyClassName={styles.body}
+      initialFocusRef={pathInputRef}
+      footer={
         <div className={styles.foot}>
           <label className={styles.toggle}>
             <input
@@ -158,14 +113,42 @@ export function DirectoryBrowser({
             {busy ? "登记中…" : "加为工作空间"}
           </button>
         </div>
+      }
+    >
+      <div className={styles.head}>
+        <Crumbs crumbs={listing?.crumbs ?? []} onEnter={load} />
 
-        {loadError || error ? (
-          <p className={styles.error} role="status">
-            {loadError ?? error}
-          </p>
-        ) : null}
+        <div className={styles.pathRow}>
+          <PencilIcon size={13} />
+          <input
+            ref={pathInputRef}
+            className={styles.pathInput}
+            value={draftPath}
+            aria-label="直接输入路径"
+            spellCheck={false}
+            onChange={(event) => setDraftPath(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") load(draftPath.trim());
+            }}
+          />
+        </div>
+
+        <DriveBar drives={listing?.drives ?? []} onEnter={load} />
       </div>
-    </div>
+
+      <BrowserList
+        entries={entries}
+        truncated={listing?.truncated ?? false}
+        empty={entries.length === 0 && !loadError}
+        onEnter={load}
+      />
+
+      {loadError || error ? (
+        <p className={styles.error} role="status">
+          {loadError ?? error}
+        </p>
+      ) : null}
+    </Modal>
   );
 }
 

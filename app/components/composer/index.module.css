@@ -193,19 +193,17 @@
   gap: 8px;
 }
 
-/* ---- 输入台底部的状态条 ----
-   A3：会话级统计（轮次/工具/token）原本长在 <TraceRail> 底部，随轨迹栏下线后
-   没地方显示了。参考 DSH 的输入框底栏放这里：左读数、右提示，一行两栏。
-   （DSH 那行还有 tok/s 与缓存命中率——我们没有这两个数据，不编。） */
+/* ---- 输入台底部的状态条（C25 按已确认原型）----
+   会话级统计 + 上下文占用圆环放同一行、整体居中；圆环不再挤在工具栏里。 */
 .statusBar {
   width: var(--col); /* 与输入框同列 */
   /* 2026-11-18 定案：卡片下沿 → 这行读数 = 6px（原 9）。
      贴着输入台的三个间距一并改过，口径见 .consoleFrame 的注释。 */
   margin: 6px auto 0;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   font-family: var(--font-mono);
   font-size: 12px; /* V2：11 → 12 */
   letter-spacing: 0.02em;
@@ -216,6 +214,35 @@
 .statusStats {
   color: var(--ink-mid);
   white-space: nowrap;
+}
+
+.modelNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: var(--col);
+  margin: 0 auto 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--pen-error);
+  border-radius: 0 var(--r) var(--r) 0;
+  background: var(--plate);
+  color: var(--ink-mid);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.noticeMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--ink-mid);
+  font-family: var(--font-mono);
+  font-size: 10px;
 }
 
 /* 窄屏：指令台收窄内边距（骨架 .deck 的改列在全局媒体查询） */
