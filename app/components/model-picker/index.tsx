@@ -9,7 +9,11 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon } from "@/app/components/ui/icons";
+import {
+  BrainIcon,
+  CheckIcon,
+  ChevronDownIcon,
+} from "@/app/components/ui/icons";
 import {
   getModelsPicker,
   setSessionModel,
@@ -298,13 +302,14 @@ export function ModelPicker({
             aria-haspopup="listbox"
             aria-expanded={activePanel === "reasoning"}
             aria-label={`思考强度：${reasoning.current ?? ""}`}
+            title={`思考强度：${reasoning.current ?? ""}`}
             onClick={() => {
               setReasonError("");
               setPanelError("");
               setOpenPanel(activePanel === "reasoning" ? null : "reasoning");
             }}
           >
-            <span className={styles.pillLabel}>思考</span>
+            <BrainIcon size={14} className={styles.reasonIcon} />
             <span className={styles.pillValue}>{reasoning.current}</span>
             <ChevronDownIcon
               size={10}

@@ -135,7 +135,7 @@ export function ApprovalDialog({ request, onApprove }: ApprovalDialogProps) {
       {/* 去向说明：以前"不想老点"靠记忆档，现在只剩审批模式一个开关 ——
           不写出来，用户会以为这个能力被删了 */}
       <p className={styles.approvalHint}>
-        只放行这一次。想整轮不打断，用上方的「审批」模式。
+        只放行这一次。想整轮不打断，用上方的权限模式（盾牌图标）。
       </p>
     </div>
   );

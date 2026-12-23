@@ -27,7 +27,7 @@ export function Header({
         <p className={styles.lede}>
           这一屏是<b>下一次请求</b>
           会发出去的东西：系统提示词、工具清单、上下文摘要、
-          模型与审批。每次打开或点「重新抓取」都重新装配 —— 不缓存。
+          模型与权限。每次打开或点「重新抓取」都重新装配 —— 不缓存。
         </p>
       </div>
       <div className={styles.headActions}>
@@ -53,7 +53,7 @@ export function Readouts({ view }: { view: RequestView }) {
   return (
     <dl className={styles.readouts}>
       <Readout label="模型" value={model} mono />
-      <Readout label="审批模式" value={approvalModeLabel(view.approval.mode)} />
+      <Readout label="权限模式" value={approvalModeLabel(view.approval.mode)} />
       <Readout label="工作空间" value={view.workspaceRoot} mono />
       <Readout
         label="上下文"
