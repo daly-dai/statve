@@ -2,6 +2,8 @@
 
 > [返回索引](index.md)
 
+> ⚠️ **2026-12-23 用户定：Reasonix 已停止更新，不再作为参考来源。** 本卡仅作历史存档，新预研 / 新设计不得引用。
+
 **定位**：DeepSeek Reasonix。Go 后端（`internal/` 93 包）+ Wails 桌面前端。**UI 方面是主参考**（面板、审批卡、任务面板、记忆设计）。
 **组织哲学**：后端一概念一包（`permission` / `shellsafe` / `memory` / `trajectory`…）；前端 `desktop/frontend/` React。
 
