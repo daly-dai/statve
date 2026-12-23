@@ -3,43 +3,21 @@
 // ============================================================
 // 页面 —— statve 的「组装层」
 // ============================================================
-// 它本身不含业务逻辑，只做三件事：
-//   1. 调 hook 拿状态与行为（会话 / 工作空间 / 一次 run / 轨迹 / 输入台）
-//   2. 派生展示数据（groups / turns / workspaceName 三个纯函数或 useMemo）
-//   3. 组合组件并把值传下去
-//
+// 只做三件事：调 hook 拿状态与行为（会话 / 工作空间 / run / 轨迹 / 输入台）；
+// 派生展示数据（groups / turns / workspaceName）；组合组件并传值。
 // ⚠️ 2026-11-19 拆过一刀（AGENTS 11.9：单文件 ≤ 500 行）：这一页只做组装。
 // 每块为什么单独存在、拆的时候不能破什么，都写在各自组件的文件头注释里。
+// 样式：组件样式跟组件走；页面布局在 ./page.module.css；令牌在 ./globals.css。
 //
-// 样式：组件样式跟组件走（components/<组件>/index.module.css）；
-// 页面自己的布局（三列骨架里的左右两栏 + 舞台栅格 + 决策区 + 错误横幅）
-// 在 ./page.module.css；骨架与设计令牌在 ./globals.css（全局层）。
-//
-// ── 调用地图：页面调用的每个东西是什么、在哪、干什么 ──
-//   useSessions()   app/lib/use-sessions.ts
-//                   Phase 2 多会话：会话列表 + 当前会话 id。返回
-//                   { sessions, currentId, select, create, rename, remove }。
-//                   页面把 currentId 传给 useAgentRun —— 切换会话 = 换 id。
-//   useWorkspaces() app/lib/use-workspaces.ts（C49/C51）
-//                   工作空间记录：侧栏的分组依据，也就是"会话属于哪个文件夹"。
-//   useAgentRun()   app/lib/use-agent-run.ts
-//                   run 的全部状态 + 行为。内部封装了 fetch POST /api/chat、
-//                   readStream 逐帧消费、会话历史 GET 恢复。
-//                   返回 { messages, observed, loading, error, runId, model,
-//                          send(text), stats, pendingApproval, pendingAsk, … }。
-//   useCommandMenu() app/lib/use-command-menu.ts（C13）
-//                   输入值 / 命令快照 / 过滤 / 键盘导航 / 提交。
-//                   **整份返回值原样交给 <Composer>**（页面不拆开用）。
-//   useTraces()     app/lib/use-traces.ts（A3）：列表 → 逐个 run → foldTrace → <TraceViewer>
-//   <Nameplate>     app/components/nameplate/ —— 左栏品牌行
-//   <SessionList>   app/components/session-list/ —— 左侧会话栏
-//                   （分组 / 新建 / 行内重命名 / 删除 / 工作空间菜单）
-//   <SessionBar>    app/components/session-bar/ —— 右栏第一行：会话标题 + 模型名
-//   <TraceViewer>   app/components/trace-viewer/ —— 轨迹 tab：竖轴记录表
-//   <TaskPanel>     app/components/task-panel/ —— 任务清单（模型 todo_write 的只读展示）
-//   <ApprovalDialog> app/components/approval-dialog/ —— 写/改/删工具的人工确认弹框
-//   <AskUserCard>   app/components/ask-user-card/ —— 模型提问卡（A4）
-//   <DirectoryBrowser> app/components/directory-browser/ —— 「新增工作空间」选文件夹
+// 调用地图（每个东西是什么、在哪、干什么）：
+//   useSessions()        app/lib/use-sessions.ts —— 会话列表 + 当前会话 id
+//   useWorkspaces()      app/lib/use-workspaces.ts（C49/C51）—— 工作空间记录
+//   useAgentRun()        app/lib/use-agent-run.ts —— run 全部状态 + 行为
+//   useCommandMenu()     app/lib/use-command-menu.ts（C13）—— 输入台（整份给 Composer）
+//   useTraces()          app/lib/use-traces.ts（A3）—— 轨迹列表 / foldTrace
+//   <Nameplate> / <SessionList> / <SessionBar> —— 左栏品牌、会话栏、右栏标题
+//   <TraceViewer> / <TaskPanel> / <ApprovalDialog> / <AskUserCard> —— 轨迹、任务、确认、提问
+//   <DirectoryBrowser>   app/components/directory-browser/ —— 「新增工作空间」选文件夹
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
