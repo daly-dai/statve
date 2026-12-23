@@ -37,6 +37,7 @@
 //   ⇒ 判据从"名字对不对得上表"变成"这个工具自己说了什么"，再变成"它有没有说自己危险"。
 
 import { classifyEscape } from "@/lib/permission/tool-escape";
+import type { ApprovalMode } from "@/lib/approval-mode";
 import type { ToolAnnotations } from "@/lib/tools/types";
 import type { ToolCallContent } from "@/lib/types";
 import type { ToolDecision } from "@/lib/agent";
@@ -64,7 +65,7 @@ export type EscapeDanger = { kind: "outside-workspace"; targets: string[] };
 export type ApprovalContext = {
   /** 越界判定的基准（会话头的 cwd）—— 没有它，越界判不出来 */
   workspaceRoot: string;
-  getApprovalMode: () => "suggest" | "bypass" | "never";
+  getApprovalMode: () => ApprovalMode;
   /**
    * **这次调用的工具**声明了什么（`RegisteredTool.annotations`）。
    * `undefined` = 没声明 / 注册表里没有这把工具。**两种都不问**（C83 4.3）：
@@ -103,6 +104,11 @@ export function decideToolCall(
   call: ToolCallContent,
   ctx: ApprovalContext,
 ): ApprovalDecision {
+  const approvalMode = ctx.getApprovalMode();
+  // 完全权限 = 解开所有审批 / 文件围栏（C120）：连 secret 文件名、越界、软链都放。
+  // 必须在 blockSecretWrite / classifyEscape 之前 —— 后面那两道会直接 block。
+  if (approvalMode === "full") return applyDefaultArguments(call);
+
   // --- 硬性策略：secret/秘密 永不弹框，直接拦 ---
   // ⚠️ 顺序：**必须在越界判定之前**。反了的话，写 `.env` 会被降级成"可以问人"，
   // secret 的"永不弹框、直接拦"就废了。
@@ -127,7 +133,6 @@ export function decideToolCall(
   // 要不要问人 = **这个工具自己声明的**（见 `needsHumanConfirm`）。
   // 不再有"名字表 + MCP 前缀补丁"：动态来源的工具名字是运行期的，表里永远没有它。
   const needsConfirm = needsHumanConfirm(ctx.annotations);
-  const approvalMode = ctx.getApprovalMode();
   if (approvalMode === "bypass") {
     // YOLO：除硬性策略外全部放行（没有"人机确认"过程，不记日志）
     return { action: "allow" };

@@ -41,6 +41,13 @@
   height: min(500px, calc(100dvh - 32px));
 }
 
+/* C120：切换「完全权限」前的小风险确认框（DSH 内容同款，样式沿用这里） */
+.confirm {
+  width: min(440px, 100%);
+  height: auto;
+  max-height: calc(100dvh - 64px);
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -125,5 +132,9 @@
 
   .picker {
     height: min(500px, calc(100dvh - 24px));
+  }
+
+  .confirm {
+    max-height: calc(100dvh - 24px);
   }
 }

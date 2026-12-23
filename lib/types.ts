@@ -5,6 +5,8 @@
 // 对应 teaching-agent/src/shared/protocol.ts
 // ============================================================
 
+import type { ApprovalMode } from "./approval-mode";
+
 // --- 内容块 ---
 
 /**
@@ -281,6 +283,8 @@ export type SessionModelRef = {
 export type SessionSettings = {
   model?: SessionModelRef;
   reasoning?: string;
+  /** 审批（现在界面叫「权限」）模式；旧 settings 行没有这个字段 → 回退默认。 */
+  approval?: ApprovalMode;
 };
 
 export type SessionEntry =
@@ -329,6 +333,8 @@ export type SessionEntry =
       model: SessionModelRef;
       /** 省略 = 当前模型没有选定档位（不能继承上一条的档位） */
       reasoning?: string;
+      /** 省略 = 旧 settings 行 / 没设过审批模式 → 读的时候回退 config 默认 */
+      approval?: ApprovalMode;
     }
   | {
       /** 旧格式 · 只读兼容：新写入一律走 settings，不得再追加这种条目 */

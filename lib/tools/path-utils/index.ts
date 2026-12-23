@@ -43,6 +43,9 @@ export function resolveInsideWorkspace(
 ): string {
   const verdict = inspectPath(workspaceRoot, input);
   if (verdict.kind === "inside") return verdict.target;
+  // 完全权限档（C120）：解开围栏 —— 工作空间外的路径、软链 / junction 都放行。
+  // 不消费一次性通行证；切回其它档后新请求的 permits 是新的（默认 false）。
+  if (permits?.isUnrestricted() === true) return verdict.target;
 
   // 人批准过这一条？命中就放行这一次（凭据被消费掉，下次还得问）
   if (permits?.consume(verdict.target) === true) return verdict.target;

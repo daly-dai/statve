@@ -389,3 +389,67 @@ describe("decideToolCall —— 软链出去 = block（不弹 danger 框）", ()
     expect(decision.action).toBe("request");
   });
 });
+
+// ============================================================
+// C120：完全权限 = 解开一切束缚（secret / 越界 / 软链 / 破坏性都放行）
+// ============================================================
+describe("decideToolCall —— 完全权限（full）", () => {
+  const full = () => ctx({ getApprovalMode: () => "full" });
+
+  it("secret 文件名也放行（工作空间内 / 外）", () => {
+    for (const path of ["secret-key.txt", join(OUTSIDE, "secret.md")]) {
+      expect(decideToolCall(call("write_file", { path }), full()).action).toBe(
+        "allow",
+      );
+    }
+  });
+
+  it("工作空间外的读写都直接 allow（不需要弹危险框）", () => {
+    const outside = join(OUTSIDE, "a.txt");
+    expect(
+      decideToolCall(call("write_file", { path: outside }), full()).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(call("read_file", { path: outside }), full()).action,
+    ).toBe("allow");
+  });
+
+  it("软链 / junction 也放行", () => {
+    expect(
+      decideToolCall(call("write_file", { path: "link/x.txt" }), full()).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(call("read_file", { path: "link/x.txt" }), full()).action,
+    ).toBe("allow");
+  });
+
+  it("声明破坏性的 bash 也放行、不弹框", () => {
+    expect(
+      decideToolCall(
+        call("bash", { command: "Set-Content a.txt hi" }),
+        ctx({ getApprovalMode: () => "full", annotations: DESTRUCTIVE }),
+      ).action,
+    ).toBe("allow");
+  });
+
+  it("list_files 缺 path 仍补默认目录（只是等价 rewrite，不是拦截）", () => {
+    const result = decideToolCall(call("list_files", {}), full());
+    expect(result.action).toBe("rewrite");
+    if (result.action === "rewrite") expect(result.args).toEqual({ path: "." });
+  });
+
+  it("对照：旧三档保持不变 —— bypass 仍拦越界 / secret", () => {
+    expect(
+      decideToolCall(
+        call("write_file", { path: join(OUTSIDE, "x.txt") }),
+        ctx({ getApprovalMode: () => "bypass" }),
+      ).action,
+    ).toBe("block");
+    expect(
+      decideToolCall(
+        call("write_file", { path: "secret-key.txt" }),
+        ctx({ getApprovalMode: () => "bypass" }),
+      ).action,
+    ).toBe("block");
+  });
+});

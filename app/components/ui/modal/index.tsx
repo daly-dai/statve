@@ -19,7 +19,7 @@ import {
 import { createPortal } from "react-dom";
 import styles from "./modal.module.css";
 
-export type ModalSize = "wide" | "form" | "picker";
+export type ModalSize = "wide" | "form" | "picker" | "confirm";
 
 type ModalProps = {
   open?: boolean;

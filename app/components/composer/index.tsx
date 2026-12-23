@@ -66,8 +66,12 @@ const PRESS_SPRING = { response: 0.3, damping: 0.6 };
 type ComposerProps = {
   /** useCommandMenu 的整套返回值：输入值 / 快照 / 键盘导航 / 提交 */
   command: CommandMenuState;
-  /** 审批档位（B1-②）：工具栏左侧那个下拉（发送这次 run 用什么信任档） */
-  approval: { mode: ApprovalMode; onChange: (mode: ApprovalMode) => void };
+  /** 权限模式（原叫审批档位）：工具栏左侧那个下拉 + 切换失败的提示（C116） */
+  approval: {
+    mode: ApprovalMode;
+    onChange: (mode: ApprovalMode) => void;
+    error?: string;
+  };
   /** 本次 run 的运行态：发送按钮「变身」成停止键要它 */
   run: { loading: boolean; runId: string; stop: (runId: string) => void };
   /** 会话级读数（底栏：轮次 / 工具数 / token） */
@@ -139,6 +143,14 @@ export function Composer({
           <span>{modelNotice}</span>
         </div>
       ) : null}
+      {approval.error ? (
+        <div className={styles.modelNotice} role="alert">
+          <span className={styles.noticeMark} aria-hidden="true">
+            !
+          </span>
+          <span>{approval.error}</span>
+        </div>
+      ) : null}
       <form
         className={formClass}
         onSubmit={(event) => {
@@ -202,6 +214,7 @@ export function Composer({
             <ApprovalModeMenu
               mode={approval.mode}
               onChange={approval.onChange}
+              disabled={run.loading}
             />
             <div className={styles.consoleActionsRight}>
               {modelPicker}

@@ -123,10 +123,17 @@ export function inspectPath(
 export type EscapePermits = {
   grant(targets: string[]): void;
   consume(target: string): boolean;
+  /**
+   * 完全权限档（C120）：本请求内放行所有越界目标（含软链 / junction）。
+   * 由审批钩子按当前档位同步；每次请求一份 permits，默认 false。
+   */
+  setUnrestricted(enabled: boolean): void;
+  isUnrestricted(): boolean;
 };
 
 export function createEscapePermits(): EscapePermits {
   const granted = new Set<string>();
+  let unrestricted = false;
 
   return {
     grant(targets) {
@@ -137,6 +144,12 @@ export function createEscapePermits(): EscapePermits {
       if (!granted.has(normalized)) return false;
       granted.delete(normalized);
       return true;
+    },
+    setUnrestricted(enabled) {
+      unrestricted = enabled;
+    },
+    isUnrestricted() {
+      return unrestricted;
     },
   };
 }

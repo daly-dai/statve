@@ -291,7 +291,7 @@ describe("独立轻读数（readSessionReadouts）", () => {
         { content: "写读取层", status: "in_progress" },
         { content: "补测试", status: "pending" },
       ]);
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-flash" },
         reasoning: "high",
       });
@@ -334,7 +334,7 @@ describe("独立轻读数（readSessionReadouts）", () => {
   it("读数盘的模型认最新 settings，也兼容只有旧 model 条目的日志", async () => {
     const { store, logPath, cleanup } = makeStore();
     try {
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-flash" },
         reasoning: "high",
       });
@@ -344,8 +344,9 @@ describe("独立轻读数（readSessionReadouts）", () => {
         model: "deepseek-flash",
       });
 
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+        reasoning: null,
       });
       const second = await readSessionReadouts(logPath);
       expect(second.model).toEqual({

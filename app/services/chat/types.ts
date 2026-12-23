@@ -53,8 +53,11 @@ export type ApproveParams = {
 /** POST /api/chat/approve → 成功返回 */
 export type ApproveResult = { ok: true; allow: boolean };
 
-/** 审批模式（B1-②）：suggest 默认（只读放行+弹框）/ bypass 全放 / never 全拒 */
-export type ApprovalMode = "suggest" | "bypass" | "never";
+/**
+ * 审批模式（B1-②；界面叫「权限模式」）：suggest 建议 / bypass YOLO /
+ * never 禁止 / full 完全权限（C120：连越界和 secret 都不拦）。
+ */
+export type ApprovalMode = "suggest" | "bypass" | "never" | "full";
 
 /** GET /api/chat/approval-mode?sessionId= → 该会话的审批模式 */
 export type ApprovalModeInfo = { mode: ApprovalMode };

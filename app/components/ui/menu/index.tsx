@@ -74,6 +74,10 @@ type MenuProps = {
   triggerClassName?: string;
   /** 面板的额外形状（宽度等）。定位、投影、圆角仍由原语负责。 */
   panelClassName?: string;
+  /** 触发按钮禁用（运行中不能切权限模式等；C116） */
+  disabled?: boolean;
+  /** 触发按钮的悬停提示（title）；不传则没有。 */
+  triggerTitle?: string;
 };
 
 export function Menu({
@@ -86,6 +90,8 @@ export function Menu({
   className,
   triggerClassName,
   panelClassName,
+  disabled = false,
+  triggerTitle,
 }: MenuProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -124,13 +130,21 @@ export function Menu({
 
   // 打开时聚焦第一个可用项：键盘用户直接能选，不用先 Tab 进来
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
     const first = itemRefs.current.find((el) => el && !el.disabled);
     first?.focus();
-  }, [open]);
+  }, [open, disabled]);
+
+  // 禁用时把已展开的面板收起（例如提交后立刻开始 run，C116 要求运行中不能切换）。
+  useEffect(() => {
+    if (!disabled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 禁用是外部状态；关掉上一个开着的面板只能由这条 effect 驱动
+    setOpen(false);
+  }, [disabled]);
 
   // side 对齐：在 setOpen 之前量触发器位置（同步量，避免首帧错位闪烁）
   function toggleOpen() {
+    if (disabled) return;
     if (!open && align === "side") {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (rect) setSideRect({ left: rect.right + 8, top: rect.top });
@@ -205,7 +219,9 @@ export function Menu({
         className={triggerClassName ?? styles.trigger}
         aria-label={label}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        title={triggerTitle}
+        disabled={disabled}
         onClick={toggleOpen}
       >
         {children}

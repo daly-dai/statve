@@ -17,7 +17,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib/session";
-import { getApprovalMode } from "@/lib";
+import { resolveApprovalMode } from "@/lib";
 import { resolveSessionModel } from "@/lib/models/runtime";
 import type { RequestModelInfo } from "@/app/lib/request-view";
 import {
@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
       store,
       toolContext: toolContextForWorkspace(location.cwd),
       model,
-      approval: getApprovalMode(sessionId),
+      approval: resolveApprovalMode(store.getLatestSettings()),
     });
 
     return NextResponse.json(view, {

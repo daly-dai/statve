@@ -49,11 +49,15 @@
   background: var(--feed-active);
 }
 
-.label {
-  color: var(--ink-faint);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
+.trigger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* C120：原来的「审批」两字换成 14px 盾牌；颜色沿用旧 label 的次要墨色。 */
+.permissionIcon {
+  flex: none;
+  color: var(--ink-mid);
 }
 
 .value {
@@ -73,6 +77,90 @@
 
 .panel {
   width: 274px;
+}
+
+/* ---- C120：完全权限的风险确认框（复用 ui/modal，内容 / 行为和 DSH 一致） ---- */
+
+.confirmTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.confirmIcon {
+  flex: none;
+  color: var(--pen-signal-ink);
+}
+
+.confirmDescription {
+  margin: 0;
+  color: var(--ink-mid);
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.acknowledge {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.acknowledge input {
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+  flex: none;
+}
+
+.confirmFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.confirmCancel,
+.confirmEnable {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.confirmCancel {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.confirmCancel:hover {
+  background: var(--feed-hover);
+}
+
+.confirmEnable {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--plate);
+}
+
+.confirmEnable:hover:not(:disabled) {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+}
+
+.confirmEnable:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 @media (prefers-reduced-motion: reduce) {

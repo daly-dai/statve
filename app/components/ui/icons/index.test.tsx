@@ -15,6 +15,7 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   BracesIcon,
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -31,6 +32,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  ShieldIcon,
   SparklesIcon,
   StopIcon,
   TerminalIcon,
@@ -61,6 +63,9 @@ const STROKE_ICONS: Array<[string, (props: IconProps) => React.ReactElement]> =
     ["ListChecksIcon", ListChecksIcon],
     ["SparklesIcon", SparklesIcon],
     ["LightbulbIcon", LightbulbIcon],
+    // C120：权限 / 思考触发器（按钮里的图标）
+    ["ShieldIcon", ShieldIcon],
+    ["BrainIcon", BrainIcon],
     ["BracesIcon", BracesIcon],
     ["DotIcon", DotIcon],
   ];

@@ -11,7 +11,13 @@
 // ============================================================
 
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createEscapePermits } from "../../permission/tool-escape";
@@ -152,6 +158,19 @@ describe("resolveInsideWorkspace —— 穿软链的越界", () => {
     // 凭据还在（没被这条调用白白吃掉）
     expect(permits.consume(join(outside, "other.txt"))).toBe(true);
   });
+
+  it("完全权限（unrestricted）：穿软链 / junction 也放行，且不消费一次性凭据", () => {
+    const permits = createEscapePermits();
+    const granted = join(outside, "other.txt");
+    permits.grant([granted]);
+    permits.setUnrestricted(true);
+
+    expect(resolveInsideWorkspace(workspace, "link/x.txt", permits)).toBe(
+      join(realpathSync.native(outside), "x.txt"),
+    );
+    // 完全权限不靠一次性凭据，所以凭据还在
+    expect(permits.consume(granted)).toBe(true);
+  });
 });
 
 // ============================================================
@@ -184,5 +203,16 @@ describe("resolveInsideWorkspace —— 越界 + 一次性通行证", () => {
     expect(() =>
       resolveInsideWorkspace(ROOT, resolve("C:/other/other.txt"), permits),
     ).toThrowError(/越界/);
+  });
+
+  it("完全权限（unrestricted）：工作空间外路径直接放行；关掉后恢复抛错", () => {
+    const permits = createEscapePermits();
+    permits.setUnrestricted(true);
+    expect(resolveInsideWorkspace(ROOT, OUTSIDE, permits)).toBe(OUTSIDE);
+
+    permits.setUnrestricted(false);
+    expect(() => resolveInsideWorkspace(ROOT, OUTSIDE, permits)).toThrowError(
+      /越界/,
+    );
   });
 });

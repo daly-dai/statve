@@ -194,7 +194,6 @@
 | C10 | goal 三件套 | DSH goal / CodeWhale goal / Reasonix update_goal | — |
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
 | C105 | **`@` 菜单里的「会话引用」候选**：选一条历史会话引入当前对话 | DSH 的 `@` 菜单同框返回文件 + 会话候选、codex 的 task mention（`@标题` → `thread://id`，提交时要求模型先 `read_thread`）；**用户 2026-12-14 定「先做文件引用，会话候选后面再说」⇒ 入池**。⚠️ 卡点不是 UI 而是**纯文本装不下会话 id**：文件路径本身唯一，标题会重名/被改，V1 只能走 `@会话:<id>` 这类文本约定，或等 C31 的片段模型把 id 装进去；模型侧还需要一把 `read_session`（现在没有） | — |
-| C116 | **每条会话的审批模式持久化**（现在只在服务进程内存里，服务重启回「建议」）：学 DSH 把模式写进该会话自己的记录，重启 / 重新打开仍保留；旧会话没有记录时回退默认 | **DSH 一手**：`permissionPresets.set()` 往 Session 日志追加 `permission/preset`（以及变化的 `sandbox/mode`、`approval/policy`），`current(session)` 从事件投影折叠；默认 JSONL 在 `$DSH_HOME/sessions`（可选 SQLite）。对照 pi-web 本体没有审批模式，pi 的 `@gotgenes/pi-permission-system` 最新版 auto-approve 是会话内内存态、不落盘。用户 2026-12-21 定：先验收 C27/C115，本项先入池 | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
@@ -360,6 +359,8 @@
 | C115 | **长会话读取与切换性能**：刷新、切换、新建会话不再被会话文件的全文读取与解析卡住（列表只读摘要、历史先取尾部一页、取消过期加载、缓存按文件大小与修改时间复用） | 2026-12-18 真实长任务场景：刷新默认会话时旧历史加载不取消；Node 单线程被全文 JSON.parse 与同步读取占住，新建会话请求也要排队；DSH 实测最大会话 66.1MB / 121,588 行，全量 JSON.parse 约 486ms、内存约 1GB（量级参考，非 statve 基准）；与 C27 共用一条读取链路，合并设计见同一详案 | `doc/plan/c27-run-reconnect.md`（与 C27 共用详案；2026-12-21 已定案并交付，同一批 b9c5710..f650167，全量 1592/2） |
 | C26 | **交互式 TTY 终端**（pty：能跑 `vim` / `top` / 交互式命令）。⚠️ **Windows 上是难点**（ConPTY） | pi / DSH 的终端面板；对照我们的 `BashRunner`（一次性 spawn + 流式，**无 pty**） | `doc/plan/c26-tty-terminal.md`（**明确不做**：只做图形界面、不做终端面板 —— 用户 2026-12-22；理由见该文件终态） |
 | C25 | **多模型支持**：国内厂商（DeepSeek / 千问 Token Plan / 智谱 GLM / Kimi / MiniMax / 小米）+ 百炼等自定义 OpenAI 兼容厂商；配置页「模型」tab + 输入框模型选择器；内置厂商填 key 后「验证并获取模型」→ 只勾选要用的 1–N 个保存，之后列表/选择器只出现已勾选；自定义永远手填。共用弹框壳（配置定高 760 / 添加 700）并迁移配置、选文件夹 | 用户 2026-12-22 逐项确认（含验证拉列表、只在点验证时刷新、切模型容量检查与缺失 usage 降级）；pi `packages/ai`（pi-ai 1.11 已装，动态验证由我们调厂商列模型接口）；DSH `llm-pi-ai` 与 pi-web `ModelRuntime` 的接入/选择层可参考；`config.provider` + `TeachingModel` 接缝已留 | `doc/plan/c25-multi-provider.md`（详案 + 验收已定；2026-12-22 交付：`b9e8f54`（后端核心）、`6982442`（界面）+ docs 收尾提交；全量 1653 passed / 2 skipped；未做真实 key 真机） |
+| C116 | **审批模式持久化到会话 settings**：审批模式不要放在全局变量里（刷新 / 重启会丢）；和模型、思考档位一起存进会话主日志的 `settings` 快照，刷新 / 重启 / 重开仍保留；旧会话没有记录时回退默认 | 用户 2026-12-23 原话：「顺便把审批数据的存储改一下 之前是放在全局变量里面的刷新之后就没了 现在把他和 思考 模型等等一起放在settings」；**C25 已定的地基**（`doc/plan/c25-multi-provider.md` 第十节）：`session.jsonl` 的 `settings` 快照「以后需要持久化的审批也放同一对象」「读当前快照 → 改本字段 → 写完整快照」；对照 DSH 用 `permission/preset` 写进 Session 日志、`current(session)` 从事件投影折叠 | `doc/plan/c116-approval-settings.md`（详案 + 验收已定；2026-12-23 交付：`3adc1ab`（后端）、`e451df0`（界面 / 错误反馈）、本 docs 收尾提交；全量 1669 passed / 2 skipped；未做真实 API 冒烟 / 浏览器手验） |
+| C120 | **审批新增「完全权限」模式**：用户点了它之后，所有操作都不再被审批拦截；**从其他审批模式切换过来时必须先弹风险确认框（内容与 DSH 一致，样式沿用项目现有组件；勾选「我已了解风险，并愿意继续」后才能启用）** | 用户 2026-12-23 原话：「审批新增一个完全权限 用户如果点击这个权限 所有的操作都不会拦截」；同日追加：「还有就是当我从其他审批模型切换到完全审批的时候一定要出现 弹框 明确告知用户 存在的风险 文案和样式你直接抄 dsh的」→ 随后明确：「DSH 风险确认框 内容保持一致 样式不需要完全一模一样 基于当前项目现有的组件就行了」；对照 DSH 的 `danger-full-access` 预设（沙箱完全放开 + 不再询问批准，`packages/interaction/permission-presets/src/index.ts:197-206`）；与 C93（YOLO 的边界是否统一）相关但不是同一项 | `doc/plan/c120-full-permission.md`（详案 + 验收已定；2026-12-23 交付：`3adc1ab`（判定 / 围栏）、`e451df0`（确认框 / 图标 / 文案）、本 docs 收尾提交；全量 1669 passed / 2 skipped；未做真实 API 冒烟 / 浏览器手验） |
 
 ### 7.4 落地原则（核心规则）
 

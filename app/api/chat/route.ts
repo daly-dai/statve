@@ -16,12 +16,13 @@ import {
   createUserMessage,
   config,
   generateRunId,
-  getApprovalMode,
   isValidSessionId,
+  resolveApprovalMode,
   sessionManager,
 } from "@/lib";
 import type {
   AgentMessage,
+  ApprovalMode,
   TeachingModel,
   ToolAnnotations,
   ToolCallContent,
@@ -120,11 +121,9 @@ export async function POST(req: NextRequest) {
   }
   // 第一次 run 钉住模型：改默认不影响已有会话；旧 env / MOCK 不钉。
   if (selected.shouldPin && !store.getLatestSettings()?.model) {
-    await store.appendSettings({
+    await store.updateSettings({
       model: selected.ref,
-      ...(selected.reasoning.current
-        ? { reasoning: selected.reasoning.current }
-        : {}),
+      reasoning: selected.reasoning.current ?? null,
     });
   }
 
@@ -198,6 +197,8 @@ async function executeChatRun(params: {
     });
     recorder = context.recorder;
     const { store, toolContext } = context;
+    // C116：一次 run 一份审批模式快照（运行中禁止切换设置——新请求才会读上新值）。
+    const approvalMode = resolveApprovalMode(store.getLatestSettings());
 
     // 水位线 = 本轮开始前的显示历史条数（含最新压缩的投影），在用户消息落盘前取
     runHub.setBaseMessageCount(runId, store.buildContext().length);
@@ -223,7 +224,7 @@ async function executeChatRun(params: {
       beforeToolCall: (request) =>
         handleToolApproval({
           ...request,
-          sessionId,
+          approvalMode,
           send: publish,
           toolContext,
         }),
@@ -318,7 +319,8 @@ export async function DELETE(req: NextRequest) {
 // 可用 APPROVAL_TIMEOUT_MS 覆盖）。
 
 async function handleToolApproval(params: {
-  sessionId: string;
+  /** 这次 run 开工时从会话 settings 读到的权限模式（C116） */
+  approvalMode: ApprovalMode;
   call: ToolCallContent;
   send: (frame: StreamFrame) => void;
   toolContext: ToolContext;
@@ -330,12 +332,14 @@ async function handleToolApproval(params: {
    */
   annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { sessionId, call, send, toolContext, signal, annotations } = params;
+  const { approvalMode, call, send, toolContext, signal, annotations } = params;
+  // C120：完全权限时把执行期围栏也解开（同一个 beforeToolCall 对所有顶层 / 嵌套调用都先跑）。
+  toolContext.permits?.setUnrestricted(approvalMode === "full");
   const decision = decideToolCall(call, {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
-    // 审批模式也按会话取：别的会话切 YOLO 不能放行这一条 run 的写操作
-    getApprovalMode: () => getApprovalMode(sessionId),
+    // 一次 run 一份快照（运行中禁止切换设置：新请求才会读上新值）
+    getApprovalMode: () => approvalMode,
     annotations,
   });
   if (decision.action !== "request") return decision;
