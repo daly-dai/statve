@@ -40,6 +40,7 @@ import type {
   SessionStats,
   TodoItem,
 } from "../../types";
+import type { ApprovalMode } from "../../approval-mode";
 import {
   createCompactionSummaryMessage,
   isTextContent,
@@ -50,6 +51,13 @@ type MessageEntry = Extract<SessionEntry, { type: "message" }>;
 export type CompactionEntry = Extract<SessionEntry, { type: "compaction" }>;
 type TodoEntry = Extract<SessionEntry, { type: "todo" }>;
 type SettingsEntry = Extract<SessionEntry, { type: "settings" }>;
+
+/** `updateSettings` 的补丁：undefined = 保持当前；reasoning 传 null = 清空。 */
+export type SessionSettingsPatch = {
+  model?: SessionModelRef;
+  reasoning?: string | null;
+  approval?: ApprovalMode;
+};
 
 const LOAD_YIELD_EVERY_LINES = 200;
 
@@ -206,23 +214,38 @@ export class JsonlSessionStore {
   }
 
   /**
-   * 追加一份完整的会话级设置快照（C25）。调用方负责把“当前模型 + 本次档位”
-   * 一起交进来：只写变化字段会让读的时候重新需要拼多条记录，正是本方案要消掉的。
+   * 改会话级设置并追加一条**完整快照**（C25 / C116）。
+   *
+   * 唯一写入口：先读当前快照 → 只覆盖本次传了的字段 → 把完整对象写回去。
+   * 别在外面自己拼 appendSettings —— 漏带一个字段（比如 approval）就会把
+   * 它静默清掉（C25 的「整份替换」语义）。
+   *
+   * `reasoning` 的 undefined / null 要分清：
+   *   · 不传 = 保持当前；null = 清空（切到没有思考档位的模型）；
+   *   · 模型 / 审批不传 = 保持当前（没有「清空审批」这个操作）。
    */
-  async appendSettings(settings: {
-    model: SessionModelRef;
-    reasoning?: string;
-  }): Promise<string> {
+  async updateSettings(patch: SessionSettingsPatch): Promise<void> {
+    const current = this.getLatestSettings();
+    const model = patch.model ?? current?.model;
+    if (!model) {
+      // model 是 settings 条目的必填项；调用方（模型 / 思考 / 审批路由）都应先解析出模型。
+      throw new Error("当前会话还没有模型，不能写入 settings 快照");
+    }
+    const reasoning =
+      patch.reasoning === undefined
+        ? current?.reasoning
+        : (patch.reasoning ?? undefined);
+    const approval = patch.approval ?? current?.approval;
     const id = this.nextId();
     const entry: SettingsEntry = {
       type: "settings",
       id,
       timestamp: new Date().toISOString(),
-      model: { ...settings.model },
-      ...(settings.reasoning ? { reasoning: settings.reasoning } : {}),
+      model: { ...model },
+      ...(reasoning ? { reasoning } : {}),
+      ...(approval ? { approval } : {}),
     };
     await this.appendEntry(entry);
-    return id;
   }
 
   /**
@@ -239,6 +262,7 @@ export class JsonlSessionStore {
         current = {
           model: { ...entry.model },
           ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
+          ...(entry.approval ? { approval: entry.approval } : {}),
         };
       } else if (entry.type === "model") {
         current = {

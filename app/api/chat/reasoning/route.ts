@@ -61,8 +61,9 @@ export async function POST(req: Request) {
     }
     const level = body.level as (typeof options)[number];
     // 完整快照必须同时带上当前模型：首次先改档位也会把当前模型钉住，
-    // 不再产生“只有档位、没有模型”的新配置记录。
-    await store.appendSettings({
+    // 不再产生“只有档位、没有模型”的新配置记录；其它字段（approval）由
+    // updateSettings 保留。
+    await store.updateSettings({
       model: resolved.ref,
       reasoning: level,
     });

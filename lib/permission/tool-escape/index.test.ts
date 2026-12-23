@@ -203,4 +203,13 @@ describe("createEscapePermits —— 一次性通行证", () => {
 
     expect(permits.consume(actual)).toBe(true);
   });
+
+  it("完全权限开关：默认 false；setUnrestricted(true) 可开、false 可关（C120）", () => {
+    const permits = createEscapePermits();
+    expect(permits.isUnrestricted()).toBe(false);
+    permits.setUnrestricted(true);
+    expect(permits.isUnrestricted()).toBe(true);
+    permits.setUnrestricted(false);
+    expect(permits.isUnrestricted()).toBe(false);
+  });
 });

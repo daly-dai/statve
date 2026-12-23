@@ -507,15 +507,15 @@ describe("JsonlSessionStore.open —— 异步加载", () => {
 });
 
 describe("C25：会话 settings 快照与缺失 usage", () => {
-  it("appendSettings 追加完整快照，getLatestSettings 取最新；不进上下文", async () => {
+  it("updateSettings 追加完整快照，getLatestSettings 取最新；不进上下文", async () => {
     const { store, filePath, cleanup } = makeStore();
     try {
       expect(store.getLatestSettings()).toBeUndefined();
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-flash" },
         reasoning: "high",
       });
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "custom-bailian", model: "qwen3.7-plus" },
         reasoning: "low",
       });
@@ -551,16 +551,17 @@ describe("C25：会话 settings 快照与缺失 usage", () => {
   it("settings 省略 reasoning = 当前模型没有档位，不能继承上一条", async () => {
     const { store, cleanup } = makeStore();
     try {
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-flash" },
         reasoning: "high",
       });
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-v4-pro" },
         reasoning: "max",
       });
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "no-reasoning-model" },
+        reasoning: null,
       });
       expect(store.getLatestSettings()).toEqual({
         model: { provider: "deepseek", model: "no-reasoning-model" },
@@ -607,7 +608,7 @@ describe("C25：会话 settings 快照与缺失 usage", () => {
       });
       expect(readFileSync(filePath, "utf8")).toBe(rawBefore);
 
-      await opened.appendSettings({
+      await opened.updateSettings({
         model: { provider: "deepseek", model: "deepseek-v4-pro" },
         reasoning: "high",
       });
@@ -703,6 +704,70 @@ describe("C25：会话 settings 快照与缺失 usage", () => {
     }
   });
 
+  it("C116：updateSettings 保字段——审批不被模型 / 思考更新冲掉，反之亦然", async () => {
+    const { store, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+        approval: "bypass",
+      });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+        approval: "bypass",
+      });
+
+      // 换模型：model 换、reasoning 跟目标档位、approval 保留
+      await store.updateSettings({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "max",
+      });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "max",
+        approval: "bypass",
+      });
+
+      // 改思考：只改 reasoning；model / approval 保留
+      await store.updateSettings({ reasoning: "low" });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "low",
+        approval: "bypass",
+      });
+
+      // 改审批：只改 approval；model / reasoning 保留
+      await store.updateSettings({ approval: "full" });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        reasoning: "low",
+        approval: "full",
+      });
+
+      // reasoning: null 才是清空（省略 = 保持）
+      await store.updateSettings({ reasoning: null });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-v4-pro" },
+        approval: "full",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("C116：完全没有模型时 updateSettings 抛错、不写 settings", async () => {
+    const { store, cleanup } = makeStore();
+    try {
+      await expect(
+        store.updateSettings({ approval: "bypass" }),
+      ).rejects.toThrow(/还没有模型/);
+      expect(store.getLatestSettings()).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
   it("成功回复但 usage 全 0 → tokensKnown=false；settings 条目不干扰统计", async () => {
     const { store, cleanup } = makeStore();
     try {
@@ -714,7 +779,7 @@ describe("C25：会话 settings 快照与缺失 usage", () => {
         usage: { input: 0, output: 0, totalTokens: 0 },
         timestamp: 1,
       });
-      await store.appendSettings({
+      await store.updateSettings({
         model: { provider: "deepseek", model: "deepseek-flash" },
       });
       const stats = store.stats();

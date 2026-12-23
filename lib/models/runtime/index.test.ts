@@ -80,7 +80,7 @@ describe("会话模型解析", () => {
   it("会话选过的模型优先于默认；自定义 keyless 也能解析", async () => {
     writeModelsConfig(config(), home);
     await credentialStoreFor(home).setApiKey("deepseek", "sk-test");
-    await store.appendSettings({
+    await store.updateSettings({
       model: { provider: "custom-bailian", model: "qwen3.7-plus" },
     });
     const resolved = await resolveSessionModel({ store, home });
@@ -98,14 +98,14 @@ describe("会话模型解析", () => {
   it("会话思考档位：存的合法档位优先；不合法回落模型默认", async () => {
     writeModelsConfig(config(), home);
     await credentialStoreFor(home).setApiKey("deepseek", "sk-test");
-    await store.appendSettings({
+    await store.updateSettings({
       model: { provider: "deepseek", model: "deepseek-flash" },
       reasoning: "low",
     });
     const low = await resolveSessionModel({ store, home });
     expect(low.ok && low.reasoning.current).toBe("low");
 
-    await store.appendSettings({
+    await store.updateSettings({
       model: { provider: "deepseek", model: "deepseek-flash" },
       reasoning: "bogus",
     });

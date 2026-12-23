@@ -97,13 +97,11 @@ async function commitModelSwitch(params: {
   reasoning: ModelsPickerDto["reasoning"];
 }> {
   const { store, provider, model, target } = params;
-  // 一条 settings 是完整快照：换模型时写目标模型和它的默认档位，不继承旧档位。
-  // 不传 reasoning 表示新模型没有可选档位；省略即清掉旧值。
-  await store.appendSettings({
+  // 统一更新入口会保留其它字段（例如 approval）；换模型只负责把 model 换成
+  // 目标模型、把 reasoning 换成它的默认档位（没有档位 → null 清空，不继承旧档位）。
+  await store.updateSettings({
     model: { provider, model },
-    ...(target.reasoning.current
-      ? { reasoning: target.reasoning.current }
-      : {}),
+    reasoning: target.reasoning.current ?? null,
   });
   return { ok: true, current: target.current, reasoning: target.reasoning };
 }

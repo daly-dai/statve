@@ -100,7 +100,8 @@ export {
 } from "./trace";
 export type { TraceEntry, TraceEvent, TraceMeta } from "./trace";
 export { listTraceFiles } from "./trace-files";
-export { getApprovalMode, setApprovalMode } from "./approval-mode";
+export { resolveApprovalMode } from "./approval-mode";
+export type { ApprovalMode } from "./approval-mode";
 export { toolApprovals } from "./toolApproval";
 export { userAnswers, makeAskKey, clearRun } from "./userAnswers";
 
