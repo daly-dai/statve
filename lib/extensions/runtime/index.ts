@@ -7,6 +7,7 @@
 
 import { config } from "../../config";
 import { createExtensionHost, fallbackHost, type ExtensionHost } from "../host";
+import { readExtensionsState } from "../state";
 
 const hosts = new Map<string, Promise<ExtensionHost>>();
 
@@ -15,6 +16,8 @@ export type GetExtensionHostInput = {
   cwd: string;
   /** 测试注入；缺省用 config.paths.extensions */
   root?: string;
+  /** 测试注入；状态文件所在的数据根，缺省用 config.paths.home */
+  home?: string;
 };
 
 /**
@@ -30,11 +33,15 @@ export async function getOrCreateExtensionHost(
   if (existing) return existing;
 
   const root = input.root ?? config.paths.extensions;
-  const creating = createExtensionHost({
-    root,
-    sessionId: input.sessionId,
-    cwd: input.cwd,
-  }).catch((error: unknown) =>
+  const creating = (async () => {
+    const state = readExtensionsState(input.home);
+    return createExtensionHost({
+      root,
+      sessionId: input.sessionId,
+      cwd: input.cwd,
+      disabled: state.disabled,
+    });
+  })().catch((error: unknown) =>
     fallbackHost(
       { root, sessionId: input.sessionId, cwd: input.cwd },
       `创建扩展宿主时出现意外：${errorMessage(error)}`,

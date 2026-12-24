@@ -328,6 +328,8 @@ export type CreateExtensionHostOptions = {
   cwd: string;
   /** 测试注入；生产从 root 读磁盘 */
   loadResult?: ExtensionLoadResult;
+  /** 这些文件名不加载（来自 `<数据根>/extensions.json` 的 disabled 名单） */
+  disabled?: readonly string[];
 };
 
 export class ExtensionHost {
@@ -848,7 +850,9 @@ export async function createExtensionHost(
   let loadResult = options.loadResult;
   if (!loadResult) {
     try {
-      loadResult = await loadExtensions(options.root);
+      loadResult = await loadExtensions(options.root, {
+        disabled: options.disabled,
+      });
     } catch (error) {
       return fallbackHost(
         options,

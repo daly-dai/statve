@@ -7,7 +7,12 @@
 // ============================================================
 
 import { api } from "@/plugins/http";
-import type { ConfigData, McpTestResult } from "./types";
+import type {
+  ConfigData,
+  ExtensionCheckResult,
+  ExtensionsConfigData,
+  McpTestResult,
+} from "./types";
 
 /** GET /api/config —— 一次拿齐两页（MCP + 技能）。**每次打开都重取，绝不缓存** */
 export function getConfig(opts?: {
@@ -47,4 +52,45 @@ export function testMcpServer(params: {
   name: string;
 }): Promise<McpTestResult> {
   return api("/api/mcp/test", { method: "POST", body: params });
+}
+
+// ------------------------------------------------------------
+// C137 扩展管理（只在切到「扩展」tab 时请求）
+// ------------------------------------------------------------
+
+/** GET /api/config/extensions —— 文件列表 + 开关；不跑任何扩展代码 */
+export function getExtensionsConfig(opts?: {
+  signal?: AbortSignal;
+}): Promise<ExtensionsConfigData> {
+  return api("/api/config/extensions", {
+    signal: opts?.signal,
+    cache: "no-store",
+  });
+}
+
+/** PATCH /api/config/extensions —— 写 disabled 名单（不动源文件） */
+export function setExtensionEnabled(params: {
+  file: string;
+  enabled: boolean;
+}): Promise<{ ok: true; changed: boolean }> {
+  return api("/api/config/extensions", { method: "PATCH", body: params });
+}
+
+/** DELETE /api/config/extensions?file=… —— 只删入口文件 */
+export function deleteExtension(params: {
+  file: string;
+}): Promise<{ ok: true }> {
+  return api(`/api/config/extensions?file=${encodeURIComponent(params.file)}`, {
+    method: "DELETE",
+  });
+}
+
+/** POST /api/config/extensions/check —— 手动检查选中的那一个 */
+export function checkExtension(params: {
+  file: string;
+}): Promise<ExtensionCheckResult> {
+  return api("/api/config/extensions/check", {
+    method: "POST",
+    body: params,
+  });
 }

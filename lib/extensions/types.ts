@@ -135,6 +135,29 @@ export type ExtensionDiagnostic = {
   message: string;
 };
 
+/** 配置页列表里的一项：只有文件与开关，没有加载状态 / 工具 / 命令 */
+export type ExtensionConfigItem = {
+  id: string;
+  file: string;
+  enabled: boolean;
+};
+
+export type ExtensionsConfigData = {
+  root: string;
+  items: ExtensionConfigItem[];
+};
+
+/** 详情里手动「检查」一次的结果（只测选中的那一个文件） */
+export type ExtensionCheckResult = {
+  file: string;
+  status: "active" | "failed";
+  error?: string;
+  tools: string[];
+  commands: string[];
+  toolCallHandlers: number;
+  diagnostics: ExtensionDiagnostic[];
+};
+
 export type ExtensionStatus = {
   id: string;
   file: string;
