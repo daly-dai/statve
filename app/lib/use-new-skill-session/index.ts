@@ -17,6 +17,27 @@
 // ============================================================
 
 import { useCallback } from "react";
+import type { GroupableSession, SessionGroup } from "../session-groups";
+
+/**
+ * 手动建技能时，新会话挂在哪个工作空间。
+ *
+ * 判据：**当前选中的会话属于哪个工作空间**，新会话就挂哪个。用户正在看 A 的会话、
+ * 点「手动创建技能」，新会话却出现在 B —— 根因就是调用方曾拿 `groups[0]` 当"当前"，
+ * 而第一组只是"工作空间记录最近改过的那个"（2026-12-24 用户报的 bug）。
+ *
+ * 只有**没有当前会话可归属**时（一条会话都没有 / 列表还没回来）才回退到第一组；
+ * 一个工作空间都没有 ⇒ 空串（hook 返回 undefined ⇒ 按钮禁用）。
+ */
+export function skillCreationWorkspaceId<T extends GroupableSession>(
+  groups: readonly SessionGroup<T>[],
+  currentId: string,
+): string {
+  const current = groups.find((group) =>
+    group.sessions.some((session) => session.id === currentId),
+  );
+  return (current ?? groups[0])?.workspaceId ?? "";
+}
 
 /**
  * 预填进输入框的那一句。
@@ -45,7 +66,7 @@ export function skillCreatorPrefill(skillsRoot: string): string {
 }
 
 export function useNewSkillSession(input: {
-  /** 用哪个工作空间开会话（调用方取"最近活跃的那个"）；空串 = 一个都没有 */
+  /** 用哪个工作空间开会话（调用方取**当前选中会话所在**的那个）；空串 = 一个都没有 */
   workspaceId: string;
   /** 丢掉"建了没用"的当前会话（页面已有的那个行为） */
   discardUntouched: () => void;

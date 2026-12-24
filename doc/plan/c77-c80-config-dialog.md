@@ -636,6 +636,7 @@ YAML 里键名可以加引号，`"disable-model-invocation": true` 是**合法**
 | `app/page.tsx` | 接线：`useNewSkillSession({ workspaceId: groups[0]?.workspaceId ?? "", … })` |
 
 `workspaceId` 取 `groups[0]?.workspaceId`（最近活跃的那个）；`groups` 为空 ⇒ hook 返回 `undefined` ⇒ 按钮自动禁用。
+⚠️ **2026-12-24 修正：这一行是 bug（挂错工作空间），见 ⑫ —— 别照抄它。**
 
 ### 10.4 本批不做
 
@@ -764,3 +765,34 @@ desc 从 `<div>` 改成 `<button>`（键盘能 Tab、读屏会说"按钮"）。
 | foot | 3 行 | **一句话**：开关直接改 `SKILL.md` 的那一行，不另存状态。项目级技能不在本页。 |
 
 效果：一屏从 3 行技能变成 **5 行**（`archify` 那行从 8 行屏收到 2 行）。
+
+## ⑫ 「＋ 手动创建技能」把新会话挂错工作空间（2026-12-24 用户反馈，已修）
+
+**用户原话**：「手动创建技能有bug 我当前选中的是A工作空间的会话 点击设置里面的新增skill 新的会话创建在第一个工作空间的第一个会话 这合理吗」
+
+**不合理，是 bug。** 根因就在 10.3 那条接线：`workspaceId: groups[0]?.workspaceId ?? ""`。
+`groups` 的组顺序是**工作空间记录 `updatedAt` 倒序**（`app/lib/session-groups/index.ts`）——
+第一组只是「最近改过的那条工作空间记录」，**不是**「我正在看的会话」。
+两个条件一叠就复现：用户选中 A 里的会话，而 B 的工作空间记录 `updatedAt` 更新 ⇒ 新会话被建在 B。
+（原注释写的「最近活跃的那个」也不准确：组顺序跟会话活跃无关。）
+
+**修法**：`app/lib/use-new-skill-session` 新增纯函数 `skillCreationWorkspaceId(groups, currentId)` ——
+当前选中会话属于哪个组，就返回哪个组的 `workspaceId`；
+只有**找不到当前会话**时（列表还没回来 / 一条会话都没有）才回退到第一组；
+一个工作空间都没有返回空串（hook 返回 `undefined` ⇒ 按钮禁用）。
+`app/page.tsx` 的接线从 `groups[0]?.workspaceId ?? ""` 改成 `skillCreationWorkspaceId(groups, currentId)`。
+
+**验收**（单测 `app/lib/use-new-skill-session/index.test.ts`，夹具经真 `groupSessions` 产出）：
+
+| # | 输入 | 期望 |
+|---|---|---|
+| 1 | 选中 A 里的会话、侧栏第一组是 B（`groups[0]` = B） | 返回 **A**（复现用户场景） |
+| 2 | 选中的会话本来就在第一组 | 返回第一组 |
+| 3 | 当前 id 为空 / 不在任何组里 | 回退第一组（不返回空串，按钮不会瞬间变灰） |
+| 4 | 一个工作空间都没有 | 空串（按钮禁用） |
+
+**为什么只测纯函数**：页面接线只有一行，仓库里没有 jsdom / 组件测试；这个纯函数就是
+「选哪个工作空间」的唯一判据，接线由 `tsc` + 代码审查兜底。
+
+**已知取舍**：没有当前会话可依据时（例如有工作空间记录但一条会话都没有）仍回退到第一组；
+想让按钮在那时禁用是另一条产品决定，这次不改。
