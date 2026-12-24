@@ -32,6 +32,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   ShieldIcon,
   SparklesIcon,
   StopIcon,
@@ -68,6 +69,7 @@ const STROKE_ICONS: Array<[string, (props: IconProps) => React.ReactElement]> =
     ["BrainIcon", BrainIcon],
     ["BracesIcon", BracesIcon],
     ["DotIcon", DotIcon],
+    ["SettingsIcon", SettingsIcon],
   ];
 
 describe("图标规格（描边型）", () => {

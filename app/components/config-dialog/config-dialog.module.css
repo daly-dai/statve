@@ -14,15 +14,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  height: 40px;
-  padding: 0 14px;
+  width: auto;
+  height: var(--hit);
+  margin: 4px 8px 10px;
+  padding: 0 10px;
   /* ⚠️ globals.css 没有 button 重置 ⇒ 每个 button 自带 UA 边框和 cursor: default。
      不写这三行，左下角那个入口会是个带边框的方块、鼠标移上去也不变手形
      （2026-12-04 用户实拍：弹框里一排"无意义的边框"） */
   border: 0;
-  border-top: 1px solid var(--line);
-  background: var(--chrome);
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink-mid);
   font-size: 12.5px;
   text-align: left;
@@ -37,9 +38,14 @@
   background: var(--feed-hover);
 }
 
-.entryIcon {
-  font-size: 13px;
-  line-height: 1;
+.entry > svg {
+  flex: none;
+  color: var(--ink-faint);
+  transition: color var(--motion-dur-ui) ease;
+}
+
+.entry:hover > svg {
+  color: var(--ink-mid);
 }
 
 /* ---------------- 遮罩 + 弹框 ---------------- */

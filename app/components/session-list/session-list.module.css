@@ -24,17 +24,17 @@
   align-items: center;
   gap: 8px;
   height: var(--hit);
-  padding: 0 8px 0 14px;
+  padding: 0 10px 0 16px;
   background: var(--chrome);
   animation: fade-in var(--motion-dur-enter) ease-out 40ms both;
 }
 
 .sidebarTitle {
-  font-family: var(--font-mono);
-  font-size: 12px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.1em;
-  color: var(--ink-mid);
-  text-transform: uppercase;
+  color: var(--ink-faint);
 }
 
 /* 会话操作被服务端拒绝（409：还有 run 在跑）时的就地提示；不弹窗、不遮列表 */
@@ -102,7 +102,7 @@
   overflow-y: auto;
   min-height: 0;
   min-width: 0;
-  padding: 0 0 8px;
+  padding: 2px 0 10px;
 }
 
 /* C106（2026-12-14 二次改版）：当前会话的白色滑卡片 —— 位置由 JS 弹簧写
@@ -113,7 +113,7 @@
   top: 0;
   z-index: 0;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   box-shadow: var(--shadow-pill);
   pointer-events: none;
   transition: opacity 0.18s ease;
@@ -127,9 +127,10 @@
 /* 「在这里开第一个会话」那一行已删（2026-11-17：空组只剩组头，点组头 ＋ 建） */
 
 .sessionEmpty {
-  padding: 14px 8px;
+  padding: 14px 16px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.7;
   color: var(--ink-faint);
 }
 
@@ -152,8 +153,8 @@
   align-items: center;
   gap: 8px;
   min-height: var(--hit);
-  margin: 0 8px 2px;
-  padding: 3px 10px 3px 32px;
+  margin: 0 8px 1px;
+  padding: 0 8px 0 24px;
   border-radius: 8px;
   cursor: pointer;
   transition: background-color var(--motion-dur-ui) ease;
@@ -175,26 +176,71 @@
   background: transparent;
 }
 
+/* C144：白卡左缘的「墨迹刻度」—— 与 PenMark 是一笔，回答「现在停在哪一笔」。
+   有状态点的行不画（避免和圆点打架）。 */
+.sessionItem:global(.is-current)::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.sessionItem:global(.is-current):has(.sessionDot)::before {
+  display: none;
+}
+
+.sessionItem:global(.is-current) .sessionTitle {
+  font-weight: 600;
+}
+
 .sessionTitle {
   /* 单行：占满剩余宽度，超出省略（时间/⋯ 在右边，所以不再留 padding） */
   flex: 1 1 auto;
   min-width: 0;
-  font-family: var(--font-mono);
+  /* C144：人写的名字用无衬线、机器读数（时间 / 品牌）用等宽 */
+  font-family: var(--font-sans);
   font-size: 13px;
+  line-height: 1.35;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 时间常驻右侧（原型 `.clock`：等宽、最淡、靠右）。
-   ⋯ 是它右边的一格（见下），两者不叠层，所以时间不用淡出。 */
-.sessionTime {
+/* C144：右侧只有一格 —— 平时显示「距现在多久」，hover / 键盘聚焦时同一格
+   换成 ⋯。两者叠在同一个 grid 单元里（不是互相盖住点击：时间 pointer-events:none）。
+   这样不再给 ⋯ 常驻留 24px 空白。 */
+.sessionTail {
   flex: none;
+  display: grid;
+  place-items: center end;
+  width: 44px;
+  height: 24px;
   margin-left: auto;
+}
+
+.sessionTime {
+  grid-area: 1 / 1;
+  justify-self: end;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-faint);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity var(--motion-dur-ui) ease;
+}
+
+.sessionItem:hover .sessionTime,
+.sessionItem:focus-within .sessionTime {
+  opacity: 0;
 }
 
 /* 会话状态点（2026-11-17 第二轮：判定换了，样子没换）
@@ -209,20 +255,19 @@
    ⚠️ 当前选中的那一行不显示点 —— 连"在跑"也不显示（比参考项目严，见详案八.8）。 */
 .sessionDot {
   /* 绝对定位：不占 flex 位，所以"有状态点 / 没有状态点"的行标题不会错位。
-     左 18px = 12（组的缩进）+ 6（离色带边的留白）；点占 18–24，
-     标题从 32 开始 ⇒ **8px 间隔**（2026-11-17 用户提：原来点和标题是贴着的） */
+     C144：标题从 24 开始（行内缩 8 + 内边距 24）；6px 点占 10–16 ⇒ 8px 间隔。
+     转圈 10px 占 8–18，圆心与 6px 点一致（都在 13px）。 */
   position: absolute;
-  left: 18px;
+  left: 10px;
   top: calc(50% - 3px);
   width: 6px;
   height: 6px;
   border-radius: 50%;
 }
 
-/* 进行中：转圈。用 border 画环、只给上边染色，转起来就是 loading。
-   左 16px + 10px 宽 ⇒ 16–26，圆心与 6px 的点一致（21） */
+/* 进行中：转圈。用 border 画环、只给上边染色，转起来就是 loading。 */
 .sessionDot[data-dot="running"] {
-  left: 16px;
+  left: 8px;
   top: calc(50% - 5px);
   width: 10px;
   height: 10px;
@@ -246,7 +291,7 @@
 
 /* 连接中断（状态未知）：虚线圈，不转、不是黄点红点。当前会话行也显示（例外） */
 .sessionDot[data-dot="offline"] {
-  left: 16px;
+  left: 8px;
   top: calc(50% - 5px);
   width: 10px;
   height: 10px;
@@ -270,15 +315,12 @@
 /* ⋯ 菜单的定位锚：贴会话行右上角，菜单右对齐展开。
    选择器带 .sessionItem 前缀抬高特异性：CSS Modules 的加载顺序不可控，
    必须保证这里能覆盖 menu.module.css 的 .wrap{position:relative} */
-/* ⋯ 菜单：**在流里的固定一格**（2026-11-17 改）
-   ============================================================
-   一开始想把它绝对定位叠在时间上（悬停时时间淡出、⋯ 顶上来），实测**点不动**：
-   叠上去之后 `elementFromPoint` 命中的是时间那层，触发器（未悬停时
-   `pointer-events: none`）被盖住 ⇒ 菜单打不开（`aria-expanded` 一直是 false）。
-   改成在流里占一格（22px）：不叠层、不吃点击，代价是标题少 22px 宽
-   （标题本来就会省略）。时间因此**不需要**再淡出 —— 两者不再抢位置。 */
+/* ⋯ 菜单：C144 起与时间叠在同一个 grid 单元里（.sessionTail）。
+   时间 pointer-events:none，菜单未 hover 时 pointer-events:none ⇒ 点击只命中
+   当前可见的那个；菜单打开后焦点在面板里，:focus-within 让菜单保持可见。 */
 .sessionItem .sessionMenu {
-  flex: none;
+  grid-area: 1 / 1;
+  justify-self: end;
   display: flex;
   align-items: center;
   opacity: 0;
@@ -306,7 +348,7 @@
   flex: 1 1 auto;
   min-width: 0;
   padding: 4px 10px;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 13px;
   color: var(--ink);
   background: var(--plate);
