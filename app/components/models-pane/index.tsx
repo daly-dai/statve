@@ -233,16 +233,6 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
             />
           ))}
         </div>
-
-        <div className={styles.note}>
-          <b>说明</b>
-          ：一行是一个厂商入口，下面只显示你勾选过的模型。内置厂商通过「验证并获取模型」从接口拿列表后勾选；自定义厂商手填。密钥只存在本机，页面不会读回。
-        </div>
-      </div>
-
-      <div className={styles.foot}>
-        内置厂商在点「验证并获取模型」时才向厂商请求最新列表；不做后台定时刷新。
-        <b>密钥只在本机</b>，页面不会读回原文。
       </div>
 
       {dialog ? (
