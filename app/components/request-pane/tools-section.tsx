@@ -19,6 +19,9 @@ type ToolsSectionProps = {
 /** 来源徽章（抽成函数：嵌套三元会被 ESLint `no-nested-ternary` 拦） */
 function originLabel(tool: RequestToolView): string {
   if (tool.origin === "builtin") return "内置";
+  if (tool.origin === "extension") {
+    return tool.extensionId ? `扩展 · ${tool.extensionId}` : "扩展";
+  }
   return tool.server ? `MCP · ${tool.server}` : "MCP · 宿主";
 }
 
@@ -33,7 +36,8 @@ export function ToolsSection({ tools }: ToolsSectionProps) {
       </div>
       <p className={styles.hint}>
         「内置」= lib/tools；「MCP · 宿主」= tool_search / mcp_status /
-        mcp_connect；「MCP · server」= 远端 tools/list 来的。
+        mcp_connect；「MCP · server」= 远端 tools/list 来的；「扩展 · id」=
+        扩展注册的工具。
       </p>
       <ul className={styles.tools}>
         {tools.map((tool) => {

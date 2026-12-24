@@ -49,7 +49,11 @@ import {
 import { createPipelineTools } from "../tools";
 import type { StreamFrame } from "../frames";
 import { computeContextPressure } from "../context";
-import { applyBeforeAgentStart, registerExtensionTools } from "../extensions";
+import {
+  applyBeforeAgentStart,
+  registerExtensionTools,
+  type RegisteredExtensionTool,
+} from "../extensions";
 import {
   getOrCreateExtensionHost,
   type ExtensionDiagnostic,
@@ -67,6 +71,8 @@ export type PreparedModelRequest = {
   systemPrompt: string;
   extensionHost: ExtensionHost;
   extensionDiagnostics: ExtensionDiagnostic[];
+  /** 真正注册进工具表的扩展工具（撞名的扩展工具被跳过，不算） */
+  registeredExtensionTools: RegisteredExtensionTool[];
 };
 
 /**
@@ -118,7 +124,10 @@ export async function prepareModelRequest(input: {
     toolRegistry.register(tool, { visible: false });
   }
   for (const tool of mcp.tools) toolRegistry.register(tool);
-  registerExtensionTools(toolRegistry, extensionHost);
+  const registeredExtensionTools = registerExtensionTools(
+    toolRegistry,
+    extensionHost,
+  );
 
   const workspaceMemory = await readWorkspaceMemory(
     input.toolContext.workspaceRoot,
@@ -154,6 +163,7 @@ export async function prepareModelRequest(input: {
     systemPrompt: prompt.systemPrompt,
     extensionHost,
     extensionDiagnostics: extensionHost.snapshot().diagnostics,
+    registeredExtensionTools,
   };
 }
 
@@ -190,6 +200,12 @@ export async function describeRequest(params: {
 
   const items = prepared.context.map(toContextItem);
   const mcpNames = new Set(prepared.mcp.tools.map((tool) => tool.name));
+  const extensionIds = new Map(
+    prepared.registeredExtensionTools.map((tool) => [
+      tool.name,
+      tool.extensionId,
+    ]),
+  );
   const guidelines = guidelinesOf(prepared.toolRegistry);
   const definitions = prepared.toolRegistry.definitions();
 
@@ -208,7 +224,7 @@ export async function describeRequest(params: {
     tools: {
       count: definitions.length,
       items: definitions.map((definition) =>
-        toToolView({ definition, mcpNames, guidelines }),
+        toToolView({ definition, mcpNames, extensionIds, guidelines }),
       ),
     },
     context: {
@@ -317,19 +333,30 @@ function previewOf(text: string): string {
 function toToolView(params: {
   definition: { name: string; description: string; parameters: unknown };
   mcpNames: Set<string>;
+  extensionIds: Map<string, string>;
   guidelines: Map<string, string[]>;
 }): RequestToolView {
-  const { definition, mcpNames, guidelines } = params;
+  const { definition, mcpNames, extensionIds, guidelines } = params;
   const fromMcp = mcpNames.has(definition.name);
+  const extensionId = fromMcp ? undefined : extensionIds.get(definition.name);
   const server = fromMcp ? serverOf(definition.name) : undefined;
   return {
     name: definition.name,
     description: definition.description,
     parameters: definition.parameters,
-    origin: fromMcp ? "mcp" : "builtin",
+    origin: toolOrigin({ fromMcp, extensionId }),
     ...(server ? { server } : {}),
+    ...(extensionId ? { extensionId } : {}),
     guidelines: guidelines.get(definition.name) ?? [],
   };
+}
+
+function toolOrigin(input: {
+  fromMcp: boolean;
+  extensionId: string | undefined;
+}): RequestToolView["origin"] {
+  if (input.fromMcp) return "mcp";
+  return input.extensionId ? "extension" : "builtin";
 }
 
 /** 工具名 → 它自己声明的规矩（一次收集，别在每把工具里重复扫） */
