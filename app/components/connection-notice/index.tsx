@@ -9,6 +9,7 @@
 // 放在输入框正上方（Composer 内部、consoleFrame 之前），不占正文顶部。
 // ============================================================
 
+import { Button } from "@/app/components/ui/button";
 import styles from "./index.module.css";
 
 export type ConnectionState = {
@@ -34,13 +35,13 @@ export function ConnectionNotice({ state }: { state: ConnectionState }) {
             无法确认这轮 run 是否还在服务端继续。已重试 {state.maxAttempts} 次。
           </span>
         </span>
-        <button
-          type="button"
+        <Button
+          variant="default"
           className={styles.retry}
           onClick={() => void state.onRetry()}
         >
           重试连接
-        </button>
+        </Button>
       </div>
     );
   }

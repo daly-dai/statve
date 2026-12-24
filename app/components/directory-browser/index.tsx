@@ -21,6 +21,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import { browseDirectory } from "@/app/services/workspaces";
 import type {
   Crumb,
@@ -101,17 +102,16 @@ export function DirectoryBrowser({
             {currentPath ? `将加为工作空间：${currentPath}` : "正在读取…"}
           </span>
 
-          <button className={styles.ghost} type="button" onClick={onClose}>
+          <Button variant="default" onClick={onClose}>
             取消
-          </button>
-          <button
-            className={styles.primary}
-            type="button"
+          </Button>
+          <Button
+            variant="primary"
             disabled={busy || !currentPath}
             onClick={() => onPick(currentPath)}
           >
             {busy ? "登记中…" : "加为工作空间"}
-          </button>
+          </Button>
         </div>
       }
     >

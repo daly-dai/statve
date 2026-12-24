@@ -336,33 +336,3 @@
   display: flex;
   gap: 8px;
 }
-
-.confirmCancel,
-.confirmDelete {
-  min-height: var(--hit);
-  padding: 0 14px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  border-radius: var(--r);
-  cursor: pointer;
-}
-
-.confirmCancel {
-  color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--line);
-}
-
-.confirmCancel:hover {
-  border-color: var(--ink-mid);
-}
-
-.confirmDelete {
-  color: var(--plate);
-  background: var(--pen-error);
-  border: 1px solid var(--pen-error);
-}
-
-.confirmDelete:hover {
-  filter: brightness(1.08);
-}

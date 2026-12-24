@@ -4,6 +4,7 @@ import type {
   ListedModel,
 } from "@/app/services/models/types";
 import styles from "./models-add-dialog.module.css";
+import { Button } from "@/app/components/ui/button";
 import { formatContext } from "./shared";
 
 export function BuiltinFields(props: {
@@ -78,14 +79,14 @@ export function BuiltinFields(props: {
           onChange={(event) => onApiKey(event.target.value)}
         />
         {!editing ? (
-          <button
-            type="button"
-            className={styles.button}
+          <Button
+            variant="default"
             disabled={verifying || !providerId}
+            loading={verifying}
             onClick={onVerify}
           >
             {verifyLabelOf(verifying, verified)}
-          </button>
+          </Button>
         ) : null}
       </div>
       {editing ? (

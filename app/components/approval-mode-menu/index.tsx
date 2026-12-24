@@ -14,6 +14,7 @@
 // ============================================================
 
 import { useRef, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import { Modal } from "../ui/modal";
 import { Menu } from "../ui/menu";
 import { AlertTriangleIcon, ChevronDownIcon, ShieldIcon } from "../ui/icons";
@@ -100,21 +101,16 @@ export function ApprovalModeMenu({
         }
         footer={
           <div className={styles.confirmFooter}>
-            <button
-              type="button"
-              className={styles.confirmCancel}
-              onClick={closeConfirm}
-            >
+            <Button variant="default" onClick={closeConfirm}>
               取消
-            </button>
-            <button
-              type="button"
-              className={styles.confirmEnable}
+            </Button>
+            <Button
+              variant="primary"
               disabled={!acknowledged}
               onClick={enableFull}
             >
               启用完全权限
-            </button>
+            </Button>
           </div>
         }
       >

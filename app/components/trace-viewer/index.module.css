@@ -90,36 +90,6 @@
   border-color: var(--pen-user);
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--hit);
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--plate);
-  font-size: 12px;
-  color: var(--ink);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.btn:hover:not(:disabled) {
-  border-color: var(--ink-faint);
-}
-
-.btn[aria-pressed="true"] {
-  border-color: var(--pen-user);
-  background: var(--pen-user);
-  color: var(--paper);
-}
-
-.btn:disabled {
-  color: var(--ink-faint);
-  cursor: default;
-}
-
 .k {
   font-family: var(--font-mono);
   font-size: 11px;

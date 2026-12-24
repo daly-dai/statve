@@ -13,6 +13,7 @@
 // ============================================================
 
 import type { KeyboardEvent, ReactNode } from "react";
+import { Button } from "@/app/components/ui/button";
 import { Menu } from "../ui/menu";
 import { ChevronDownIcon, PlusIcon } from "../ui/icons";
 import type { MenuItem } from "../ui/menu";
@@ -134,20 +135,12 @@ export function WorkspaceGroup({
                 if (event.key === "Escape") onCancelRename?.();
               }}
             />
-            <button
-              className={styles.renameAction}
-              type="button"
-              onClick={onCommitRename}
-            >
+            <Button variant="text" size="small" onClick={onCommitRename}>
               保存
-            </button>
-            <button
-              className={styles.renameAction}
-              type="button"
-              onClick={onCancelRename}
-            >
+            </Button>
+            <Button variant="text" size="small" onClick={onCancelRename}>
               取消
-            </button>
+            </Button>
           </>
         ) : (
           <>
@@ -197,20 +190,17 @@ export function WorkspaceGroup({
             删除「{title}」会连它的 {count} 个会话一起删掉，不可恢复。
           </p>
           <div className={styles.confirmActions}>
-            <button
-              className={styles.confirmCancel}
-              type="button"
-              onClick={onCancelDelete}
-            >
+            <Button variant="default" size="small" onClick={onCancelDelete}>
               取消
-            </button>
-            <button
-              className={styles.confirmDanger}
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
+              size="small"
+              danger
               onClick={onConfirmDelete}
             >
               删除
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

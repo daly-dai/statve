@@ -92,18 +92,4 @@
 
 .retry {
   margin-left: auto;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--plate);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.retry:hover {
-  border-color: var(--ink-mid);
 }

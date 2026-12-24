@@ -18,6 +18,7 @@
 // ============================================================
 
 import { useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { PendingAsk } from "../../lib/use-agent-run";
 import styles from "./ask-user-card.module.css";
 
@@ -128,27 +129,22 @@ export function AskUserCard({ ask, onAnswer }: AskUserCardProps) {
       {/* 确认条：返回(非首页) + 提交（有自定义输入时）/ 跳过 */}
       <div className={styles.confirmBar}>
         {index > 0 && (
-          <button type="button" className={styles.backBtn} onClick={goBack}>
+          <Button variant="default" onClick={goBack}>
             ← 上一题
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          className={styles.skipBtn}
-          onClick={() => commit("")}
-        >
+        <Button variant="default" onClick={() => commit("")}>
           跳过
-        </button>
-        <button
-          type="button"
-          className={styles.submitBtn}
+        </Button>
+        <Button
+          variant="primary"
           onClick={() => {
             if (custom.trim()) commit(custom);
           }}
           disabled={!custom.trim()}
         >
           提交答案
-        </button>
+        </Button>
       </div>
     </section>
   );

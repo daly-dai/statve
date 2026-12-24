@@ -12,6 +12,7 @@
 // ============================================================
 
 import { useMemo, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { RequestContextItem, RequestView } from "@/app/lib/request-view";
 import { contextWindow } from "@/app/lib/request-view-window";
 import styles from "./index.module.css";
@@ -62,13 +63,13 @@ export function ContextSection({ context }: ContextSectionProps) {
         ))}
       </ul>
       {windowed.hidden > 0 ? (
-        <button
-          type="button"
-          className={styles.smallButton}
+        <Button
+          variant="default"
+          size="small"
           onClick={() => setExtra((value) => value + CONTEXT_PAGE)}
         >
           展开中间（还剩 {windowed.hidden} 条，每次 {CONTEXT_PAGE} 条）
-        </button>
+        </Button>
       ) : null}
     </section>
   );

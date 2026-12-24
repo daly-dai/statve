@@ -8,6 +8,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import {
   BracesIcon,
   ChevronRightIcon,
@@ -110,14 +111,13 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
             每个会话记住自己的选择，保存后下一条消息生效。
           </p>
         </div>
-        <button
-          type="button"
-          className={styles.addButton}
+        <Button
+          variant="primary"
           onClick={() => setDialog({ mode: "add" })}
           disabled={busy}
         >
           ＋ 添加模型
-        </button>
+        </Button>
       </div>
 
       {error ? (
@@ -376,22 +376,23 @@ function ConfiguredRow(props: {
             删除「{entry.name}
             」？会清除它已保存的密钥，使用这些模型的会话会提示不可用，需要重新选择。
           </span>
-          <button
-            type="button"
-            className={styles.smallButton}
+          <Button
+            variant="default"
+            size="small"
             onClick={onCancelDelete}
             disabled={busy}
           >
             取消
-          </button>
-          <button
-            type="button"
-            className={`${styles.smallButton} ${styles.danger}`}
+          </Button>
+          <Button
+            variant="default"
+            size="small"
+            danger
             onClick={onConfirmDelete}
             disabled={busy}
           >
             删除
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

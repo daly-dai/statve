@@ -25,6 +25,7 @@ import { SkillsPane } from "./panes";
 // toast 也单独一个文件（2026-12-09，C94）：计时 / 暂停 / 堆叠不该塞进这一页
 import { ToastStack, useToasts, type ToastInput } from "./toast";
 import { Modal } from "@/app/components/ui/modal";
+import { Button } from "@/app/components/ui/button";
 import { Switch } from "@/app/components/ui/switch";
 import { ModelsPane } from "@/app/components/models-pane";
 import {
@@ -363,22 +364,14 @@ function McpPane(input: {
                 {error ? <div className={styles.rowError}>{error}</div> : null}
               </div>
               <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.testButton}
-                  disabled={loading}
-                  data-loading={loading ? "true" : "false"}
+                <Button
+                  variant="default"
+                  size="small"
+                  loading={loading}
                   onClick={() => onTest(server)}
                 >
-                  {loading ? (
-                    <>
-                      <span className={styles.spinner} aria-hidden="true" />
-                      测试中…
-                    </>
-                  ) : (
-                    "测试连接"
-                  )}
-                </button>
+                  {loading ? "测试中…" : "测试连接"}
+                </Button>
                 <Switch
                   checked={server.enabled}
                   disabled={busy !== null}

@@ -13,6 +13,7 @@
 
 import { useState } from "react";
 import styles from "./config-dialog.module.css";
+import { Button } from "@/app/components/ui/button";
 import { Switch } from "@/app/components/ui/switch";
 import type { ConfigData, ConfigSkill } from "@/app/services/config/types";
 
@@ -51,15 +52,14 @@ export function SkillsPane(input: {
               没工作空间时禁用 —— 会话必须挂在某个文件夹上，否则建不出来。
               ⚠️ 已知：disabled 按钮上的 title 在多数浏览器里不弹（不响应鼠标事件），
               所以这行说明主要是给读屏和"哪天改成 aria-disabled"时用的。 */}
-          <button
-            type="button"
-            className={styles.addButton}
+          <Button
+            variant="primary"
             disabled={!canCreate}
             title={createTitle}
             onClick={() => onCreateSkill?.(writeRoot)}
           >
             ＋ 手动创建技能
-          </button>
+          </Button>
           {/* zip 导入：2026-12-07 用户决定暂不做 ⇒ **按钮直接不显示**
               （原话：「zip 引入这个暂时不做 有需要再做」「zip 导入的按钮直接隐藏掉吧」）。
               别改回 disabled —— 一个永远点不动的按钮只会让人问"为什么点不了"。 */}

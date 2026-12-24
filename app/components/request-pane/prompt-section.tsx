@@ -13,6 +13,7 @@
 // ============================================================
 
 import { useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { RequestView } from "@/app/lib/request-view";
 import { PromptBlockText } from "./prompt-block";
 import styles from "./index.module.css";
@@ -59,21 +60,21 @@ export function PromptSection({ view }: PromptSectionProps) {
           字符 · sha256 #{view.prompt.hash}
         </span>
         <span className={styles.cardActions}>
-          <button
-            type="button"
-            className={styles.smallButton}
+          <Button
+            variant="default"
+            size="small"
             onClick={() => void copyFullText()}
           >
             {COPY_LABEL[copyState]}
-          </button>
-          <button
-            type="button"
-            className={styles.smallButton}
+          </Button>
+          <Button
+            variant={raw ? "primary" : "default"}
+            size="small"
             aria-pressed={raw}
             onClick={() => setRaw((on) => !on)}
           >
             {raw ? "按出处看" : "按原文看"}
-          </button>
+          </Button>
         </span>
       </div>
 
