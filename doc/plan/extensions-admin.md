@@ -2,7 +2,7 @@
 
 > 一份文件覆盖两行池子：**C137**（配置弹框里的「扩展」tab）与 **C138**（请求观察页里扩展工具的来源徽章）。两者都在回答同一件事——**「这个扩展 / 这把工具是从哪来的、现在是什么状态」**，C137 管「已装的东西」，C138 管「这一次请求里的工具」。
 >
-> 状态：**详细设计 + 验收（2026-12-24 定案，边界问题已收口）**。Q1：`extensions.json` 记 disabled、只在切到「扩展」tab 时读取并清理失效项。Q2：切 tab 只列「文件 + 已启用 / 已停用」，**不运行扩展代码**；选中某一行进详情，点「检查」才**单独试跑这一个扩展**。UI 还要先按 11.8 出静态 demo，确认后才写 `app/`。
+> 状态：**详细设计 + 验收（2026-12-24 定案，边界问题已收口）；实现完成，见 ⑧**。Q1：`extensions.json` 记 disabled、只在切到「扩展」tab 时读取并清理失效项。Q2：切 tab 只列「文件 + 已启用 / 已停用」，**不运行扩展代码**；选中某一行进详情，点「检查」才**单独试跑这一个扩展**。UI 按 11.8 先出静态 demo，用户确认后才写 `app/`。
 
 ## ① 需求（PLAN 池子原文）
 
@@ -173,10 +173,10 @@
 只改「来源的表示」，不改工具清单、不跑任何新逻辑：
 
 - `RequestToolView.origin` 改成 `"builtin" | "mcp" | "extension"`；新增可选 `extensionId?: string`（就像 MCP 的 `server?: string`）。
-- `describeRequest` 在已有的 `prepared.extensionHost` 上取 `extensionTools()`，建 `工具名 → 扩展 id` 的映射，传给 `toToolView`。判断顺序：MCP 名集合 → 扩展名映射 → 其余 `builtin`。扩展工具与内置 / MCP 重名时根本不会注册进工具清单（C117 重名规则），所以三档不会同时为真。
+- `registerExtensionTools` 改成返回**真正注册进 `ToolRegistry` 的** `{ name, extensionId }[]`（撞内置 / MCP 被跳过的扩展工具不算；`extensionHost.extensionTools()` 里还含它们，不能直接拿来建映射）。`prepareModelRequest` 把这份 `registeredExtensionTools` 带上；`describeRequest` 用它建 `工具名 → 扩展 id` 映射，传给 `toToolView`。判断顺序：MCP 名集合 → 扩展名映射 → 其余 `builtin`。
 - `tools-section.tsx`：`originLabel` 增加一档「扩展 · `<扩展 id>`」；下方 hint 补上这档的解释。`guidelines` / schema / 描述 / 展开行为完全不动。
 - 不要动 `lib/agent/index.ts`；不要改扩展工具的注册顺序或 `toolRegistry.definitions()` 的输出。
-- 验收测试：真 `describeRequest` 装配里放一个扩展工具，断言 `origin: "extension"`、`extensionId` 对；现有 builtin / MCP 两个用例仍过；没有扩展的会话不变。UI 的 label 函数如果有可单测的纯函数就补一条（没有不强行抽组件）。
+- 验收测试：真 `describeRequest` 装配里放一个扩展工具，断言 `origin: "extension"`、`extensionId` 对；再放一个撞内置名的扩展工具，断言内置工具仍是 `builtin`（不回退成错标）；现有 builtin / MCP 两个用例仍过；没有扩展的会话不变。UI 的 label 函数如果有可单测的纯函数就补一条（没有不强行抽组件）。
 
 ## ⑤ 验收
 
@@ -214,7 +214,7 @@
 6. **界面文案（2026-12-24）**：检查区只放一个「检查」按钮，不写解释性副文（没有「尚未检查」占位、没有「只代表这个文件」注脚）；结果只在点击后出现。边界写进 `doc/extensions.md`，不占界面。
 7. **按钮排布（2026-12-24）**：`检查` 和 `卸载` 放同一行（详情标题右侧），卸载也是独立按钮，不做正文里的文字链接。点了卸载用现有 `Modal` 的 `size="confirm"` 弹框确认，叠在配置弹框上；不是行内确认条。
 
-静态原型已出 `workspace/prototype-extensions-admin.html`（2026-12-24）；按「检查就一个按钮」的反馈已收简。你看过说「可以」才写 `app/` 代码。
+静态原型已出 `workspace/prototype-extensions-admin.html`（2026-12-24）；按反馈收简后，用户 2026-12-24 确认「没啥问题」并要求开工。实现记录见 ⑧。
 
 ## ⑦ 明确不做（这次不塞进来）
 
@@ -224,3 +224,19 @@
 - 不做跨会话的运行期错误汇总（详情的手动检查只是一次单扩展试跑；`/api/extensions?sessionId=` 继续管运行期诊断）。
 - 不动扩展 API、不动 `examples/` 的示例语义、不动历史 / 会话格式、不动 `lib/agent/index.ts`。
 - 不搬动 / 改名用户的扩展源码，也不做文件系统 watcher（只在下一次切到扩展 tab 时清理失效名单）；不递归扫子目录；`_` 开头的文件的规则不变。
+
+## ⑧ 实施记录（2026-12-24）
+
+- **状态文件 / 加载**：新增 `lib/extensions/state/index.ts`（`<数据根>/extensions.json`；缺 = 空名单；坏 JSON / 形状错抛错、不覆盖；原子写）。`lib/extensions/loader/index.ts` 新增 `disabled` / `only` 选项，并把 `listExtensionFiles` / `extensionIdForFile` 共享给管理页；`host` 透传 `disabled`；`runtime` 每次建宿主读状态，状态坏时走空宿主 + 诊断。
+- **管理逻辑**：`lib/extensions/admin/index.ts` —— `listExtensionsConfig`（列 + 自动清 stale）、`setExtensionEnabled`、`removeExtension`、`checkExtension`（只加载选中的那一个；不调用 handler、不进城宿主表）。
+- **API**：`app/api/config/extensions/route.ts`（GET / PATCH / DELETE）与 `app/api/config/extensions/check/route.ts`（POST）。写成功之后才 `disposeAllExtensionHosts()`；GET 只返回 `{ root, items: [{ id, file, enabled }] }`。
+- **界面**：`app/components/config-dialog/extensions-pane.tsx` + `.module.css`；ConfigDialog 新增「扩展」tab（`MCP server → 技能 → 扩展 → 模型`）。只有切到该 tab 才挂载并 GET；列表只显示文件名 + `Switch`；详情同一行 `检查` / `卸载`（`Button` 小号），检查后才出结果；卸载用现有 `Modal`（`size="confirm"`、`zIndex=50`）。空态、加载、失败重试、行内开关失败、确认失败都接到界面。
+- **C138**：`RequestToolView.origin` 增加 `extension` + `extensionId`；`registerExtensionTools` 返回**真正注册进 `ToolRegistry` 的**扩展工具（撞内置 / MCP 被跳过的不算），`describeRequest` 只按这份名单标来源；`tools-section` 显示「扩展 · id」并更新说明。
+- **测试**：新增 state 3、admin 8、loader 2、runtime 2；request-view 新增「扩展来源 + 撞内置回归」1 条。全量：`132 passed | 1 skipped`、`1756 passed | 2 skipped`；`tsc --noEmit`、`eslint .`、Prettier 全过。未动 `lib/agent/index.ts`。
+
+### 交付后补修（2026-12-24，真机）
+
+- **现象**：手动删掉全部扩展后点 `/reload`，旧扩展命令还在面板里，执行报未知命令；刷新页面才消失。
+- **根因**：`/reload` 成功后重取命令快照的逻辑只写在 `submit()`（手打回车）那条路；从 `/` 面板选中 `/reload` 走 `pickCommand()`，那条路直接 `onRunCommand`，没有刷新前端命令快照。服务端宿主已清空，所以旧命令按钮点下去变成 400。
+- **修法**：`app/lib/use-command-menu.ts` 抽出 `runCommandAndRefresh(line)`，`pickCommand()` 与 `submit()` 共用；成功后只对 `reload` 重取命令清单。这样从面板选 `/reload` 与手打 `/reload` 行为一致，不用刷新页面。
+- **验证**：`tsc --noEmit`、ESLint（该文件）、Prettier（该文件）通过。前端 hook 无 jsdom 测试基建，未新增测试；改动没有视觉变化。
