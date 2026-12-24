@@ -24,7 +24,7 @@
 ## 2. 已定前提
 
 - **来源**：只读用户级目录 `config.paths.extensions`（默认 `~/.statve/extensions/`，随 `STATVE_HOME` 变）。**不读项目级** `.statve/extensions`（以后可另议）。
-- **信任**：加载即信任。扩展与主程序**同进程、同一系统权限**（能读写文件和环境变量）——和本人运行一个 Node 脚本一样；不签名、不沙箱、v1 没有启用开关。C2 沙箱与 C80 管理页不在本批。
+- **信任**：加载即信任。扩展与主程序**同进程、同一系统权限**（能读写文件和环境变量）——和本人运行一个 Node 脚本一样；不签名、不沙箱、v1 没有启用开关。C2 沙箱与扩展管理页（C137）不在本批。
 - **红线**：**不改 `lib/agent/index.ts`**（引擎主循环）。实施时若发现非改不可：停手，按 AGENTS 走「精读 pi → 对比 → 展示 → 你拍板 → 独立 commit」。
 - **命名**：能力与事件名尽量对齐 pi，为以后的转化脚本（C118）留路；但**不承诺语义 100% 一样**（例如我们的 `tool_call` 返回 `{action:"block"}` 而不是修改 `event.input`）。
 
@@ -208,7 +208,7 @@ export type ObservationEvent = Extract<AgentEvent, { type: ObservationEventName 
 - **重名冲突**：
   - 与**内置 / MCP 同名** → 跳过这把扩展工具，已有工具原样保留，记一条诊断；扩展的其它工具 / handler / 命令照常。用 `toolRegistry.allTools()`（含隐藏工具）查。
   - **两个扩展之间 / 同一扩展内重复** → 宿主初始化时判：后注册的那个扩展**初始化失败并整体回滚** + 诊断（按文件名的固定顺序，先来后到可预测）。
-- **观察页来源徽章**：`RequestToolView.origin` 今天只有 `"builtin" | "mcp"`。v1 不改观察页 UI → 扩展工具在该页暂时显示成「内置」（已知显示瑕疵；工具描述 / schema / 列表是准的），留到 C80 扩展管理页一起改。`/api/extensions` 会如实说明哪个工具属于哪个扩展。
+- **观察页来源徽章**：`RequestToolView.origin` 今天只有 `"builtin" | "mcp"`。v1 不改观察页 UI → 扩展工具在该页暂时显示成「内置」（已知显示瑕疵；工具描述 / schema / 列表是准的），另立 C138 处理。`/api/extensions` 会如实说明哪个工具属于哪个扩展。
 
 ### 5.2 `tool_call` 与现有审批的先后
 
@@ -538,7 +538,7 @@ statve.on("before_agent_start", () => ({
 
 - **最大未知（已验）**：`jiti` 加载 Next.js 生产构建里仓库外 `.ts`（第 11 节第 1 步先验）。纯 `.ts` 原型通过；**带 `node:fs` 等运行时依赖的扩展**在生产构建里暴露了 jiti 被打包后的动态 require 问题，已按预案在 `next.config.ts` 加 `serverExternalPackages: ["jiti"]` 并重新通过生产冒烟（详见末尾「实施结果」）。文件数 / 行数 / 提交数仍是粗估。
 - 无超时：扩展的初始化 / handler 挂死会卡住该会话的请求。
-- 观察页显示瑕疵（`origin` 仍标 builtin）留给 C80 的扩展管理页。
+- 观察页显示瑕疵（`origin` 仍标 builtin）另立 C138（`RequestToolView.origin` 增加 extension）。
 - `before_agent_start` 会随观察页调用而触发 —— 扩展作者别在里面做副作用。
 - jiti 的模块缓存 / 重读语义要验证（`/reload` 后要真正读新文件）。
 - **v1 隔离不了的**：游离异步异常（`setTimeout` 里 throw、未 catch 的 promise）与同步死循环（见 9.1）—— 同进程没法兜底，作者指南写明，真正的隔离靠后续 worker / 进程（第 15 节）。
@@ -550,16 +550,16 @@ statve.on("before_agent_start", () => ({
 >
 > **所有后续批次继承本次的标准**：每种新能力 → 至少一个可运行示例扩展 + 作者指南的一段 + 验收测试；UI 改动先静态 demo；碰红线先对照 pi；没有示例不算做完。
 
-**2026-12-23 已按此表入池**（`PLAN.md` 需求池，四格行）：C121 状态持久化 · C122 更多生命周期事件 · C123 `ctx.ui` · C124 `sendMessage` / `sendUserMessage` · C125 扩展设置 · C126 `registerProvider` / `setModel` · C127 `registerMcpServer` · C128 自定义压缩 · C129 每轮改上下文 / 消息（红线）· C130 自定义渲染 / 主题 / 工具卡 · C131 `api.events` · C132 扩展隔离（worker / 子进程）。C80（扩展管理页）与 C118（转化脚本）原本就在池子里。
+**2026-12-23 已按此表入池**（`PLAN.md` 需求池，四格行）：C121 状态持久化 · C122 更多生命周期事件 · C123 `ctx.ui` · C124 `sendMessage` / `sendUserMessage` · C125 扩展设置 · C126 `registerProvider` / `setModel` · C127 `registerMcpServer` · C128 自定义压缩 · C129 每轮改上下文 / 消息（红线）· C130 自定义渲染 / 主题 / 工具卡 · C131 `api.events` · C132 扩展隔离（worker / 子进程）。原写的 C80 已交付（只做 MCP + 技能），扩展管理 2026-12-24 另立 C137；观察页来源徽章另立 C138。C118（转化脚本）已在池子里。
 
 | 批次 | 能力 | 具体是什么 | 前置 / 主要代价 |
 |---|---|---|---|
-| **近期 · 先解决真实痛点** | 扩展管理与信任（C80） | 配置页列出扩展、启用 / 禁用 / 卸载、看错误计数 / 诊断 | 纯 UI + 启用状态存哪；先 demo |
+| **近期 · 先解决真实痛点** | 扩展管理与信任（C137） | 配置页列出扩展、启用 / 禁用 / 卸载、看加载状态 / 诊断 | 纯 UI + 启用状态存哪；先 demo |
 | 近期 | **扩展状态持久化** | `appendEntry` / 读回：扩展自己的条目进会话记录、跨重启还在 | 动 `SessionEntry` 联合类型、读取链 / 分页、前端折叠；中偏大 |
 | 近期 | **更多生命周期事件** | `message_update`（逐字）、`session_start` / `session_end`、工具执行中 update 等 | 小到中；高频事件的性能要评估 |
 | **交互** | **`ctx.ui`** | 扩展能问用户：confirm / select / input / notify | 新 SSE 帧 + 前端组件 + 回答路由；先 demo；大 |
 | 交互 | **向对话发消息** | `sendMessage` / `sendUserMessage`（插消息 / 追问 / 排队） | 接 RunHub 队列、落盘、前端刷新；中偏大 |
-| 交互 | **扩展设置** | `getSettings`、每扩展配置；启用开关、信任清单 | 依赖 C80 |
+| 交互 | **扩展设置** | `getSettings`、每扩展配置 | 依赖 C137 |
 | **接入** | **注册模型 provider** | `registerProvider` / `setModel` | C25 多模型已落地、前置不再是问题；接模型目录 / key / 选择器，中偏大 |
 | 接入 | **注册 MCP server** | `registerMcpServer`（运行时加一台） | 接现有进程级 host + 配置文件；中 |
 | 接入 | **自定义压缩** | 自定义摘要（`session_before_compact` 一类） | 动压缩 / 摘要链；中偏大 |
@@ -570,7 +570,7 @@ statve.on("before_agent_start", () => ({
 | **后期** | **扩展隔离（沙箱 / worker）** | 把扩展放 worker / 子进程，带超时 / 资源上限 / 权限 | 重；能补上 v1 无法隔离的游离异步 / 同步死循环问题（与 C2 沙箱方向一致） |
 | — | 不做 / 无对应 | TUI 组件、终端快捷键 / flags、会话树 / fork | 我们 Web / 线性会话，没有对应物 |
 
-**建议的先后**：v1 先用一阵 → ① 扩展管理（C80）与状态持久化；② 交互（`ctx.ui` / 发消息）与扩展设置；③ 模型 provider / MCP / 自定义压缩；④ 再决定要不要动红线做每轮上下文改写 / 渲染；⑤ C118 转化与 worker 隔离更晚（等接口稳定、真有需要）。
+**建议的先后**：v1 先用一阵 → ① 扩展管理（C137）+ 观察页来源徽章（C138）与状态持久化；② 交互（`ctx.ui` / 发消息）与扩展设置；③ 模型 provider / MCP / 自定义压缩；④ 再决定要不要动红线做每轮上下文改写 / 渲染；⑤ C118 转化与 worker 隔离更晚（等接口稳定、真有需要）。
 
 ## 16. 实施结果（2026-12-23 收尾）
 
