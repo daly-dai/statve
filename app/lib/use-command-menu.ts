@@ -149,6 +149,21 @@ export function useCommandMenu({
   const refreshCommands = useCallback(() => {
     setReloadToken((token) => token + 1);
   }, []);
+  /**
+   * 执行命令，并在 `/reload` 成功后重取命令快照。
+   *
+   * 必须所有入口都走这里：手打回车走 submit，面板选中走 pickCommand。
+   * 只在 submit 里刷新时，选 `/reload` 会漏刷新，删掉扩展后旧命令留在面板里
+   * 却执行不了（2026-12-24 真机）。
+   */
+  const runCommandAndRefresh = useCallback(
+    (line: string): Promise<boolean> =>
+      onRunCommand(line).then((ok) => {
+        if (ok && parseSlashName(line)?.name === "reload") refreshCommands();
+        return ok;
+      }),
+    [onRunCommand, refreshCommands],
+  );
   const inputRef = useRef<HTMLTextAreaElement>(null); // 聚焦/自适应高度用
   const menuRef = useRef<HTMLDivElement>(null); // 面板失焦判定用
   // 快照跟着会话走：换会话 = 换工作空间 = 换技能清单，必须重取
@@ -236,14 +251,14 @@ export function useCommandMenu({
       // /export 门面模式（DSH session-log-export）：命令只校验（handler
       // 不产文件），runCommand 业务成功后触发独立 GET 下载会话 JSONL。
       if (command.name === "export") {
-        void onRunCommand(`/${command.name}`).then((ok) => {
+        void runCommandAndRefresh(`/${command.name}`).then((ok) => {
           if (ok) downloadSessionFile(sessionId);
         });
         return;
       }
-      void onRunCommand(`/${command.name}`);
+      void runCommandAndRefresh(`/${command.name}`);
     },
-    [onRunCommand, sessionId, writeInput, clearInput],
+    [runCommandAndRefresh, sessionId, writeInput, clearInput],
   );
 
   // ---- 统一触发面板（C14 乙方案）：`/` 命令与 `@` 文件共用一个状态机 ----
@@ -307,14 +322,7 @@ export function useCommandMenu({
           return;
         }
       }
-      void onRunCommand(raw).then((ok) => {
-        // ⭐ `/reload` 是"重读静态配置"那只手（C79）：它在**服务端**重读，而前端这份
-        // 命令快照是**按会话拉一次**的 —— 不重取就"要刷新页面才看得到新技能"
-        // （2026-12-07 用户真机：手动新建了 `~/.statve/skills/gold-price`，`/reload`
-        // 之后面板还是没有，只有刷新页面才出现）。
-        // 只认 `reload`：其它内置命令都不改变技能清单，没必要白拉一次。
-        if (ok && parsed.name === "reload") refreshCommands();
-      });
+      void runCommandAndRefresh(raw);
       return;
     }
     onSend(raw.trim());
@@ -325,9 +333,8 @@ export function useCommandMenu({
     commands,
     onSend,
     onError,
-    onRunCommand,
+    runCommandAndRefresh,
     clearInput,
-    refreshCommands,
   ]);
 
   /** textarea onKeyDown：面板先吃键（↑↓ / Enter / Esc / Tab），没吃就落回发送。
