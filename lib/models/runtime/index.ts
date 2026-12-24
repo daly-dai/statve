@@ -68,6 +68,11 @@ export function buildModelsForConfig(
 export async function resolveSessionModel(params: {
   store: JsonlSessionStore;
   home?: string;
+  /**
+   * 只在辅助调用上覆盖思考档（当前只有 B15 的标题请求传 "off"）：
+   * 起名是分类任务，继承会话的思考档只会多付 token + 延迟（pi-web 同款取舍）。
+   */
+  reasoningOverride?: "off";
 }): Promise<ResolvedSessionModel> {
   const { store, home = config.paths.home } = params;
   if (config.modelSecrets.mockMode) {
@@ -136,7 +141,7 @@ export async function resolveSessionModel(params: {
     ref,
     home,
     sessionId: store.getSessionId(),
-    storedReasoning: settings?.reasoning,
+    storedReasoning: params.reasoningOverride ?? settings?.reasoning,
   });
 }
 

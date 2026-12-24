@@ -418,3 +418,74 @@ describe("默认标题与首条消息自动改名", () => {
     }
   });
 });
+
+// ============================================================
+// B15：首轮成功后，用模型起的短标题替换「首句兜底」（只换一次、只换哨兵）
+// ============================================================
+describe("模型起的标题（applyGeneratedTitle）", () => {
+  it("当前 title 还是首句兜底 → 换成短标题", async () => {
+    const { manager, cwd, cleanup } = makeManager();
+    try {
+      const id = await manager.create({ cwd });
+      const first = "帮我把侧边栏弄得好看一点，顺便看看自动命名";
+      await manager.adoptFirstMessageAsTitle(id, first);
+      expect(
+        await manager.applyGeneratedTitle(id, "侧边栏视觉打磨", first),
+      ).toBe(true);
+      const [summary] = await manager.list();
+      expect(summary.title).toBe("侧边栏视觉打磨");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("⭐ 用户手动改过名 → 不动（人的名字永远赢）", async () => {
+    const { manager, cwd, cleanup } = makeManager();
+    try {
+      const id = await manager.create({ cwd });
+      const first = "自动会话命名";
+      await manager.adoptFirstMessageAsTitle(id, first);
+      await manager.rename(id, "我自己起的名字");
+
+      expect(await manager.applyGeneratedTitle(id, "模型起的名", first)).toBe(
+        false,
+      );
+      const [summary] = await manager.list();
+      expect(summary.title).toBe("我自己起的名字");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("首句原文对不上（不是那次兜底）→ 不动", async () => {
+    const { manager, cwd, cleanup } = makeManager();
+    try {
+      const id = await manager.create({ cwd });
+      await manager.adoptFirstMessageAsTitle(id, "第一句话");
+      expect(
+        await manager.applyGeneratedTitle(id, "模型起的名", "另一句话"),
+      ).toBe(false);
+      const [summary] = await manager.list();
+      expect(summary.title).toBe("第一句话");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("空标题 / 会话不存在 → false，不抛", async () => {
+    const { manager, cwd, cleanup } = makeManager();
+    try {
+      const id = await manager.create({ cwd });
+      const first = "第一句话";
+      await manager.adoptFirstMessageAsTitle(id, first);
+      expect(await manager.applyGeneratedTitle(id, "  \n ", first)).toBe(false);
+      expect(
+        await manager.applyGeneratedTitle("s_不存在", "短标题", first),
+      ).toBe(false);
+      const [summary] = await manager.list();
+      expect(summary.title).toBe(first);
+    } finally {
+      cleanup();
+    }
+  });
+});

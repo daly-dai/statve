@@ -19,11 +19,15 @@ import {
   isValidSessionId,
   resolveApprovalMode,
   sessionManager,
+  startFirstTurnTitle,
+  settleFirstTurnTitle,
+  TITLE_SETTLE_MS,
 } from "@/lib";
 import type {
   AgentMessage,
   ApprovalMode,
   TeachingModel,
+  TitleAttempt,
   ToolAnnotations,
   ToolCallContent,
   ToolDecision,
@@ -184,6 +188,7 @@ async function executeChatRun(params: {
   } = params;
   let recorder: TraceRecorder | undefined;
   let runError: string | undefined;
+  let titleAttempt: TitleAttempt | undefined;
 
   try {
     const location = await sessionManager.locate(sessionId);
@@ -207,7 +212,25 @@ async function executeChatRun(params: {
     runHub.publish(runId, { type: "run", runId, model: modelLabel });
 
     // 新会话的标题：第一句话发出去后换成那句话；改不动不阻塞本次对话
-    await sessionManager.adoptFirstMessageAsTitle(sessionId, text);
+    const adopted = await sessionManager.adoptFirstMessageAsTitle(
+      sessionId,
+      text,
+    );
+    // B15：只有「首轮 + 兜底标题刚写进去」才有资格让模型起一个更短的名字。
+    // 同一模型、同一把 key，但思考档强制 off（分类任务不需要思考；不继承会话的档）。
+    // 起名立刻并发、不 await —— 主回答照常流；MOCK 模式跳过（假模型会起假名）。
+    if (adopted && !config.modelSecrets.mockMode) {
+      const titleModel = await resolveSessionModel({
+        store,
+        reasoningOverride: "off",
+      });
+      if (titleModel.ok) {
+        titleAttempt = startFirstTurnTitle({
+          model: titleModel.model,
+          firstUserMessage: text,
+        });
+      }
+    }
 
     const publish = (frame: StreamFrame): void => {
       runHub.publish(runId, frame);
@@ -230,6 +253,15 @@ async function executeChatRun(params: {
           toolContext,
         }),
     });
+
+    // B15：首轮正常跑完才领模型起的标题（最多再等 TITLE_SETTLE_MS）。
+    // 写回资格在 applyGeneratedTitle 里：盘上 title 仍 === 首句兜底才换。
+    if (titleAttempt && !signal.aborted) {
+      const title = await settleFirstTurnTitle(titleAttempt, TITLE_SETTLE_MS);
+      if (title) {
+        await sessionManager.applyGeneratedTitle(sessionId, title, text);
+      }
+    }
   } catch (error) {
     runError = (error as Error).message;
     // 准备阶段可能还没读到水位线：markReady 先把快照发给已登记的订阅者，
@@ -237,6 +269,8 @@ async function executeChatRun(params: {
     runHub.markReady(runId);
     runHub.publish(runId, { type: "error", message: runError });
   } finally {
+    // 失败 / 中止 / 提前返回都不留晚到的标题请求（幂等；成功路径此时已结束）。
+    titleAttempt?.cancel();
     try {
       if (recorder) {
         await recorder.end({
