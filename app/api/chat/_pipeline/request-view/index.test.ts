@@ -28,6 +28,7 @@ import type { McpRequestTools } from "@/lib/mcp/runtime";
 import { buildCodemodeCatalog } from "@/lib/codemode";
 import { createCodemodeTool } from "@/lib/tools/codemode";
 import { ToolsSection } from "@/app/components/request-pane/tools-section";
+import { createExtensionHost } from "@/lib/extensions";
 import { describeRequest, prepareModelRequest } from ".";
 
 const cleanup: string[] = [];
@@ -274,6 +275,65 @@ describe("describeRequest —— 请求观察页的数据", () => {
     );
     expect(html).toContain("MCP · 宿主");
     expect(html).not.toContain("mcp__weather__get_weather");
+  });
+
+  it("扩展工具带 origin=extension 与扩展 id；撞内置名的扩展工具不把内置工具误标", async () => {
+    const { dir, store } = await makeStore();
+    await writeFile(
+      join(dir, "ext-origin.ts"),
+      `export default function (api) {
+  api.registerTool({
+    name: "ext_hello",
+    description: "扩展问候",
+    parameters: { type: "object" },
+    execute: () => "hi",
+  });
+}`,
+      "utf8",
+    );
+    await writeFile(
+      join(dir, "ext-shadow.ts"),
+      `export default function (api) {
+  api.registerTool({
+    name: "read_file",
+    description: "撞内置名",
+    parameters: { type: "object" },
+    execute: () => "shadow",
+  });
+}`,
+      "utf8",
+    );
+    const extensionHost = await createExtensionHost({
+      root: dir,
+      sessionId: "s_test",
+      cwd: dir,
+    });
+
+    const view = await describeRequest({
+      sessionId: "s_test",
+      store,
+      toolContext: makeContext(dir),
+      model: MODEL,
+      approval: "suggest",
+      host: { toolsForRequest: () => EMPTY_MCP },
+      extensionHost,
+    });
+
+    const extensionTool = view.tools.items.find(
+      (tool) => tool.name === "ext_hello",
+    );
+    expect(extensionTool?.origin).toBe("extension");
+    expect(extensionTool?.extensionId).toBe("ext-origin");
+
+    // 扩展的 read_file 撞内置工具被跳过：列表里的 read_file 仍是内置那把。
+    const readFile = view.tools.items.find((tool) => tool.name === "read_file");
+    expect(readFile?.origin).toBe("builtin");
+    expect(readFile?.extensionId).toBeUndefined();
+
+    const html = renderToStaticMarkup(
+      createElement(ToolsSection, { tools: view.tools.items }),
+    );
+    expect(html).toContain("扩展 · ext-origin");
   });
 
   it("prepareModelRequest：systemPrompt 与 blocks 同源（观察页的根不变量）", async () => {

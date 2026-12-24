@@ -81,28 +81,6 @@
 }
 
 /* 全部更新：实心主按钮（对话页「新建会话」同款配方） */
-.updateAllBtn {
-  min-height: var(--hit);
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--r);
-  background: var(--ink);
-  color: #fff;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.updateAllBtn:hover:not(:disabled) {
-  background: var(--ink-hover);
-}
-
-.updateAllBtn:disabled {
-  background: var(--ink-faint);
-  cursor: default;
-}
-
 .repoList {
   display: flex;
   flex-direction: column;
@@ -180,33 +158,11 @@
   border-radius: 99px;
 }
 
-/* 行内更新按钮：视觉紧凑 26px，命中区经负 margin 扩到 ≥34px（B3） */
+/* 行内更新按钮：只保留布局（样式由 ui/button 出）；上下负 margin 让 24px 小号的命中区保持在 34px */
 .rowUpdateBtn {
   flex-shrink: 0;
   min-width: 44px;
-  height: 26px;
-  margin: -4px -4px -4px 0;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--r);
-  background: transparent;
-  font-size: 12px;
-  font-family: var(--font-mono);
-  color: var(--ink-mid);
-  cursor: pointer;
-}
-
-.rowUpdateBtn:hover:not(:disabled) {
-  border-color: var(--line);
-  background: var(
-    --feed-hover
-  ); /* C35：原来借「面」（--plate），而所在行是白 */
-  color: var(--pen-user);
-}
-
-.rowUpdateBtn:disabled {
-  color: var(--ink-faint);
-  cursor: default;
+  margin: -5px -4px -5px 0;
 }
 
 /* ============ 右侧：项目详情 ============ */
@@ -253,29 +209,6 @@
   font-family: var(--font-mono);
   font-size: 12.5px;
   color: var(--ink-faint);
-}
-
-.updateBtn {
-  min-height: var(--hit);
-  padding: 0 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--plate);
-  font-size: 13.5px;
-  color: var(--ink);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.updateBtn:hover:not(:disabled) {
-  border-color: var(--pen-user);
-  color: var(--pen-user);
-}
-
-.updateBtn:disabled {
-  color: var(--ink-faint);
-  cursor: default;
-  opacity: 0.7;
 }
 
 /* ============ 总结展示（重点标注卡 → 概览折叠 → 提交折叠） ============ */

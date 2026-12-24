@@ -12,6 +12,7 @@
 // ============================================================
 
 import { useState, type ComponentType } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { ProcessStep, ToolCategory } from "../../lib/transcript";
 import {
   BookOpenIcon,
@@ -122,17 +123,13 @@ export function ToolRow({ step, live }: ToolRowProps) {
             ))}
           </div>
           <div className={styles.stepTools}>
-            <button
-              type="button"
-              className={styles.ghost}
-              onClick={() => setRaw(!raw)}
-            >
+            <Button variant="default" size="small" onClick={() => setRaw(!raw)}>
               {raw ? "收起原始 JSON" : "原始 JSON"}
-            </button>
+            </Button>
             {output !== "" && (
-              <button type="button" className={styles.ghost} onClick={copy}>
+              <Button variant="default" size="small" onClick={copy}>
                 {copied ? "已复制" : "复制全文"}
-              </button>
+              </Button>
             )}
           </div>
           {raw && (

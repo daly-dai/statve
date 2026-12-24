@@ -84,11 +84,17 @@ function toRegisteredTool(entry: ExtensionToolEntry, host: ExtensionHost) {
  * 把宿主里已初始化的扩展工具登记进现有 ToolRegistry。
  * 与内置 / MCP / 先前扩展重名的工具跳过，其余能力不受影响。
  */
+export type RegisteredExtensionTool = {
+  name: string;
+  extensionId: string;
+};
+
 export function registerExtensionTools(
   toolRegistry: ToolRegistry,
   host: ExtensionHost,
-): void {
+): RegisteredExtensionTool[] {
   const names = new Set(toolRegistry.allTools().map((tool) => tool.name));
+  const registered: RegisteredExtensionTool[] = [];
   for (const entry of host.extensionTools()) {
     if (names.has(entry.tool.name)) {
       host.reportDiagnostic(
@@ -99,7 +105,9 @@ export function registerExtensionTools(
     }
     toolRegistry.register(toRegisteredTool(entry, host));
     names.add(entry.tool.name);
+    registered.push({ name: entry.tool.name, extensionId: entry.extensionId });
   }
+  return registered;
 }
 
 /**

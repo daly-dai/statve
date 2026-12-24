@@ -10,6 +10,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { Modal } from "@/app/components/ui/modal";
+import { Button } from "@/app/components/ui/button";
 import { ChevronDownIcon } from "@/app/components/ui/icons";
 import type {
   BuiltinBrandDto,
@@ -322,21 +323,17 @@ export function AddModelDialog({
             <span className={styles.error} role="alert">
               {error}
             </span>
-            <button
-              type="button"
-              className={styles.button}
-              onClick={onClose}
-              disabled={saving}
-            >
+            <Button variant="default" onClick={onClose} disabled={saving}>
               取消
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="primary"
               type="submit"
-              className={`${styles.button} ${styles.primary}`}
               disabled={saveDisabled}
+              loading={saving}
             >
               {saving ? "保存中…" : "保存"}
-            </button>
+            </Button>
           </form>
         ) : undefined
       }

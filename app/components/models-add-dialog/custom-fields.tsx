@@ -1,4 +1,5 @@
 import styles from "./models-add-dialog.module.css";
+import { Button } from "@/app/components/ui/button";
 import type { DraftModel } from "./shared";
 
 export function CustomFields(props: {
@@ -108,9 +109,8 @@ export function CustomFields(props: {
         <span>
           模型清单 <em>至少 1 个</em>
         </span>
-        <button
-          type="button"
-          className={styles.smallButton}
+        <Button
+          variant="default"
           onClick={() =>
             onDrafts([
               ...drafts,
@@ -119,7 +119,7 @@ export function CustomFields(props: {
           }
         >
           ＋ 添加模型
-        </button>
+        </Button>
       </div>
       {drafts.map((draft, index) => (
         <div key={index} className={styles.modelCard}>

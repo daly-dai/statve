@@ -14,6 +14,12 @@ import type { ExtensionDiagnostic, ExtensionFactory } from "../types";
 
 const EXTENSION_FILE = /\.(?:ts|mts|js|mjs|cjs)$/;
 
+/** 文件名 → 扩展 id（去掉扩展名）；管理员和加载器共用这一把尺。 */
+export function extensionIdForFile(name: string): string {
+  const match = name.match(EXTENSION_FILE);
+  return match ? name.slice(0, name.length - match[0].length) : name;
+}
+
 /** 一个文件候选：要么有可用工厂，要么有加载错误（供诊断接口展示） */
 export type ExtensionCandidate = {
   id: string;
@@ -42,7 +48,7 @@ function compareNames(left: string, right: string): number {
  * 第一层的扩展文件，按文件名升序。`_` 开头的是辅助文件 / 模板，不当扩展。
  * 目录不存在 = 没装扩展（空结果，不是错误）。
  */
-async function listExtensionFiles(
+export async function listExtensionFiles(
   root: string,
 ): Promise<{ names: string[]; diagnostic?: ExtensionDiagnostic }> {
   try {
@@ -79,10 +85,7 @@ async function loadOne(params: {
   candidate: ExtensionCandidate;
   diagnostic?: ExtensionDiagnostic;
 }> {
-  const match = params.name.match(EXTENSION_FILE);
-  const id = match
-    ? params.name.slice(0, params.name.length - match[0].length)
-    : params.name;
+  const id = extensionIdForFile(params.name);
   const file = join(params.root, params.name);
 
   try {
@@ -106,12 +109,25 @@ async function loadOne(params: {
   }
 }
 
-/** 扫目录并加载全部候选；诊断与候选顺序都跟文件名升序一致 */
+export type LoadExtensionsOptions = {
+  /** 这些文件名不加载（来自 `<数据根>/extensions.json` 的 disabled 名单） */
+  disabled?: readonly string[];
+  /** 只加载这些文件名；手动检查只加载选中的那一个时用 */
+  only?: readonly string[];
+};
+
+/** 扫目录并加载候选；诊断与候选顺序都跟文件名升序一致 */
 export async function loadExtensions(
   root: string,
+  options: LoadExtensionsOptions = {},
 ): Promise<ExtensionLoadResult> {
-  const { names, diagnostic } = await listExtensionFiles(root);
+  const { names: allNames, diagnostic } = await listExtensionFiles(root);
   const diagnostics: ExtensionDiagnostic[] = diagnostic ? [diagnostic] : [];
+  const disabled = new Set(options.disabled ?? []);
+  const only = options.only ? new Set(options.only) : null;
+  const names = allNames.filter(
+    (name) => !disabled.has(name) && (only === null || only.has(name)),
+  );
   if (names.length === 0) {
     return { root, candidates: [], diagnostics };
   }

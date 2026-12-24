@@ -8,6 +8,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import {
   BracesIcon,
   ChevronRightIcon,
@@ -110,14 +111,13 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
             每个会话记住自己的选择，保存后下一条消息生效。
           </p>
         </div>
-        <button
-          type="button"
-          className={styles.addButton}
+        <Button
+          variant="primary"
           onClick={() => setDialog({ mode: "add" })}
           disabled={busy}
         >
           ＋ 添加模型
-        </button>
+        </Button>
       </div>
 
       {error ? (
@@ -233,16 +233,6 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
             />
           ))}
         </div>
-
-        <div className={styles.note}>
-          <b>说明</b>
-          ：一行是一个厂商入口，下面只显示你勾选过的模型。内置厂商通过「验证并获取模型」从接口拿列表后勾选；自定义厂商手填。密钥只存在本机，页面不会读回。
-        </div>
-      </div>
-
-      <div className={styles.foot}>
-        内置厂商在点「验证并获取模型」时才向厂商请求最新列表；不做后台定时刷新。
-        <b>密钥只在本机</b>，页面不会读回原文。
       </div>
 
       {dialog ? (
@@ -386,22 +376,23 @@ function ConfiguredRow(props: {
             删除「{entry.name}
             」？会清除它已保存的密钥，使用这些模型的会话会提示不可用，需要重新选择。
           </span>
-          <button
-            type="button"
-            className={styles.smallButton}
+          <Button
+            variant="default"
+            size="small"
             onClick={onCancelDelete}
             disabled={busy}
           >
             取消
-          </button>
-          <button
-            type="button"
-            className={`${styles.smallButton} ${styles.danger}`}
+          </Button>
+          <Button
+            variant="default"
+            size="small"
+            danger
             onClick={onConfirmDelete}
             disabled={busy}
           >
             删除
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

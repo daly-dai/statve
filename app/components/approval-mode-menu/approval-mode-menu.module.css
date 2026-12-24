@@ -127,42 +127,6 @@
   border-top: 1px solid var(--line-soft);
 }
 
-.confirmCancel,
-.confirmEnable {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--r);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.confirmCancel {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-}
-
-.confirmCancel:hover {
-  background: var(--feed-hover);
-}
-
-.confirmEnable {
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  color: var(--plate);
-}
-
-.confirmEnable:hover:not(:disabled) {
-  background: var(--ink-hover);
-  border-color: var(--ink-hover);
-}
-
-.confirmEnable:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .trigger,
   .caret {

@@ -138,4 +138,40 @@ describe("扩展运行时 —— 单飞、按会话隔离、清理", () => {
     });
     expect(factoryRuns()).toBe(5);
   });
+
+  it("数据根 extensions.json 的 disabled 名单会让对应扩展不加载", async () => {
+    const root = await rootWithCounter();
+    const home = await mkdtemp(join(tmpdir(), "statve-ext-runtime-home-"));
+    roots.push(home);
+    await writeFile(
+      join(home, "extensions.json"),
+      '{ "disabled": ["counter.ts"] }',
+      "utf8",
+    );
+
+    const host = await getOrCreateExtensionHost({
+      sessionId: "runtime-disabled",
+      cwd: "E:/w",
+      root,
+      home,
+    });
+    expect(host.extensionTools()).toEqual([]);
+    expect(factoryRuns()).toBe(0);
+  });
+
+  it("状态文件坏了不当成空名单：不加载扩展，只留诊断", async () => {
+    const root = await rootWithCounter();
+    const home = await mkdtemp(join(tmpdir(), "statve-ext-runtime-home-"));
+    roots.push(home);
+    await writeFile(join(home, "extensions.json"), "{ broken", "utf8");
+
+    const host = await getOrCreateExtensionHost({
+      sessionId: "runtime-bad-state",
+      cwd: "E:/w",
+      root,
+      home,
+    });
+    expect(host.extensionTools()).toEqual([]);
+    expect(host.snapshot().diagnostics[0]?.message).toContain("不是合法 JSON");
+  });
 });

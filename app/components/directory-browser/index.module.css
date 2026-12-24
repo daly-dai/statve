@@ -240,45 +240,6 @@
   text-overflow: ellipsis;
 }
 
-.ghost,
-.primary {
-  flex: none;
-  height: 30px;
-  padding: 0 13px;
-  border-radius: var(--r);
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
-.ghost {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ink-mid);
-}
-
-.ghost:hover {
-  background: var(--feed-hover);
-  color: var(--ink);
-}
-
-.primary {
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  color: var(--plate);
-}
-
-.primary:hover:not(:disabled) {
-  background: var(--ink-hover);
-}
-
-.primary:disabled {
-  border-color: var(--line);
-  background: var(--line-soft);
-  color: var(--ink-faint);
-  cursor: not-allowed;
-}
-
 /* 错误行：拒绝的理由必须看得见（409 的文案是给人看的，不能吞掉） */
 .error {
   flex: none;

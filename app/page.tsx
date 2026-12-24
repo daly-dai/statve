@@ -44,7 +44,10 @@ import { useCommandMenu } from "./lib/use-command-menu";
 import { useSessions } from "./lib/use-sessions";
 import { useRunningSessions } from "./lib/use-running-sessions";
 import { useApprovalMode } from "./lib/use-approval-mode";
-import { useNewSkillSession } from "./lib/use-new-skill-session";
+import {
+  skillCreationWorkspaceId,
+  useNewSkillSession,
+} from "./lib/use-new-skill-session";
 import { useWorkspaces } from "./lib/use-workspaces";
 import { groupSessions } from "./lib/session-groups";
 import { hasConversation, labelOfSession } from "./lib/session-view";
@@ -226,7 +229,8 @@ export default function Home() {
   });
 
   const createSkillSession = useNewSkillSession({
-    workspaceId: groups[0]?.workspaceId ?? "",
+    // 当前选中的会话在哪个工作空间，新会话就挂哪个 —— 不能拿侧栏第一组当"当前"
+    workspaceId: skillCreationWorkspaceId(groups, currentId),
     discardUntouched,
     showChat: () => setTab("chat"),
     create,

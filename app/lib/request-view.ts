@@ -43,9 +43,11 @@ export type RequestToolView = {
   description: string;
   /** JSON Schema 原样（不截断） */
   parameters: unknown;
-  origin: "builtin" | "mcp";
+  origin: "builtin" | "mcp" | "extension";
   /** `mcp__<别名>__<名>` 里的别名；宿主内置的 mcp_* 工具没有 */
   server?: string;
+  /** origin === "extension" 时：哪个扩展注册的（C138） */
+  extensionId?: string;
   /** 这把工具自己声明的规矩（与提示词里 `- 工具名：…` 同源） */
   guidelines: string[];
 };

@@ -1,12 +1,12 @@
 "use client";
 
 // ============================================================
-// 配置弹框（C77 MCP 一页 + C80 技能一页）—— 「配置文件的编辑器」
+// 配置弹框（C77 MCP 一页 + C80 技能一页 + C137 扩展一页）—— 「配置文件的编辑器」
 // ============================================================
 // 形态来自用户逐条确认过的静态原型（文件已于 2026-12-10 清理）：
 //   · 入口在左侧栏**最底部固定**（不随会话列表滚动）
 //   · 弹框**不是页面**：宽度 min(880px,100%)、高度 min(620px, calc(100vh - 64px))，超出滚动
-//   · **tab 在左边**（176px | 1fr 左右布局）—— C25 已加「模型」；以后还会加：扩展 · 审批与沙箱 · 工作区记忆
+//   · **tab 在左边**（176px | 1fr 左右布局）—— 目前有 MCP server / 技能 / 扩展 / 模型
 //   · 每行只有**一个开关**，不配「开/关」中文；关掉后整行文字变灰
 //
 // 三条约束（都是踩过的坑，不是审美）：
@@ -20,11 +20,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import styles from "./config-dialog.module.css";
-// 技能一页与开关在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
-import { SkillsPane, Switch } from "./panes";
+// 技能一页在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
+import { SkillsPane } from "./panes";
+import { ExtensionsPane } from "./extensions-pane";
 // toast 也单独一个文件（2026-12-09，C94）：计时 / 暂停 / 堆叠不该塞进这一页
 import { ToastStack, useToasts, type ToastInput } from "./toast";
 import { Modal } from "@/app/components/ui/modal";
+import { Button } from "@/app/components/ui/button";
+import { Switch } from "@/app/components/ui/switch";
 import { ModelsPane } from "@/app/components/models-pane";
 import {
   getConfig,
@@ -39,12 +42,13 @@ import type {
   McpTestResult,
 } from "@/app/services/config/types";
 
-type Tab = "mcp" | "skills" | "models";
+type Tab = "mcp" | "skills" | "extensions" | "models";
 
-/** 左 tab。顺序 = 以后加新页时它长在哪（扩展 / 模型 / 审批与沙箱 / 工作区记忆） */
+/** 左 tab。顺序：能力类在前，模型在后 */
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "mcp", label: "MCP server" },
   { id: "skills", label: "技能" },
+  { id: "extensions", label: "扩展" },
   { id: "models", label: "模型" },
 ];
 
@@ -244,9 +248,6 @@ export function ConfigDialog({
               <span>{item.label}</span>
             </button>
           ))}
-          <div className={styles.navFuture}>
-            以后还会有：扩展 · 审批与沙箱 · 工作区记忆
-          </div>
         </nav>
 
         <div className={styles.panes}>
@@ -274,6 +275,7 @@ export function ConfigDialog({
               onCreateSkill={onCreateSkill}
             />
           )}
+          {tab === "extensions" && <ExtensionsPane />}
           {tab === "models" && <ModelsPane onChanged={onModelsChanged} />}
         </div>
       </div>
@@ -365,27 +367,20 @@ function McpPane(input: {
                 {error ? <div className={styles.rowError}>{error}</div> : null}
               </div>
               <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.testButton}
-                  disabled={loading}
-                  data-loading={loading ? "true" : "false"}
+                <Button
+                  variant="default"
+                  size="small"
+                  loading={loading}
                   onClick={() => onTest(server)}
                 >
-                  {loading ? (
-                    <>
-                      <span className={styles.spinner} aria-hidden="true" />
-                      测试中…
-                    </>
-                  ) : (
-                    "测试连接"
-                  )}
-                </button>
+                  {loading ? "测试中…" : "测试连接"}
+                </Button>
                 <Switch
                   checked={server.enabled}
                   disabled={busy !== null}
+                  loading={busy === key}
                   label={`启用 ${server.name}`}
-                  onToggle={() => onToggle(server)}
+                  onChange={() => onToggle(server)}
                 />
               </div>
             </div>

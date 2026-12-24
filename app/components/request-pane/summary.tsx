@@ -8,6 +8,7 @@
 // ============================================================
 
 import { approvalModeLabel } from "@/app/lib/approval-modes";
+import { Button } from "@/app/components/ui/button";
 import type { RequestView } from "@/app/lib/request-view";
 import styles from "./index.module.css";
 
@@ -34,14 +35,9 @@ export function Header({
         <span className={styles.fetched}>
           抓取于 {new Date(view.fetchedAt).toLocaleTimeString()}
         </span>
-        <button
-          type="button"
-          className={styles.button}
-          onClick={onReload}
-          disabled={loading}
-        >
+        <Button variant="default" onClick={onReload} loading={loading}>
           {loading ? "抓取中…" : "重新抓取"}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -102,22 +102,6 @@
   margin-top: 8px;
 }
 
-.ghost {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--plate);
-  color: var(--ink-mid);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.ghost:hover {
-  border-color: var(--ink-mid);
-  color: var(--ink);
-}
-
 .raw {
   margin: 6px 0 0;
   padding: 6px 8px;

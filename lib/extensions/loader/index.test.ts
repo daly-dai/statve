@@ -103,4 +103,27 @@ describe("loadExtensions —— 扫目录与失败隔离", () => {
     const factory = result.candidates[0]?.factory as unknown as () => number;
     expect(factory()).toBe(42);
   });
+
+  it("disabled 名单里的文件名不加载，其余照常", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, "disabled.ts"), "export default function () {}");
+    await writeFile(join(root, "kept.ts"), "export default function () {}");
+
+    const result = await loadExtensions(root, { disabled: ["disabled.ts"] });
+    expect(result.candidates.map((candidate) => candidate.id)).toEqual([
+      "kept",
+    ]);
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it("only 只加载指定的一个文件（手动检查的路径）", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, "first.ts"), "export default function () {}");
+    await writeFile(join(root, "second.ts"), "export default function () {}");
+
+    const result = await loadExtensions(root, { only: ["second.ts"] });
+    expect(result.candidates.map((candidate) => candidate.id)).toEqual([
+      "second",
+    ]);
+  });
 });

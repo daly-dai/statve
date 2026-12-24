@@ -19,6 +19,7 @@
 // ============================================================
 
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { SessionSummary } from "../../lib/use-sessions";
 import { formatClock } from "../../lib/format";
 import {
@@ -143,21 +144,12 @@ export function SessionRow({
       >
         <span className={styles.confirmText}>删除后不可恢复</span>
         <div className={styles.confirmActions}>
-          <button
-            ref={cancelRef}
-            type="button"
-            className={styles.confirmCancel}
-            onClick={onCancelDelete}
-          >
+          <Button ref={cancelRef} variant="default" onClick={onCancelDelete}>
             取消
-          </button>
-          <button
-            type="button"
-            className={styles.confirmDelete}
-            onClick={onConfirmDelete}
-          >
+          </Button>
+          <Button variant="primary" danger onClick={onConfirmDelete}>
             删除
-          </button>
+          </Button>
         </div>
       </div>
     );

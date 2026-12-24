@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { Button } from "@/app/components/ui/button";
 import styles from "./page.module.css";
 import {
   checkRepos,
@@ -152,14 +153,13 @@ export default function ReposPage() {
       <div className={styles.body}>
         {/* 左侧：项目侧边栏 */}
         <aside className={styles.sidebar}>
-          <button
-            type="button"
-            className={styles.updateAllBtn}
+          <Button
+            variant="primary"
             disabled={anyRunning || gitCount === 0}
             onClick={handleUpdateAll}
           >
             {anyRunning ? "更新中…" : `全部更新（${gitCount}）`}
-          </button>
+          </Button>
 
           <nav className={styles.repoList} aria-label="参考项目">
             {loading ? (
@@ -195,8 +195,9 @@ export default function ReposPage() {
                     <span className={styles.tag}>有更新</span>
                   )}
                   {repo.isGit && (
-                    <button
-                      type="button"
+                    <Button
+                      variant="text"
+                      size="small"
                       className={styles.rowUpdateBtn}
                       disabled={stateOf(repo.name).running}
                       onClick={(e) => {
@@ -206,7 +207,7 @@ export default function ReposPage() {
                       aria-label={`更新 ${repo.name}`}
                     >
                       {stateOf(repo.name).running ? "…" : "更新"}
-                    </button>
+                    </Button>
                   )}
                 </div>
               ))
@@ -278,14 +279,13 @@ function RepoDetail({
           )}
         </div>
         {repo.isGit && (
-          <button
-            type="button"
-            className={styles.updateBtn}
+          <Button
+            variant="default"
             disabled={state.running}
             onClick={() => onUpdate(repo.name)}
           >
             {state.running ? "更新中…" : "更新"}
-          </button>
+          </Button>
         )}
       </div>
 

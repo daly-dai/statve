@@ -18,6 +18,7 @@
 // ============================================================
 
 import { useEffect, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import { fetchRequestView } from "@/app/services/chat";
 import type { RequestView } from "@/app/lib/request-view";
 import styles from "./index.module.css";
@@ -80,9 +81,9 @@ export function RequestPane({ sessionId }: RequestPaneProps) {
     return (
       <div className={styles.empty}>
         <p className={styles.errorText}>{error}</p>
-        <button type="button" className={styles.button} onClick={reload}>
+        <Button variant="default" onClick={reload}>
           重试
-        </button>
+        </Button>
       </div>
     );
   }

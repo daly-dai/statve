@@ -92,3 +92,11 @@ export type McpTestResult = {
   /** 连接自身说的（stderr 尾 / HTTP 状态码那段）—— 原样显示，不加工 */
   lastError?: string;
 };
+
+// C137：扩展管理（GET /api/config/extensions、POST .../check）。形状的唯一来源
+// 在 lib/extensions/types；这里只转出去给界面用。
+export type {
+  ExtensionCheckResult,
+  ExtensionConfigItem,
+  ExtensionsConfigData,
+} from "@/lib/extensions/types";

@@ -16,6 +16,7 @@
 // 就锁定在那一条。这样 live 跟上时检查器会自动看最新一条，又不抢用户选择。
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/app/components/ui/button";
 import type { TraceMeta } from "@/lib/trace";
 import { buildTraceView, traceRunWindow } from "@/app/lib/trace-layout";
 import type { TraceFold, TraceRecord } from "@/app/lib/trace-steps";
@@ -159,9 +160,8 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
             listRef.current?.scrollTo(0, 0);
           }}
         />
-        <button
-          type="button"
-          className={styles.btn}
+        <Button
+          variant={onlyErrors ? "primary" : "default"}
           aria-pressed={onlyErrors}
           onClick={() => {
             setOnlyErrors((on) => !on);
@@ -170,15 +170,14 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
           }}
         >
           只看错误
-        </button>
-        <button
-          type="button"
-          className={styles.btn}
+        </Button>
+        <Button
+          variant="default"
           onClick={jumpToNextError}
           disabled={counts.errors === 0}
         >
           下一个错误 <span className={styles.k}>↓</span>
-        </button>
+        </Button>
       </div>
 
       {activeWindow ? (
