@@ -245,9 +245,6 @@ export function ConfigDialog({
               <span>{item.label}</span>
             </button>
           ))}
-          <div className={styles.navFuture}>
-            以后还会有：扩展 · 审批与沙箱 · 工作区记忆
-          </div>
         </nav>
 
         <div className={styles.panes}>

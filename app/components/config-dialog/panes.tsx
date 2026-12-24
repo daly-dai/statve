@@ -99,11 +99,6 @@ export function SkillsPane(input: {
           />
         ))}
       </div>
-
-      <div className={styles.foot}>
-        开关直接改 <code>SKILL.md</code>{" "}
-        的那一行，不另存状态。项目级技能不在本页。
-      </div>
     </section>
   );
 }
