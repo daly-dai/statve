@@ -195,7 +195,6 @@
 
 | # | 做什么 | 依据 | 详细设计 · 验收 |
 |---|---|---|---|
-| B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | — |
 | C5 | 遥测/分析面板 | pi usage-totals / DSH feedback；← 延伸自 A3（已完成） | — |
 | C10 | goal 三件套 | DSH goal / CodeWhale goal / Reasonix update_goal | — |
 | C11 | complete_step 证据签收 | Reasonix complete_step | — |
@@ -381,6 +380,8 @@
 | C141 | **封装 antd 形态的 Button，并全站替换普通操作按钮**：按方案 B · 项目墨（`#111315`）封装 `app/components/ui/button`（primary / default / text × default / small，danger、loading、icon）；Switch 也改回项目墨；把 4.4 清单里 19 个组件的 35 个普通操作按钮统一换成 `Button`；展开 / 收起、标签页、选项、菜单项、纯图标、链接式小字与专用确认卡片保留原生 button | 用户 2026-12-24：「主题使用方案B，然后我们这次是打算想封装按钮组件 然后开始全站组件替换」；选色原型 `workspace/prototype-button-tone.html`；盘点与映射见详案 | `doc/plan/button-unification.md`（详细设计 + 验收；已交付 2026-12-24：新增 `ui/button`、Switch 改墨、35 处 / 19 文件替换；全量 1735 passed / 2 skipped） |
 | C137 | **配置页的扩展管理**：配置弹框新增「扩展」tab —— 列出已装扩展（状态 / 加载失败原因、工具与命令），启用 / 禁用、二次确认后卸载；与技能 / MCP 一样以磁盘现状为准 | 用户 2026-12-24：「感觉逻辑与 skill、mcp 的管理页面都是类似的」；C117 后续规划把「扩展管理」记在 C80 名下，但 C80 已交付（配置弹框只做了 MCP + 技能，4.6 写明「卸载 / 扩展页另开」）⇒ 扩展管理一直没有真正待办。C125 的「依赖 C80」也随此改指 C137 | `doc/plan/extensions-admin.md`（详细设计 + 验收） |
 | C138 | **请求观察页显示扩展工具来源**：工具清单的来源徽章从 builtin / mcp 增加 extension（带扩展 id），不再把扩展工具显示成「内置」 | C117 已知显示瑕疵（`RequestToolView.origin` 今天没有 extension 档；当时写「留给 C80」，而 C80 已交付没做）；用户 2026-12-24 要求把两个登记缺口都补进池子 | `doc/plan/extensions-admin.md`（详细设计 + 验收） |
+| B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | `doc/plan/b15-auto-session-title.md`（详细设计 + 验收 · 2026-12-24 定案）｜交付证据：✅ 发出第一句立刻显示首句标题（乐观更新），首轮成功后模型起短名（同模型 / 思考 off / 2s 等待），失败保留首句兜底、手动改名优先、后续轮不改；34 条新单测，全量 1804 passed；详案第六节 |
+| C144 | **侧边栏视觉打磨（只动样子）**：侧栏的字体层级 / 留白 / 选中态 / 品牌行 / 底部配置入口；不改数据、不改交互语义 | 用户 2026-12-24 原话「顺便帮我优化一下侧边栏样式 目前的有点丑丑的」 | `doc/plan/c144-sidebar-polish.md`（详细设计 + 验收 · 2026-12-24 定案；含用户追加：相对时间 / 时间-⋯ 同格互换）｜交付证据：✅ `formatSessionAge`（刚刚 / N小时 / N天）+ 60s 心跳 + `.sessionTail` 同格互换 + 视觉提案；14 条新用例，全量 1804 passed；详案第六节 |
 
 ### 7.4 落地原则（核心规则）
 
