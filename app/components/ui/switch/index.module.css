@@ -1,11 +1,10 @@
 /* ============================================================
-   ui/switch/index.module.css —— antd 5.27.3 Switch 的默认尺寸与状态（C114）
+   ui/switch/index.module.css —— antd 形态的 Switch（C114 / C141）
    ============================================================
-   数值来源：antd 的 es/switch/style/index.js + 主题 token；
-   形态已经过 workspace/prototype-antd-switch.html 确认。
-   变量只活在这个组件的作用域里 —— 目前只有它用这支蓝，不提前升成全局 token。
-   动效只用 CSS；全局 html[data-motion="off"] 与 prefers-reduced-motion
-   （app/globals.css）会自动关掉这里的过渡和转圈。
+   尺寸与状态来自 antd 的 es/switch/style/index.js + 主题 token；
+   2026-12-24 用户定「方案 B · 项目墨」：选中色改回项目墨，不用 antd 亮蓝。
+   变量只活在这个组件的作用域里；动效只用 CSS，全局 html[data-motion="off"]
+   与 prefers-reduced-motion（app/globals.css）会自动关掉过渡和转圈。
    ============================================================ */
 
 .switch {
@@ -15,8 +14,8 @@
   --switch-pad: 2px;
   --switch-spin: 10px;
   --switch-duration: 200ms;
-  --switch-on: #1677ff;
-  --switch-on-hover: #4096ff;
+  --switch-on: var(--ink);
+  --switch-on-hover: var(--ink-hover);
   --switch-off: rgba(0, 0, 0, 0.25);
   --switch-off-hover: rgba(0, 0, 0, 0.45);
 

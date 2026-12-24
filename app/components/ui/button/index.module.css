@@ -1,0 +1,139 @@
+/* ============================================================
+   ui/button/index.module.css —— 方案 B · 项目墨（C141）
+   ============================================================
+   形参考 antd 5.27.3 Button：默认高 32 / 圆角 6 / 边框 1px / 文字 13。
+   小号保留 24 高，但圆角 / 字号 / 间距与标准号共用（不沿用 antd 小号的圆角 4 /
+   文字 12；2026-12-24 用户定：default small 和 primary 的圆角要一样）。
+   主色只看全局墨色 token，不另造一个主色。
+   动效只用 CSS；全局 html[data-motion="off"] 与 prefers-reduced-motion
+   （app/globals.css）会关掉这里的过渡与转圈。
+   ============================================================ */
+
+.button {
+  --btn-bg: var(--plate);
+  --btn-fg: var(--ink);
+  --btn-border: var(--line);
+  --btn-bg-hover: var(--feed-hover);
+  --btn-border-hover: var(--line-strong);
+  --btn-fg-hover: var(--ink);
+
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--btn-border);
+  border-radius: var(--r);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    opacity 0.12s ease;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--btn-border-hover);
+  background: var(--btn-bg-hover);
+  color: var(--btn-fg-hover);
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+/* 主按钮：项目墨，不是 antd 亮蓝。 */
+.button[data-variant="primary"] {
+  --btn-bg: var(--ink);
+  --btn-fg: var(--plate);
+  --btn-border: var(--ink);
+  --btn-bg-hover: var(--ink-hover);
+  --btn-border-hover: var(--ink-hover);
+  --btn-fg-hover: var(--plate);
+  font-weight: 500;
+}
+
+/* 文字按钮：没有边框的轻量动作。 */
+.button[data-variant="text"] {
+  --btn-bg: transparent;
+  --btn-fg: var(--ink-mid);
+  --btn-border: transparent;
+  --btn-bg-hover: var(--feed-hover);
+  --btn-border-hover: transparent;
+  --btn-fg-hover: var(--ink);
+  padding-inline: 8px;
+}
+
+/* 小号：只矮一档（24 高、左右 10）；圆角 / 字号 / 间距沿用标准号。 */
+.button[data-size="small"] {
+  height: 24px;
+  padding: 0 10px;
+}
+
+/* 危险动作：主按钮实心错误红，其余用错误红字与边。 */
+.button[data-danger="true"] {
+  --btn-bg: var(--plate);
+  --btn-fg: var(--pen-error);
+  --btn-border: rgba(163, 45, 31, 0.45);
+  --btn-bg-hover: rgba(163, 45, 31, 0.06);
+  --btn-border-hover: var(--pen-error);
+  --btn-fg-hover: var(--pen-error);
+}
+
+.button[data-danger="true"][data-variant="primary"] {
+  --btn-bg: var(--pen-error);
+  --btn-fg: var(--plate);
+  --btn-border: var(--pen-error);
+  --btn-bg-hover: var(--pen-error);
+  --btn-border-hover: var(--pen-error);
+  --btn-fg-hover: var(--plate);
+}
+
+.button[data-danger="true"][data-variant="primary"]:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.button[data-danger="true"][data-variant="text"] {
+  --btn-bg: transparent;
+  --btn-border: transparent;
+  --btn-bg-hover: rgba(163, 45, 31, 0.06);
+  --btn-border-hover: transparent;
+  --btn-fg-hover: var(--pen-error);
+}
+
+.spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: button-spin 0.8s linear infinite;
+}
+
+.button[data-size="small"] .spinner {
+  width: 10px;
+  height: 10px;
+}
+
+@keyframes button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
