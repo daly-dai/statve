@@ -20,11 +20,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import styles from "./config-dialog.module.css";
-// 技能一页与开关在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
-import { SkillsPane, Switch } from "./panes";
+// 技能一页在 2026-12-07 拆出去了（`max-lines` 撞线，见 panes.tsx 头注释）
+import { SkillsPane } from "./panes";
 // toast 也单独一个文件（2026-12-09，C94）：计时 / 暂停 / 堆叠不该塞进这一页
 import { ToastStack, useToasts, type ToastInput } from "./toast";
 import { Modal } from "@/app/components/ui/modal";
+import { Switch } from "@/app/components/ui/switch";
 import { ModelsPane } from "@/app/components/models-pane";
 import {
   getConfig,
@@ -384,8 +385,9 @@ function McpPane(input: {
                 <Switch
                   checked={server.enabled}
                   disabled={busy !== null}
+                  loading={busy === key}
                   label={`启用 ${server.name}`}
-                  onToggle={() => onToggle(server)}
+                  onChange={() => onToggle(server)}
                 />
               </div>
             </div>

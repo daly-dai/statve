@@ -1,20 +1,19 @@
 "use client";
 
 // ============================================================
-// config-dialog/panes.tsx —— 弹框里的「技能」一页 + 那一行开关
+// config-dialog/panes.tsx —— 弹框里的「技能」一页
 // ============================================================
 // 为什么单独一个文件：`index.tsx` 撞上了 ESLint 的 `max-lines: 500`（2026-12-07 加
 // 「＋ 手动创建技能」时），按 `AGENTS.md` 11.9「超过 500 行 → 拆组件」把它挪出来。
 //
-// 形态是**轻量例外**（同目录 `.tsx`，不是独立文件夹）：它只服务于这张弹框，
-// 没有第二个消费者；独立文件夹那套是给"可复用组件"的（先例：`session-row.tsx`）。
-//
-// ⚠️ `Switch` 也在这里，虽然它看起来属于弹框骨架 —— 因为**只有这两个 pane 用它**，
-// 而 `McpPane` 还留在 `index.tsx`（它没超，先不动）。两边都要用 ⇒ export。
+// 形态是**轻量例外**（同目录 `.tsx`，不是独立文件夹）：它只服务于这张弹框。
+// 行末的开关原本也住在这里（只有 MCP / 技能两页用）；C114 起它独立成了
+// `app/components/ui/switch`，两页共用同一个组件。
 // ============================================================
 
 import { useState } from "react";
 import styles from "./config-dialog.module.css";
+import { Switch } from "@/app/components/ui/switch";
 import type { ConfigData, ConfigSkill } from "@/app/services/config/types";
 
 // ---------------- 技能一页 ----------------
@@ -94,6 +93,7 @@ export function SkillsPane(input: {
             key={skill.name}
             skill={skill}
             busy={busy !== null}
+            loading={busy === `skill:${skill.name}`}
             error={rowErrors[`skill:${skill.name}`]}
             onToggle={() => onToggle(skill)}
           />
@@ -119,6 +119,7 @@ export function SkillsPane(input: {
 function SkillRow(input: {
   skill: ConfigSkill;
   busy: boolean;
+  loading: boolean;
   error?: string;
   onToggle: () => void;
 }) {
@@ -152,8 +153,9 @@ function SkillRow(input: {
       <Switch
         checked={skill.enabled}
         disabled={input.busy}
+        loading={input.loading}
         label={`允许 AI 自动使用 ${skill.name}`}
-        onToggle={input.onToggle}
+        onChange={input.onToggle}
       />
     </div>
   );
@@ -171,33 +173,4 @@ function createButtonTitle(hasCallback: boolean, writeRoot: string): string {
   if (!hasCallback) return "先建一个工作空间 —— 新会话要挂在某个文件夹上";
   if (writeRoot === "") return "配置还在读 —— 等一下再点";
   return "新建一个会话，把目标目录写进 /skill-creator 的引导语里";
-}
-
-// ---------------- 开关 ----------------
-
-/**
- * 开关。状态**只靠位置**表达（`role="switch"` + `aria-checked`），不配「开/关」中文
- * —— 2026-12-04 用户：「配置每一行的开关 不需要配备中文」。
- */
-export function Switch(input: {
-  checked: boolean;
-  disabled: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={input.checked}
-      aria-label={input.label}
-      className={styles.sw}
-      disabled={input.disabled}
-      onClick={input.onToggle}
-    >
-      <span className={styles.swTrack}>
-        <span className={styles.swKnob} />
-      </span>
-    </button>
-  );
 }

@@ -516,67 +516,6 @@
   }
 }
 
-/* ---------------- 开关 ---------------- */
-
-.sw {
-  /* 同上：开关的外面那层"框"全是 UA 默认样式 —— border/背景/padding 一起清掉，
-     只留里面的 .swTrack */
-  border: 0;
-  background: none;
-  padding: 0;
-  padding-top: 2px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-}
-
-.sw:disabled {
-  opacity: 0.55;
-  cursor: progress;
-}
-
-.swTrack {
-  position: relative;
-  width: 36px;
-  height: 18px;
-  border: 1px solid var(--line-strong);
-  border-radius: 3px;
-  background: var(--plate);
-  transition:
-    background 0.16s ease,
-    border-color 0.16s ease;
-}
-
-.swKnob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ink-faint);
-  transition:
-    transform 0.16s ease,
-    background 0.16s ease;
-}
-
-.sw[aria-checked="true"] .swTrack {
-  background: var(--ink);
-  border-color: var(--ink);
-}
-
-.sw[aria-checked="true"] .swKnob {
-  transform: translateX(18px);
-  background: var(--plate);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .swTrack,
-  .swKnob {
-    transition: none;
-  }
-}
-
 @media (max-width: 760px) {
   .body {
     grid-template-columns: 132px minmax(0, 1fr);
