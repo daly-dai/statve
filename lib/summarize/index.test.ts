@@ -94,7 +94,11 @@ describe("serializeConversation —— 消息 → 文本", () => {
 
   it("notice 不进摘要（C85：它是给人看的播报，对'压缩旧对话'没有信息量）", () => {
     const messages: AgentMessage[] = [
-      createNoticeMessage("mcp-status", "MCP：4 台（已连接 3）", Date.now()),
+      createNoticeMessage({
+        kind: "mcp-status",
+        text: "MCP：4 台（已连接 3）",
+        timestamp: Date.now(),
+      }),
       createUserMessage("继续"),
     ];
 

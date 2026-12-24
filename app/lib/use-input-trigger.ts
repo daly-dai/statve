@@ -82,10 +82,14 @@ export function useInputTrigger({
 
   const candidates = useFileCandidates({ sessionId, query: mentionQuery });
 
-  // token 变了就回到第一条（键盘高亮不能停在"上一段文字"的位置）
+  // token 变了就回到第一条（键盘高亮不能停在"上一段文字"的位置），
+  // 并清掉「Esc / 失焦关过一次」的记忆 —— 它只属于**刚才那一个** token。
+  // 不清的话：按 Esc 关掉 `/` 面板、删光再打 `/`（或打 `/c` 再退格回 `/`）
+  // 拿到的还是同一个 key，面板就再也打不开了（2026-12-23 真机 bug）。
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 高亮是派生自 token 的 UI 状态，没有可替代的纯派生写法（同 C46 那组 effect 的理由）
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 高亮与关闭记忆是派生自 token 的 UI 状态，没有可替代的纯派生写法（同 C46 那组 effect 的理由）
     setActiveIndex(0);
+    setDismissed(null);
   }, [key]);
 
   const commandGroups = useMemo<TriggerGroup[]>(() => {

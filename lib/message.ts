@@ -56,11 +56,9 @@ export function createCompactionSummaryMessage(
 
 /** 系统播报消息（C85）：命令结果以「消息」的身份进历史，但**永远不会发给模型** */
 export function createNoticeMessage(
-  kind: NoticeMessage["kind"],
-  text: string,
-  timestamp: number,
+  notice: Omit<NoticeMessage, "role">,
 ): NoticeMessage {
-  return { role: "notice", kind, text, timestamp };
+  return { role: "notice", ...notice };
 }
 
 /** 从消息中提取纯文本（用于 MockModel 关键词匹配、摘要、会话预览等） */

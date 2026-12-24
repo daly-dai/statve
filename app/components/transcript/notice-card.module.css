@@ -32,6 +32,16 @@
   overflow-wrap: anywhere;
 }
 
+/* 扩展命令的结果（C117 方案 A）：原样显示返回文本，
+   不复用 /mcp 的缩进解析。字号沿用现有播报的正文档位。 */
+.commandBody {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
 .gap {
   height: 6px;
 }

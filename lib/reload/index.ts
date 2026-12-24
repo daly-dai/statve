@@ -18,6 +18,7 @@
 
 import { getMcpHost, resetMcpHost } from "../mcp/runtime";
 import { runControllers } from "../runControl";
+import { disposeAllExtensionHosts } from "../extensions";
 
 /** 一个可重载的子系统 */
 export type ReloadTarget = {
@@ -43,7 +44,7 @@ export type ReloadReport = {
  * 但用户有权知道"为什么这里没看到它们"。
  */
 const RELOAD_NOTES = [
-  "技能 / 斜杠命令 / 工作区记忆：本来就每次请求重新读，无需重载",
+  "技能 / 内置斜杠命令 / 工作区记忆：本来就每次请求重新读，无需重载",
   "运行时状态（在跑的对话、待审批的弹窗）：按设计不碰",
 ];
 
@@ -74,6 +75,14 @@ export function defaultReloadTargets(): ReloadTarget[] {
         // 连接是懒建的：刚重载完还看不到工具，别谎报 0 把工具（那是"还没连"）
         parts.push("连接会在下一次用到时建立");
         return parts.join("，");
+      },
+    },
+    {
+      name: "扩展",
+      describe: "用户级扩展（会话宿主）",
+      async reset() {
+        const count = disposeAllExtensionHosts();
+        return `已释放 ${count} 个会话上的扩展宿主；下一次用到重新加载`;
       },
     },
   ];

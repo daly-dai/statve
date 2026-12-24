@@ -144,11 +144,15 @@ export type AgentMessage =
  */
 export type NoticeMessage = {
   role: "notice";
-  /** 哪一种播报。今天只有 `mcp-status`；留字段是为了将来别的命令要长输出时直接复用 */
-  kind: "mcp-status";
+  /** 哪一种播报：内置 `/mcp` 的状态，或扩展命令返回的文本结果（C117） */
+  kind: "mcp-status" | "command-result";
   /** 已经渲染好的正文（多行纯文本）—— 不经过模型，所以不需要结构化 */
   text: string;
   timestamp: number;
+  /** 仅 `command-result`：产生这条结果的命令名（不含 `/`） */
+  command?: string;
+  /** 仅 `command-result`：登记这条命令的扩展 id */
+  extensionId?: string;
 };
 
 // --- 用量 ---

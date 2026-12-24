@@ -157,6 +157,8 @@ async function executeApprovedTool(
       executableToolCall.arguments,
       {
         signal: options.signal,
+        // C117：只透传 id，给扩展的 tool_result 钩子留一个对得上的键
+        toolCallId: executableToolCall.id,
         ...(options.onChunk ? { onChunk: options.onChunk } : {}),
         ...(options.nestedToolCall
           ? { nestedToolCall: options.nestedToolCall }

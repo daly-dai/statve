@@ -18,8 +18,8 @@ export type CommandGroup = {
   items: CommandDescriptor[];
 };
 
-/** 组顺序：命令在上、技能在下（也是面板"上半 / 下半"的来源） */
-const GROUP_ORDER: readonly CommandSource[] = ["builtin", "skill"];
+/** 组顺序（C117）：内置命令 → 扩展命令 → 技能；是面板"上半 / 下半"的来源 */
+const GROUP_ORDER: readonly CommandSource[] = ["builtin", "extension", "skill"];
 
 /**
  * 按来源分组。**空组不返回** —— 打 `/cr` 只出技能时，不该留一个空荡荡的

@@ -30,6 +30,8 @@ export type ToolHooks = {
 export type ToolExecutorOptions = {
   /** 取消信号：中止模型请求 / 杀死正在执行的命令（run 级取消，Phase 4） */
   signal?: AbortSignal;
+  /** C117：本次工具调用的 id；扩展的 tool_result 钩子靠它对上调用 */
+  toolCallId?: string;
   /** 工具执行中逐块吐数据（bash 的 stdout/stderr 用）；其他工具忽略 */
   onChunk?: (text: string) => void;
   /**

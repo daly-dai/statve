@@ -149,7 +149,12 @@ export type TranscriptTurn = {
    * 为什么挂在回合上、而不是做成一个 `ProcessStep`：它不是"过程里的一步"，
    * 而是一整条**独立的消息**（整列宽、可回看、不参与提问/回答的结构）。
    */
-  notice?: { kind: NoticeMessage["kind"]; text: string };
+  notice?: {
+    kind: NoticeMessage["kind"];
+    text: string;
+    command?: string;
+    extensionId?: string;
+  };
 };
 
 function textOf(message: AgentMessage): string {
@@ -312,7 +317,14 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
       steps: [],
       answer: "",
       status: "ok",
-      notice: { kind: first.kind, text: first.text },
+      notice: {
+        kind: first.kind,
+        text: first.text,
+        ...(first.command !== undefined ? { command: first.command } : {}),
+        ...(first.extensionId !== undefined
+          ? { extensionId: first.extensionId }
+          : {}),
+      },
     };
   }
 

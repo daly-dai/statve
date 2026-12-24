@@ -49,6 +49,12 @@ import {
 import { createPipelineTools } from "../tools";
 import type { StreamFrame } from "../frames";
 import { computeContextPressure } from "../context";
+import { applyBeforeAgentStart, registerExtensionTools } from "../extensions";
+import {
+  getOrCreateExtensionHost,
+  type ExtensionDiagnostic,
+  type ExtensionHost,
+} from "@/lib/extensions";
 
 /** 装配出来的"这一代"：pipeline 直接拿去跑，观察页拿去展示 */
 export type PreparedModelRequest = {
@@ -59,6 +65,8 @@ export type PreparedModelRequest = {
   promptInput: BuildSystemPromptInput;
   blocks: PromptBlock[];
   systemPrompt: string;
+  extensionHost: ExtensionHost;
+  extensionDiagnostics: ExtensionDiagnostic[];
 };
 
 /**
@@ -77,8 +85,18 @@ export async function prepareModelRequest(input: {
   send: (frame: StreamFrame) => void;
   /** 测试注入；缺省走进程级单例 */
   host?: Pick<McpHost, "toolsForRequest">;
+  /** 测试注入；缺省按 sessionId 取 / 建会话宿主 */
+  extensionHost?: ExtensionHost;
+  /** 触发这次 run 的用户输入；观察接口缺省取上下文最后一条 user 消息 */
+  userText?: string;
 }): Promise<PreparedModelRequest> {
   const context = input.store.buildContext();
+  const extensionHost =
+    input.extensionHost ??
+    (await getOrCreateExtensionHost({
+      sessionId: input.store.getSessionId(),
+      cwd: input.toolContext.workspaceRoot,
+    }));
 
   const toolRegistry = createPipelineTools({
     toolContext: input.toolContext,
@@ -100,6 +118,7 @@ export async function prepareModelRequest(input: {
     toolRegistry.register(tool, { visible: false });
   }
   for (const tool of mcp.tools) toolRegistry.register(tool);
+  registerExtensionTools(toolRegistry, extensionHost);
 
   const workspaceMemory = await readWorkspaceMemory(
     input.toolContext.workspaceRoot,
@@ -113,16 +132,28 @@ export async function prepareModelRequest(input: {
     mcpServers: renderMcpServersSection(mcp.servers),
   };
 
+  const baseBlocks = buildSystemPromptBlocks(promptInput);
+  const basePrompt = buildSystemPrompt(promptInput);
+  const prompt = await applyBeforeAgentStart({
+    host: extensionHost,
+    blocks: baseBlocks,
+    systemPrompt: basePrompt,
+    messages: context,
+    userText: input.userText ?? latestUserText(context),
+  });
+
   return {
     context,
     toolRegistry,
     mcp,
     workspaceMemory,
     promptInput,
-    blocks: buildSystemPromptBlocks(promptInput),
+    blocks: prompt.blocks,
     // 单独再算一次是**故意的**：它才是引擎真正拿到的那个字符串，
     // blocks 只是它的标注。两者不等时，这个调用点会最先暴露。
-    systemPrompt: buildSystemPrompt(promptInput),
+    systemPrompt: prompt.systemPrompt,
+    extensionHost,
+    extensionDiagnostics: extensionHost.snapshot().diagnostics,
   };
 }
 
@@ -139,6 +170,7 @@ export async function describeRequest(params: {
   model: RequestModelInfo;
   approval: ApprovalMode;
   host?: Pick<McpHost, "toolsForRequest">;
+  extensionHost?: ExtensionHost;
 }): Promise<RequestView> {
   const { skills, diagnostics } = loadSkills(params.toolContext.skillsRoots);
 
@@ -153,6 +185,7 @@ export async function describeRequest(params: {
       // 观察页不推流：装配阶段没有要推的副作用
     },
     ...(params.host ? { host: params.host } : {}),
+    ...(params.extensionHost ? { extensionHost: params.extensionHost } : {}),
   });
 
   const items = prepared.context.map(toContextItem);
@@ -219,6 +252,15 @@ export async function describeRequest(params: {
       stale: prepared.mcp.stale,
     },
   };
+}
+
+/** 观察接口用：上下文里最后一条用户消息就是最近一次输入 */
+function latestUserText(messages: AgentMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role === "user") return messageText(message);
+  }
+  return "";
 }
 
 // ------------------------------------------------------------

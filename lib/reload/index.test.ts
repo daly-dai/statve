@@ -5,8 +5,14 @@
 // `mcp/runtime` 的测试里验（它有临时配置 + 假连接）。
 // ============================================================
 
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runControllers } from "../runControl";
+import {
+  getOrCreateExtensionHost,
+  resetExtensionHostsForTests,
+} from "../extensions";
 import { defaultReloadTargets, runReload, type ReloadTarget } from ".";
 
 /** 造一个 target：`reset` 的行为由用例决定 */
@@ -17,6 +23,7 @@ function target(name: string, reset: () => Promise<string>): ReloadTarget {
 afterEach(() => {
   // 别把"有对话在跑"这个状态漏给下一条用例
   runControllers.clear();
+  resetExtensionHostsForTests();
 });
 
 describe("runReload —— 有对话在跑时拒绝（A2）", () => {
@@ -99,7 +106,25 @@ describe("runReload —— 编排", () => {
     expect((await first).ok).toBe(true);
   });
 
-  it("默认登记表里有 MCP（今天唯一「读一次就缓存住」的子系统）", () => {
-    expect(defaultReloadTargets().map((item) => item.name)).toEqual(["MCP"]);
+  it("默认登记表里有 MCP 与扩展（两者都是读一次就缓存住的子系统）", () => {
+    expect(defaultReloadTargets().map((item) => item.name)).toEqual([
+      "MCP",
+      "扩展",
+    ]);
+  });
+
+  it("扩展 target 释放所有会话宿主，并报告释放了多少个", async () => {
+    await getOrCreateExtensionHost({
+      sessionId: "reload-extension-target",
+      cwd: "E:/w",
+      root: join(tmpdir(), "statve-reload-no-such-extensions"),
+    });
+    const extensionTarget = defaultReloadTargets().find(
+      (item) => item.name === "扩展",
+    );
+    expect(extensionTarget?.describe).toContain("用户级扩展");
+    await expect(extensionTarget?.reset()).resolves.toBe(
+      "已释放 1 个会话上的扩展宿主；下一次用到重新加载",
+    );
   });
 });

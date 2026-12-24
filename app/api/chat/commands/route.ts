@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib/session";
 import { commandCatalog } from "../_pipeline/commands";
 import { toolContextForWorkspace } from "../_pipeline/context";
+import { getOrCreateExtensionHost } from "@/lib/extensions";
 
 export async function GET(req: NextRequest) {
   const sessionId = req.nextUrl.searchParams.get("sessionId") ?? "";
@@ -37,7 +38,14 @@ export async function GET(req: NextRequest) {
   }
 
   const toolContext = toolContextForWorkspace(location.cwd);
-  const { commands, diagnostics } = commandCatalog(toolContext.skillsRoots);
+  const extensionHost = await getOrCreateExtensionHost({
+    sessionId,
+    cwd: location.cwd,
+  });
+  const { commands, diagnostics } = commandCatalog(
+    toolContext.skillsRoots,
+    extensionHost,
+  );
 
   // 坏技能 / 撞名**不阻塞**清单，但必须留痕。这条路径每次开页面才走一次，
   // 日志量可忽略；诊断同时随响应回去（T6 在面板里显示）。

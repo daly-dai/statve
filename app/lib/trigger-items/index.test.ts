@@ -15,7 +15,7 @@ import type { FileEntry } from "@/app/lib/file-search";
 
 function command(
   name: string,
-  source: "builtin" | "skill",
+  source: "builtin" | "extension" | "skill",
   overrides: Partial<CommandDescriptor> = {},
 ): CommandDescriptor {
   return {
@@ -30,6 +30,10 @@ const CLEAR = command("clear", "builtin", { aliases: ["reset"] });
 const COMPACT = command("compact", "builtin");
 const CODE_REVIEW = command("code-review", "skill");
 const FRONTEND = command("frontend-design", "skill", { dormant: true });
+const HELLO = command("hello", "extension", {
+  supportsInlineArgs: true,
+  inputHint: "名字",
+});
 const COMMANDS = [CLEAR, COMPACT, CODE_REVIEW, FRONTEND];
 
 describe("buildCommandGroups —— 命令/技能分组", () => {
@@ -65,6 +69,24 @@ describe("buildCommandGroups —— 命令/技能分组", () => {
   it("命令条目的 payload 是不含 / 的命令名", () => {
     const items = flattenGroups(buildCommandGroups(COMMANDS, "compact"));
     expect(items[0]).toMatchObject({ kind: "command", payload: "compact" });
+  });
+
+  it("C117：扩展命令在命令与技能之间，标题「扩展命令」；只有技能 kind 是 skill", () => {
+    const groups = buildCommandGroups([CLEAR, HELLO, CODE_REVIEW], "");
+    expect(groups.map((group) => group.title)).toEqual([
+      "命令",
+      "扩展命令",
+      "技能",
+    ]);
+    const flat = flattenGroups(groups);
+    expect(flat.find((item) => item.label === "/hello")).toMatchObject({
+      kind: "command",
+      payload: "hello",
+    });
+    expect(flat.find((item) => item.label === "/clear")?.kind).toBe("command");
+    expect(flat.find((item) => item.label === "/code-review")?.kind).toBe(
+      "skill",
+    );
   });
 });
 

@@ -1,6 +1,6 @@
 # C117 自建扩展机制 · v1 实施方案
 
-> 状态：**方案已精炼，待你 review；review 通过前不开工**（2026-12-23）。
+> 状态：**v1 已实施并收尾（2026-12-23）**；同日晚追加：扩展命令的文本结果改走「命令结果」系统播报（方案 A，见 §17）。实施结果、与方案的实测差异、A1–A17 逐条终态见本文末尾「实施结果」。
 > 本文只留现行方案。早先「兼容 pi 扩展 / 公司 pi-web 二开」的调研已放弃（2026-12-22 拍板：自建 statve 的扩展机制，**不兼容 pi API、不加载 pi 的插件文件，只参考它的能力和命名**），不再堆在本文里。
 > 规模是粗估（尚未做原型）：**约 30–45 个文件、3,000–5,500 行（含测试）、9–17 个提交**（含 7 个示例扩展、作者指南与故障注入测试）。
 
@@ -19,7 +19,7 @@
 
 宿主自带：**按会话存活的扩展状态**、失败隔离、诊断接口 `GET /api/extensions`、`/reload` 重载扩展。
 
-**v1 不做**：扩展状态写进会话记录（`appendEntry`）、Web 弹窗（`ctx.ui`）、往对话里发消息（`sendMessage`）、注册模型厂商（`registerProvider`）/ MCP server、自定义压缩、自定义渲染、每轮改上下文 / 消息、扩展间事件总线（`api.events`）。命令不能写 notice（系统播报）或往对话发消息，命令 handler 不拿 `store` / `model`。
+**v1 不做**：扩展状态写进会话记录（`appendEntry`）、Web 弹窗（`ctx.ui`）、往对话里发消息（`sendMessage`）、注册模型厂商（`registerProvider`）/ MCP server、自定义压缩、自定义渲染、每轮改上下文 / 消息、扩展间事件总线（`api.events`）。命令不能自己写 notice（系统播报）或往对话发消息，命令 handler 不拿 `store` / `model`；**2026-12-23 方案 A 追加**：命令的非空 `success.text` 由平台落成「命令结果」播报，见 §17。
 
 ## 2. 已定前提
 
@@ -273,7 +273,7 @@ statve.registerCommand({
 });
 ```
 
-- **不走模型**：handler 直接执行；`success.text` 走现有命令反馈（底部提示）；`error.text` 当错误反馈。**不支持 notice / 往对话发消息**；handler 只拿 `{ rawInput, signal, sessionId, cwd }`，**不给 `store` / `model`**。仍可用 Node 的 `fs` / `fetch`。
+- **不走模型**：handler 直接执行；`success.text` 走现有命令反馈（底部提示）；`error.text` 当错误反馈。**不支持 notice / 往对话发消息**；handler 只拿 `{ rawInput, signal, sessionId, cwd }`，**不给 `store` / `model`**。仍可用 Node 的 `fs` / `fetch`。（2026-12-23 方案 A 改为：非空 `success.text` 由平台落成命令结果播报，见 §17。）
 - **校验**：name / aliases 合 `/^[a-z][a-z0-9_-]*$/`；description 非空；handler 是函数；同一扩展内重名 → 初始化失败 + 诊断。**handler 抛错 / reject / 返回怪形状 → 转成 `{kind:"error", text}`，不 500**（和内置命令抛错变 500 不同：扩展失败要隔离），并记诊断。
 - **发现**：`CommandSource` 加 `"extension"`；`commandCatalog` 加入该会话宿主登记的命令（`source:"extension"` 的 descriptor：name / description / aliases / supportsInlineArgs / inputHint）。路由本来就有 `sessionId` 并已 `locate` 到 `cwd`。
 - **重名优先：内置 > 扩展 > 技能**。
@@ -536,13 +536,13 @@ statve.on("before_agent_start", () => ({
 
 ## 14. 风险与未验证
 
-- **最大未知**：`jiti` 加载 Next.js 生产构建里仓库外 `.ts`（第 11 节第 1 步先验；过不了就停下来改方案）。因此文件数 / 行数 / 提交数只是粗估。
+- **最大未知（已验）**：`jiti` 加载 Next.js 生产构建里仓库外 `.ts`（第 11 节第 1 步先验）。纯 `.ts` 原型通过；**带 `node:fs` 等运行时依赖的扩展**在生产构建里暴露了 jiti 被打包后的动态 require 问题，已按预案在 `next.config.ts` 加 `serverExternalPackages: ["jiti"]` 并重新通过生产冒烟（详见末尾「实施结果」）。文件数 / 行数 / 提交数仍是粗估。
 - 无超时：扩展的初始化 / handler 挂死会卡住该会话的请求。
 - 观察页显示瑕疵（`origin` 仍标 builtin）留给 C80 的扩展管理页。
 - `before_agent_start` 会随观察页调用而触发 —— 扩展作者别在里面做副作用。
 - jiti 的模块缓存 / 重读语义要验证（`/reload` 后要真正读新文件）。
 - **v1 隔离不了的**：游离异步异常（`setTimeout` 里 throw、未 catch 的 promise）与同步死循环（见 9.1）—— 同进程没法兜底，作者指南写明，真正的隔离靠后续 worker / 进程（第 15 节）。
-- 没有原型、没有写任何实现代码（本文只是方案）。
+- 实施前的记录：当时没有原型、没有写实现代码；**实施结果见末尾第 16 节**。
 
 ## 15. 后续规划（v1 之后：慢慢长，每项仍按同一套纪律）
 
@@ -571,3 +571,76 @@ statve.on("before_agent_start", () => ({
 | — | 不做 / 无对应 | TUI 组件、终端快捷键 / flags、会话树 / fork | 我们 Web / 线性会话，没有对应物 |
 
 **建议的先后**：v1 先用一阵 → ① 扩展管理（C80）与状态持久化；② 交互（`ctx.ui` / 发消息）与扩展设置；③ 模型 provider / MCP / 自定义压缩；④ 再决定要不要动红线做每轮上下文改写 / 渲染；⑤ C118 转化与 worker 隔离更晚（等接口稳定、真有需要）。
+
+## 16. 实施结果（2026-12-23 收尾）
+
+### 16.1 实现与实测差异
+
+- **jiti 原型（步骤 0）**：jiti **2.7.0**。纯 `.ts` 的仓库外探针在 `next dev` 与 `next build` + `next start` 都能加载并执行；当时不需要 `serverExternalPackages`。
+- **生产冒烟抓到的新坑**：把 `examples/extensions/` 复制到临时 `STATVE_HOME/extensions` 后，纯类型 / 内置工具扩展都能加载，但 `audit-log.ts`（`import { appendFileSync } from "node:fs"`）在生产构建里失败：`加载失败：Cannot find module as expression is too dynamic`。原因是 Next 把 jiti 打进 bundle 后，jiti 运行时给扩展做的动态 `require` 被编译成永远 `MODULE_NOT_FOUND` 的桩；vitest / dev 下不明显。
+- **修法**：`next.config.ts` 加 `serverExternalPackages: ["jiti"]`（让 jiti 留在服务端 `node_modules`、按扩展文件路径自己 require）。重建后生产冒烟通过：7 个示例都 `active`、`POST /api/chat/command` 执行 `/hello 小明` 返回 `{kind:"success",text:"你好，小明！"}`。**后续若有人删掉这项配置，带 Node 内置依赖的扩展会在生产构建里坏掉。**
+- 依赖：运行时依赖加 `jiti` `^2.7.0`（lockfile 随之更新）；未加 typebox。
+- `config.paths.extensions` 加到 `lib/config/index.ts`，默认 `join(home, "extensions")`；额外支持 `EXTENSIONS_DIR` 单独覆盖（原方案只写默认值，这是实现补充，不影响默认）。
+- 新增：`lib/extensions/{types,loader,host,runtime,index}` 及其单测、`app/api/chat/_pipeline/extensions/index.ts` 及其单测、`GET /api/extensions`、7 个示例 + `_template.ts`、`doc/extensions.md`。
+- 修改：请求装配（工具注册 / 提示词钩子）、流水线（beforeToolCall / tool_result 代理 / onEvent）、命令来源与面板数据、命令与诊断两条路由、`/reload` 登记表、清空 / 删会话 / 删工作空间的宿主释放、`ToolExecutorOptions.toolCallId` 透传。
+- **红线**：`lib/agent/index.ts` 未改。`lib/agent/tool-call/index.ts` 只在 execute 调用处透传 `toolCallId`，未改决策 / 事件。
+- 类型补充：观察事件的 `on` 改成按事件名字面量收窄的泛型（`ObservationEventOf<E>`），否则作者写 `on("tool_execution_end", e => e.toolName)` 时 `e` 只能是全部观察事件的联合类型、无法通过类型检查；运行时形状不变。
+- 测试基建：新增一批测试后，全量并行下既有 `request-view` 的「1000 条消息」重测试偶发超过默认 5s（超时清理还会撞 ENOTEMPTY）；给这条**既有**测试单独放宽到 20s，不改被测行为，仅给 129 worker 的并行负载留余量。
+- 观察页来源徽章未动：扩展工具仍显示成「内置」。`doc/extensions.md` 里已明确写这条已知瑕疵。
+- **交付提交**：`cc08902`（扩展内核 / 示例 / 作者指南）→ `0354078`（接入工具、命令、钩子与命令结果播报）→ `c9a5aae`（斜杠面板修复；详见 `doc/plan/c14-file-mention.md` 7.6）→ 本 docs 收尾提交。分支 `feat/extensions-core`，未 push。
+
+### 16.2 验收项终态
+
+- **A1 完成**：用户级目录扫描 / 忽略 `_` / 不递归 / 按文件名排序 / 每种扩展文件后缀都有 loader 单测；`ExtensionHost.snapshot()` 的 `id/file/status/error/tools/commands/toolCallHandlers` 字段由 host 单测覆盖；路由 `GET /api/extensions` 已接入同一宿主（开发 + 生产冒烟返回 `root` / `extensions` / `diagnostics`）。不读项目级目录（实现只读 `config.paths.extensions`）。
+- **A2 完成**：`registerExtensionTools` 只往现有 `ToolRegistry` 登记；`prepareModelRequest` 装配测试确认 `definitions()` / `liveDefinitions()` / `allTools()` 含扩展工具、参数原样；开发服务器的 `/api/extensions`、`/api/tools`、`/api/request` 冒烟过。生产冒烟确认 `/api/tools` 与 `/api/request` 都能看到示例 `hello`。
+- **A3 完成**：`runAgentLoop` + `FakeModel` 集成测试：模型先发 `hello` 工具调用、下一轮看到 `你好，小明！` 的 `toolResult`；`tool_execution_end` 结果一致；扩展工具 `execute` 抛错由 `runToolCall` 走 `isError`（wrapper 单测覆盖抛错记录）。
+- **A4 完成**：扩展的 `annotations`、`guidelines`、`parameters` 登记与读取测试覆盖；失败工具被跳过时其 guidelines 不进提示词（同一注册表路径）。
+- **A5 完成**：`tool_call` 的 block / rewrite / void、链式看到上一手改写、直接改快照无效、第一个 block 后不继续——host 单测。理由带扩展名前缀。
+- **A6 完成**：决策表逐行覆盖（rewrite + allow → rewrite；审批的 block / rewrite 赢；扩展 block 不进审批）；取消时不审批、`runToolCall` 返回 aborted；嵌套 `createNestedToolCallRunner` 走同一个 `beforeToolCallWithExtensions`，嵌套调用同样会被扩展拦下；包装层不读审批模式，所以完全权限也会先跑。
+- **A7 完成**：`withToolResultExtensions` 同形代理只覆写 `execute`；`runToolCall` / 嵌套 runner 均触发；`toolCallId` 对得上；block / execute 抛错不触发；handler 抛错 / 怪形状 fail-open 且后面的扩展继续；`details` 保留、仅给 `content` 时另一字段不动。原注册表返回不受影响。
+- **A8 完成**：host 单测覆盖事件顺序、payload 的 `sessionId/cwd`、同步 throw / 异步 reject 隔离、fire-and-forget 不拖住后续 handler；`runAgentLoop` 集成测试里 `emitExtensionObservation` 在事件记录后触发；`message_update` 订阅在初始化时被拒（host 单测）。`runPipeline` 的 `onEvent` 已在 `recorder.record` / `send` 之后接上。
+- **A9 完成**：`applyBeforeAgentStart` 用真实 `buildSystemPromptBlocks` 测试：每扩展一块、标题 / `origin:"injected"` / `source` 正确、同一扩展多次追加合并、`blocks.map(text).join("\n") === systemPrompt`；抛错 / 怪值只忽略该手；`prepareModelRequest` 的装配测试确认追加进真实 systemPrompt；`runPipeline` 每次 run 只调用一次 prepare。
+- **A10 完成**：命令来源 `extension`、描述 / 别名 / `supportsInlineArgs` / `inputHint` 保留；`rawInput` / `signal` / `sessionId` / `cwd` 正确；别名命中；handler 抛错 / 怪值转 `{kind:"error"}` 且 `errors` 累加；扩展自己返回的 error 不计数。开发 + 生产冒烟实际执行 `/hello 小明` 成功；未调模型（命令接口不经过 `resolveSessionModel` 之外的模型调用）。
+- **A11 完成**：内置 > 扩展 > 技能冲突（含别名）、跳过后诊断、后注册扩展撞名整体回滚、技能撞扩展不进面板——命令测试覆盖；`groupCommands` 三组顺序、`COMMAND_TITLE.extension = "扩展命令"`、`kind` 映射（只有 skill 是 skill）、`supportsInlineArgs:true` 的命令面板数据保留——UI 纯函数测试覆盖。用户已看并批准静态 demo（含后来更正：`/hello` 示例设了 `supportsInlineArgs:true`，选中只补名字）。
+- **A12 完成**：runtime 单测覆盖同一会话单飞（并发共享同一宿主、工厂只跑一次）、两会话隔离、`disposeExtensionHost` / `disposeAllExtensionHosts` 计数、释放后工厂重跑 / 计数归零；清空 / 删会话 / 删工作空间三条路由在成功后调用释放。重启后状态丢失是内存宿主的设计，无持久化。
+- **A13 完成**：loader 单测（编译错 / 默认导出不是函数 / 不可读目录诊断）、host 单测（工厂抛错整份回滚、非法定义 / 未知事件 / 重名、各 hook 的 fail-closed / fail-open）、runtime 创建意外兜底空宿主；既有测试与无扩展目录行为一致（全量通过）。
+- **A14 完成**：`defaultReloadTargets()` 含「扩展」，reset 调 `disposeAllExtensionHosts()` 并返回数量；reload 单测覆盖；loader 单测确认每次 load 重新求值（改文件可见、改内容读新值），runtime 释放后工厂重跑；活跃 run 的拒绝逻辑复用既有 `runReload`。`RELOAD_NOTES` 已改为「技能 / 内置斜杠命令 / 工作区记忆」。
+- **A15 完成（自动 + 接口冒烟）**：`node node_modules/typescript/bin/tsc --noEmit` 通过；`pnpm lint` 通过；`node node_modules/vitest/vitest.mjs run` **128 个测试文件 passed、1 skipped；1717 个测试 passed、2 skipped**；`node scripts/check-plan.mjs` 通过。`git diff --name-only main...HEAD` 不含 `lib/agent/index.ts`（只改 `lib/agent/tool-call/index.ts` 的 `toolCallId` 透传）。生产构建 + 临时 `STATVE_HOME` 冒烟通过（见 16.1）；浏览器 / 真模型界面验收按“默认不截图”的约定留给你人眼看。
+- **A16 完成（指南待你阅读确认）**：`examples/extensions/` 7 个示例 + `_template.ts` 与 10.1 表一致；`lib/extensions/index.test.ts` 把整个目录复制到临时用户级目录，走真实 loader + host，7 个 active、0 条诊断，逐个触发 hello 文本 / protect-env 拦 / rewrite 改 limit / redact 打码 / hello-command 执行 / audit-log 写 JSONL / house-rules 追加；`doc/extensions.md` 覆盖 5 分钟上手、文件约定、每个 API / 事件 / 返回值、失败行为、`/reload`、`/api/extensions`、隔离限制、已知不支持项。
+- **A17 完成**：host 测试的「坏扩展 + 正常扩展」矩阵覆盖工厂抛错、tool_call 抛错只拦该次并 fail closed、tool_result 抛错后正常扩展仍生效、只读事件 sync throw / async reject 不影响顺序与其它回调、before_agent_start 抛错后正常追加仍在、命令抛错成 error 反馈且正常扩展可执行；`errors` 只在出错的扩展上累加，`lastError` 更新；runtime 会话隔离测试确保会话 A 出错的宿主状态不流到 B。
+
+### 16.3 明确不做（v1 范围锁定，已获用户批准）
+
+状态持久化（`appendEntry` / 跨重启读回）、更多事件（`message_update` / `reasoning_update` 等高频事件）、`ctx.ui` 弹窗、`sendMessage` / `sendUserMessage`、扩展设置、`registerProvider` / `setModel`、注册 MCP server、自定义压缩、每轮改上下文 / 消息、自定义渲染 / 主题 / 工具卡、`api.events` 事件总线、worker / 子进程隔离（C132）、pi 插件转化脚本（C118）。理由：都是第 1 节「v1 不做」与第 15 节已入池的后续项，本批范围为加载 + 工具 / 拦截 / 改结果 / 命令 / 只读事件 / 提示词追加 / 重载 / 失败隔离 / 作者交付。
+
+v1 明知保留的限制：扩展与主程序同进程（游离异常 / 同步死循环无法隔离）、所有 handler 无超时、命令不给 `store` / `model` 且不能发消息、扩展状态不跨重启、观察页来源徽章仍把扩展工具显示成「内置」、扩展工具在重启 / `/reload` 后需要会话重新请求才加载（下一次使用）。
+
+## 17. 追加：扩展命令的结果改走系统播报（2026-12-23 · 方案 A）
+
+**为什么改**：人工验证 `/hello 小明` 时，用户看到的是底部一句「你好，小明！」——既不是用户消息也不是 AI 消息，刷新就没了，也没有来源。它是 C117 沿用 C85 的「命令反馈」临时横幅（`commandFeedback`）；对 `/clear` 之类操作回执合适，对扩展命令的任意文本结果不合适。
+
+**对照 pi / pi-web（实测 + 读码）**：
+
+- `ctx.ui.notify` → pi-web 的 `NoticeShelf`：5 秒 toast，不落盘、不发模型。
+- `pi.sendMessage({ display: true })` → `custom_message`：持久卡片，**会进模型上下文**。
+- `pi.appendEntry` + `registerEntryRenderer` → 持久 `custom` 条目、不发模型，但 pi-web 的 `entryToUiMessage` 不处理 `custom`（只有终端 TUI 能看到），所以在 pi-web 里 `/hello-entry` 是空白。
+- 结论：pi 把输出通道交给扩展选；我们要的「持久、进对话、模型看不到」接近第三条，但渲染得 Web 自己补——statve 已有的 `notice` 正好是这个位置。
+
+**拍板（2026-12-23）**：用户选方案 A。原型：`workspace/prototype-command-result.html`（忽略文件，用完不留）。沿用 `/mcp` 的视觉（不画边框、不做卡片）；头行 `/hello · 扩展 hello-command · 时间`，正文原样。扩展命令的非空 `success.text` 默认转成 `{ kind: "notice", noticeKind: "command-result" }`；`error.text` 仍是底部错误反馈；内置命令的底部反馈不变。
+
+**实现**：
+
+- `NoticeMessage` 的 `kind` 加 `"command-result"`，带可选 `command` / `extensionId`；老数据（`mcp-status`、没有这两个字段）照常读。
+- `CommandResult` 的 notice 分支带同样的可选字段；`createNoticeMessage` 多一个可选的元数据参数。
+- `app/api/chat/_pipeline/commands/index.ts` 的扩展命令适配器：非空 `success.text` → notice（命令用主名、来源是扩展 id）；空文本不产生消息；错误分支不变。
+- 命令路由把 `command-result` 的元数据写进 notice 后落进会话；模型侧仍按 `role: "notice"` 跳过（没有改模型适配）。
+- `NoticeCard`：`command-result` 头行是「/命令 · 扩展 … · 时间」，正文用新的 `.commandBody`（13.5px / 1.55，原样保留换行），**不套用 `/mcp` 的缩进解析**。`/mcp` 的表现不变。
+- `buildTranscript` 的 notice 带上 `command` / `extensionId`；旧 notice 没有字段时输出形状不变。
+- 测试：commands 测试断言扩展结果变成 notice、别名仍用主名、元数据正确；transcript 测试断言 `command-result` 保留命令 / 扩展；原 /mcp notice 测试不变。
+- 文档：`doc/extensions.md` 的 3.4 与限制段同步更新；示例 `hello-command.ts` 的注释同步。
+
+**不改**：扩展 API 的返回值形状（仍 `success` / `error`）、内置命令的结果通道、notice 不进模型的既有规则、`lib/agent/index.ts`。
+
+**未做 / 已知边界**：暂不提供 pi 那种「瞬时 / 持久 / 发给模型」三种显式 API，也不允许扩展自选 notice 种类；只把扩展的文本返回接到一条「命令结果」播报。头行的 `command` / `extensionId` 缺失时只有保底显示，正常写入路径总会带齐。
+
+**门禁与冒烟（2026-12-23）**：`tsc --noEmit`、`pnpm lint`、`node scripts/check-plan.mjs` 通过；全量测试 **128 个文件通过 / 1 skipped；1718 项通过 / 2 skipped**。开发服务器冒烟：临时会话 POST `/api/chat/command` 执行 `/hello 小明` → 返回 `{ kind: "notice", noticeKind: "command-result", text: "你好，小明！", command: "hello", extensionId: "hello-command" }`；GET `/api/chat` 回读为一条 `role: "notice"`、带同样 `command` / `extensionId` 的消息；临时会话已删。

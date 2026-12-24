@@ -21,7 +21,7 @@ import {
 
 function command(
   name: string,
-  source: "builtin" | "skill",
+  source: "builtin" | "extension" | "skill",
   aliases: string[] = [],
 ): CommandDescriptor {
   return { name, description: `${name} 的说明`, source, aliases };
@@ -31,6 +31,7 @@ const CLEAR = command("clear", "builtin", ["reset"]);
 const COMPACT = command("compact", "builtin");
 const CODE_REVIEW = command("code-review", "skill");
 const FRONTEND = command("frontend-design", "skill");
+const HELLO = command("hello", "extension");
 
 const ALL = [CLEAR, COMPACT, CODE_REVIEW, FRONTEND];
 
@@ -97,6 +98,14 @@ describe("groupCommands —— 命令在上、技能在下", () => {
 
   it("一条都没有 → 空数组（面板据此显示空态）", () => {
     expect(groupCommands([])).toEqual([]);
+  });
+
+  it("C117：三组都在时顺序固定为 builtin → extension → skill", () => {
+    expect(groupCommands([FRONTEND, HELLO, COMPACT])).toEqual([
+      { source: "builtin", items: [COMPACT] },
+      { source: "extension", items: [HELLO] },
+      { source: "skill", items: [FRONTEND] },
+    ]);
   });
 });
 

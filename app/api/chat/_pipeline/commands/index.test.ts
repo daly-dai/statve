@@ -6,7 +6,7 @@
 // （执行注册）看到的命令集合必须一致。
 // ============================================================
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import {
   createCommands,
   COMMAND_FACTORIES,
 } from ".";
+import { createExtensionHost } from "@/lib/extensions";
 
 /** 往技能根里写一个技能目录（dirName 就是它的身份）—— 同 lib/skill 的夹具助手 */
 async function writeSkill(
@@ -41,6 +42,269 @@ describe("COMMAND_FACTORIES —— 命令清单单一事实源", () => {
       "mcp",
       "reload",
     ]);
+  });
+});
+
+// ------------------------------------------------------------------
+// C117：扩展命令进入同一份发现 / 执行路径
+// ------------------------------------------------------------------
+describe("commandCatalog / createCommands —— 扩展命令", () => {
+  const roots: string[] = [];
+
+  async function makeHost(
+    files: Record<string, string>,
+    sessionId = "cmd-session",
+  ) {
+    const root = await mkdtemp(join(tmpdir(), "statve-cmd-ext-"));
+    roots.push(root);
+    for (const [name, content] of Object.entries(files)) {
+      await writeFile(join(root, name), content, "utf8");
+    }
+    return createExtensionHost({
+      root,
+      sessionId,
+      cwd: "E:/work-space/statve-test",
+    });
+  }
+
+  afterEach(async () => {
+    delete (globalThis as Record<string, unknown>).__statveCommandLog;
+    await Promise.all(
+      roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+    );
+  });
+
+  it("发现：source=extension、元数据保留、按 builtin → extension → skill 排；别名同样能执行", async () => {
+    const host = await makeHost({
+      "a-commands.ts": `export default function (api) {
+        api.registerCommand({
+          name: "hello", description: "向某人问好", aliases: ["hi"],
+          supportsInlineArgs: true, inputHint: "名字",
+          handler: ({ rawInput, signal, sessionId, cwd }) => {
+            globalThis.__statveCommandLog = {
+              rawInput, hasSignal: signal instanceof AbortSignal, sessionId, cwd,
+            };
+            return { kind: "success", text: "你好，" + (rawInput || "世界") + "！" };
+          },
+        });
+      }`,
+    });
+    const catalog = commandCatalog([], host);
+    const hello = catalog.commands.find((item) => item.name === "hello");
+    expect(hello).toEqual({
+      name: "hello",
+      description: "向某人问好",
+      source: "extension",
+      aliases: ["hi"],
+      supportsInlineArgs: true,
+      inputHint: "名字",
+    });
+    const builtinNames = commandDescriptors().map((item) => item.name);
+    expect(catalog.commands.map((item) => item.name)).toEqual([
+      ...builtinNames,
+      "hello",
+    ]);
+
+    const registry = createCommands(host);
+    expect(registry.names()).toEqual(new Set([...builtinNames, "hello", "hi"]));
+    const signal = new AbortController().signal;
+    const direct = await registry.execute("/hello 小明", {} as never, signal);
+    expect(direct).toEqual({
+      kind: "notice",
+      noticeKind: "command-result",
+      text: "你好，小明！",
+      command: "hello",
+      extensionId: "a-commands",
+    });
+    expect((globalThis as Record<string, unknown>).__statveCommandLog).toEqual({
+      rawInput: "小明",
+      hasSignal: true,
+      sessionId: "cmd-session",
+      cwd: "E:/work-space/statve-test",
+    });
+    const alias = await registry.execute("/hi 小红", {} as never, signal);
+    expect(alias).toEqual({
+      kind: "notice",
+      noticeKind: "command-result",
+      text: "你好，小红！",
+      command: "hello",
+      extensionId: "a-commands",
+    });
+  });
+
+  it("抛错 / 怪值 → {kind:error} 并累计诊断；扩展自己的 error 照原样返回、不计错", async () => {
+    const host = await makeHost({
+      "a-errors.ts": `export default function (api) {
+        api.registerCommand({
+          name: "explode", description: "抛错",
+          handler: () => { throw new Error("坏了"); },
+        });
+        api.registerCommand({
+          name: "bad-shape", description: "怪值",
+          handler: () => ({ kind: "success", text: 42 }),
+        });
+        api.registerCommand({
+          name: "business-error", description: "业务错误",
+          handler: () => ({ kind: "error", text: "不行" }),
+        });
+      }`,
+    });
+    const registry = createCommands(host);
+    const signal = new AbortController().signal;
+    const thrown = await registry.execute("/explode", {} as never, signal);
+    expect(thrown).toEqual({
+      kind: "error",
+      text: "扩展命令「explode」执行失败：坏了",
+    });
+    const invalid = await registry.execute("/bad-shape", {} as never, signal);
+    expect(invalid).toEqual({
+      kind: "error",
+      text: "扩展命令「bad-shape」返回了不支持的结果",
+    });
+    const business = await registry.execute(
+      "/business-error",
+      {} as never,
+      signal,
+    );
+    expect(business).toEqual({ kind: "error", text: "不行" });
+    const status = host
+      .snapshot()
+      .extensions.find((item) => item.id === "a-errors");
+    expect(status?.status).toBe("active");
+    expect(status?.errors).toBe(2);
+    expect(status?.lastError).toContain("bad-shape");
+    expect(
+      host
+        .snapshot()
+        .diagnostics.some((item) => item.message.includes("explode")),
+    ).toBe(true);
+  });
+
+  it("冲突优先级：内置 > 扩展 > 技能；扩展撞内置（含别名）只跳过那一条并留诊断", async () => {
+    const host = await makeHost({
+      "a-collisions.ts": `export default function (api) {
+        api.registerCommand({
+          name: "compact", description: "冒充内置命令",
+          handler: () => ({ kind: "success", text: "不该命中" }),
+        });
+        api.registerCommand({
+          name: "alias-clash", description: "别名撞内置",
+          aliases: ["mcp"],
+          handler: () => ({ kind: "success", text: "不该命中" }),
+        });
+        api.registerCommand({
+          name: "hello", description: "正常扩展命令",
+          handler: () => ({ kind: "success", text: "你好" }),
+        });
+      }`,
+    });
+    const skillsRoot = await mkdtemp(join(tmpdir(), "statve-cmd-skills-"));
+    roots.push(skillsRoot);
+    await writeSkill(skillsRoot, "hello", "与扩展命令重名的技能");
+    await writeSkill(skillsRoot, "compact", "与内置命令重名的技能");
+    await writeSkill(skillsRoot, "free-skill", "保留的技能");
+
+    const catalog = commandCatalog([skillsRoot], host);
+    const names = catalog.commands.map((item) => item.name);
+    expect(names).toContain("hello");
+    expect(names).not.toContain("alias-clash");
+    expect(names.filter((name) => name === "compact")).toHaveLength(1);
+    expect(
+      catalog.commands.find((item) => item.name === "compact")?.source,
+    ).toBe("builtin");
+    expect(catalog.commands.find((item) => item.name === "hello")?.source).toBe(
+      "extension",
+    );
+    expect(
+      catalog.commands.find((item) => item.name === "free-skill")?.source,
+    ).toBe("skill");
+    expect(names).not.toContain("alias-clash");
+    // 技能撞扩展 / 内置：技能不进面板 + 技能诊断
+    expect(catalog.diagnostics.map((item) => item.name)).toEqual(
+      expect.arrayContaining(["hello", "compact"]),
+    );
+    expect(
+      catalog.diagnostics.find((item) => item.name === "hello")?.reason,
+    ).toContain("扩展");
+
+    const registry = createCommands(host);
+    expect(registry.names().has("alias-clash")).toBe(false);
+    expect(registry.names().has("hello")).toBe(true);
+    const result = await registry.execute(
+      "/hello",
+      {} as never,
+      new AbortController().signal,
+    );
+    expect(result).toEqual({
+      kind: "notice",
+      noticeKind: "command-result",
+      text: "你好",
+      command: "hello",
+      extensionId: "a-collisions",
+    });
+
+    const diagnostics = host.snapshot().diagnostics;
+    expect(
+      diagnostics.filter(
+        (item) =>
+          item.extension === "a-collisions" &&
+          (item.message.includes("compact") ||
+            item.message.includes("alias-clash")),
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      host.snapshot().extensions.find((item) => item.id === "a-collisions")
+        ?.errors,
+    ).toBe(0);
+  });
+
+  it("两个扩展撞同一个命令名 → 后注册的扩展整体失败并回滚，先来的照常", async () => {
+    const host = await makeHost({
+      "a-first.ts": `export default function (api) {
+        api.registerCommand({
+          name: "shared-command", description: "先来",
+          handler: () => ({ kind: "success", text: "first" }),
+        });
+        api.registerCommand({
+          name: "a-only", description: "先来的另一条",
+          handler: () => ({ kind: "success", text: "a" }),
+        });
+      }`,
+      "b-second.ts": `export default function (api) {
+        api.registerCommand({
+          name: "b-before", description: "冲突前注册的也要回滚",
+          handler: () => ({ kind: "success", text: "b" }),
+        });
+        api.registerCommand({
+          name: "shared-command", aliases: [], description: "后来",
+          handler: () => ({ kind: "success", text: "second" }),
+        });
+      }`,
+    });
+    const snap = host.snapshot();
+    const second = snap.extensions.find((item) => item.id === "b-second");
+    expect(second?.status).toBe("failed");
+    expect(second?.error).toContain("shared-command");
+    expect(second?.commands).toEqual([]);
+    expect(snap.extensions.find((item) => item.id === "a-first")?.status).toBe(
+      "active",
+    );
+    const registry = createCommands(host);
+    expect(registry.names().has("shared-command")).toBe(true);
+    expect(registry.names().has("b-before")).toBe(false);
+    expect(
+      await registry.execute(
+        "/shared-command",
+        {} as never,
+        new AbortController().signal,
+      ),
+    ).toEqual({
+      kind: "notice",
+      noticeKind: "command-result",
+      text: "first",
+      command: "shared-command",
+      extensionId: "a-first",
+    });
   });
 });
 

@@ -38,6 +38,12 @@ import { getMcpHost } from "@/lib/mcp/runtime";
 import { maybeCompact } from "./compact";
 import { computeContextPressure } from "./context";
 import type { ModelInfo } from "@/lib/models/types";
+import { getOrCreateExtensionHost } from "@/lib/extensions";
+import {
+  beforeToolCallWithExtensions,
+  emitExtensionObservation,
+  withToolResultExtensions,
+} from "./extensions";
 
 export type RunPipelineParams = {
   model: TeachingModel;
@@ -83,6 +89,12 @@ export async function runPipeline(params: RunPipelineParams) {
     signal,
     toolContext,
   } = params;
+  // 扩展宿主要在开头这几条用户消息事件之前就位：message_start / message_end
+  // 也是只读观察事件，不能只覆盖 runAgentLoop 里的循环事件（C117）。
+  const extensionHost = await getOrCreateExtensionHost({
+    sessionId: store.getSessionId(),
+    cwd: toolContext.workspaceRoot,
+  });
 
   // 1) 用户消息生命周期事件：既进 SSE（前端画气泡），也进轨迹（黑匣子）
   const userStart = { type: "message_start" as const, message: userMessage };
@@ -96,6 +108,8 @@ export async function runPipeline(params: RunPipelineParams) {
   recorder.record(userEnd);
   // 发送用户消息结束事件
   send({ type: "event", event: userEnd });
+  emitExtensionObservation(extensionHost, userStart);
+  emitExtensionObservation(extensionHost, userEnd);
 
   // 1b) 技能根**每请求只扫这一遍**（C8）：手势注入与系统提示词清单共用这份结果。
   //     ⚠️ 必须在 `buildContext()` **之前** —— 上下文一旦读出来，再往 store 里追加就
@@ -137,6 +151,7 @@ export async function runPipeline(params: RunPipelineParams) {
       for (const event of [injectedStart, injectedEnd]) {
         recorder.record(event);
         send({ type: "event", event });
+        emitExtensionObservation(extensionHost, event);
       }
       await store.appendMessage(injected);
     }
@@ -162,9 +177,17 @@ export async function runPipeline(params: RunPipelineParams) {
     recorder,
     send,
     host,
+    extensionHost,
+    ...(userMessage.role === "user"
+      ? { userText: messageText(userMessage) }
+      : {}),
   });
 
   // 2) 运行 Agent Loop。onEvent 同时落盘轨迹 + 推浏览器。
+  const extensionToolRegistry = withToolResultExtensions(
+    toolRegistry,
+    extensionHost,
+  );
   const result = await runAgentLoop({
     // 系统提示词
     systemPrompt,
@@ -177,17 +200,23 @@ export async function runPipeline(params: RunPipelineParams) {
     // 模型
     model,
     // 工具注册表
-    toolRegistry,
+    toolRegistry: extensionToolRegistry,
     // 最大轮数
     maxTurns: config.agent.maxTurns,
     // 工具调用前审批钩子。
     // ⚠️ 包一层：引擎给 `call` 和取消信号，这里补上"这把工具声明了什么"（查注册表）。
     //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按「不问」处理（C83 4.3）。
     beforeToolCall: (call, signal) =>
-      params.beforeToolCall({
+      beforeToolCallWithExtensions({
+        host: extensionHost,
         call,
-        annotations: toolRegistry.annotationsOf(call.name),
         ...(signal ? { signal } : {}),
+        approve: (currentCall, approvalSignal) =>
+          params.beforeToolCall({
+            call: currentCall,
+            annotations: toolRegistry.annotationsOf(currentCall.name),
+            ...(approvalSignal ? { signal: approvalSignal } : {}),
+          }),
       }),
     // 取消信号
     signal,
@@ -200,6 +229,8 @@ export async function runPipeline(params: RunPipelineParams) {
       recorder.record(event);
       // 事件监听
       send({ type: "event", event });
+      // 扩展只读事件：在轨迹 / SSE 之后派发，不 await、不影响这一轮
+      emitExtensionObservation(extensionHost, event);
     },
   });
 

@@ -186,7 +186,11 @@ describe("toOpenAiMessages —— 进模型前转换", () => {
     );
 
     const messages: AgentMessage[] = [
-      createNoticeMessage("mcp-status", "MCP：4 台（已连接 3）", Date.now()),
+      createNoticeMessage({
+        kind: "mcp-status",
+        text: "MCP：4 台（已连接 3）",
+        timestamp: Date.now(),
+      }),
       createUserMessage("继续"),
     ];
 
