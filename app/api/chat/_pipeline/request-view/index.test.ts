@@ -129,7 +129,11 @@ describe("describeRequest —— 请求观察页的数据", () => {
       createCompactionSummaryMessage("旧对话摘要正文", 12_000, Date.now()),
     );
     await store.appendMessage(
-      createNoticeMessage("mcp-status", "MCP：4 台（已连接 3）", Date.now()),
+      createNoticeMessage({
+        kind: "mcp-status",
+        text: "MCP：4 台（已连接 3）",
+        timestamp: Date.now(),
+      }),
     );
     await store.appendMessage(createUserMessage("继续"));
 
@@ -450,7 +454,10 @@ describe("describeRequest —— 请求观察页的数据", () => {
     console.log("[C87/19] 首条：", JSON.stringify(view.context.items[0]));
     expect(view.context.items[0]?.preview.endsWith("…")).toBe(true);
     expect(view.context.items[0]?.chars).toBeGreaterThan(81);
-  });
+    // C117 把全量并行测试的重 worker 数又加上来之后，这条 1000 条消息的
+    // 既有重测试在默认 5s 下会偶发超时（超时后清理与写入竞态还会报 ENOTEMPTY）。
+    // 放宽到 20s：不改变被测行为，只给并行负载留余量。
+  }, 20_000);
 });
 
 /** 临时技能根（真目录 + 真 SKILL.md —— 走生产同一条 `loadSkills`） */

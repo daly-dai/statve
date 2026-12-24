@@ -42,7 +42,7 @@ export type {
 
 // 命令名正则（DSH COMMAND_NAME 同款）
 const COMMAND_NAME = /^[a-z][a-z0-9_-]*$/u;
-const SOURCES: readonly CommandSource[] = ["builtin", "skill"];
+const SOURCES: readonly CommandSource[] = ["builtin", "extension", "skill"];
 
 /** 校验并冻结一条注册定义（fail-loud：坏定义到不了 UI 协议层） */
 function normalize(spec: SlashCommand): SlashCommand {

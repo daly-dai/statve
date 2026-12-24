@@ -22,11 +22,17 @@ import {
 } from "@/lib";
 import type {
   CommandDescriptor,
+  CommandResult,
   CommandRegistry,
   Skill,
   SkillDiagnostic,
   SlashCommand,
 } from "@/lib";
+import type {
+  ExtensionCommand,
+  ExtensionCommandEntry,
+  ExtensionHost,
+} from "@/lib/extensions";
 
 /** 命令工厂清单（单一事实源）：查询与执行都从这里来 */
 export const COMMAND_FACTORIES: readonly (() => SlashCommand)[] = [
@@ -81,13 +87,19 @@ export type CommandCatalog = {
  * 39 条列表里混进状态徽章会变成噪声；状态在配置页由开关本身表达。
  * 名字淡一档（前端 `data-off`）是唯一的弱信号 —— 用户拍「留」。
  */
-export function commandCatalog(skillsRoots: string[]): CommandCatalog {
+export function commandCatalog(
+  skillsRoots: string[],
+  host?: ExtensionHost,
+): CommandCatalog {
   const commands = commandDescriptors();
   const { skills, diagnostics } = loadSkills(skillsRoots);
 
   const taken = new Set(
     commands.flatMap((command) => [command.name, ...(command.aliases ?? [])]),
   );
+  const extensions = host
+    ? acceptExtensionCommands(host, taken).map(toExtensionDescriptor)
+    : [];
 
   // 两段各自按名排：开着的在前、关掉的在后（服务端排好序 ⇒ 前端不用改一行，
   // `app/lib/command-panel` 的 groupCommands 明确保持传入顺序）
@@ -99,7 +111,7 @@ export function commandCatalog(skillsRoots: string[]): CommandCatalog {
         name: skill.name,
         dir: skill.baseDir,
         reason:
-          "与内置命令（或它的别名）重名 —— 内置优先，这个技能不进面板" +
+          "与内置 / 扩展命令（或它的别名）重名 —— 内置、扩展优先，这个技能不进面板" +
           "（仍可用 `skill` 工具加载，或直接打 `/名字`）",
       });
       continue;
@@ -110,7 +122,12 @@ export function commandCatalog(skillsRoots: string[]): CommandCatalog {
   }
 
   return {
-    commands: [...commands, ...sortByName(available), ...sortByName(closed)],
+    commands: [
+      ...commands,
+      ...sortByName(extensions),
+      ...sortByName(available),
+      ...sortByName(closed),
+    ],
     diagnostics,
   };
 }
@@ -132,11 +149,146 @@ function toSkillDescriptor(skill: Skill): CommandDescriptor {
   };
 }
 
-/** 执行用：组装命令注册表（每请求调用，同 createPipelineTools 先例） */
-export function createCommands(): CommandRegistry {
+/**
+ * 执行用：组装命令注册表（每请求调用，同 createPipelineTools 先例）。
+ * 顺序与 commandCatalog 相同：先内置，再把不与现有名字冲突的扩展命令适配进来。
+ */
+export function createCommands(host?: ExtensionHost): CommandRegistry {
   const registry = createCommandRegistry();
   for (const factory of COMMAND_FACTORIES) {
     registry.register(factory());
   }
+  if (host) {
+    for (const entry of acceptExtensionCommands(
+      host,
+      new Set(registry.names()),
+    )) {
+      registry.register(toSlashCommand(entry, host));
+    }
+  }
   return registry;
+}
+
+/**
+ * 内置 > 扩展 > 技能：返回未撞现有名字 / 别名的扩展命令，并把采用的名字加入 taken。
+ * host 已保证扩展之间不撞名；这里要防的是扩展撞内置（以及被前一条扩展占用的名字）。
+ */
+function acceptExtensionCommands(
+  host: ExtensionHost,
+  taken: Set<string>,
+): ExtensionCommandEntry[] {
+  const accepted: ExtensionCommandEntry[] = [];
+  for (const entry of host.extensionCommands()) {
+    const keys = commandKeys(entry.command);
+    const conflict = keys.find((key) => taken.has(key));
+    if (conflict) {
+      host.reportDiagnostic(
+        entry.extensionId,
+        `命令「${entry.command.name}」与现有命令重名（冲突名：${conflict}），已跳过这条扩展命令`,
+      );
+      continue;
+    }
+    for (const key of keys) taken.add(key);
+    accepted.push(entry);
+  }
+  return accepted;
+}
+
+function commandKeys(command: ExtensionCommand): string[] {
+  return [command.name, ...(command.aliases ?? [])];
+}
+
+function toExtensionDescriptor(
+  entry: ExtensionCommandEntry,
+): CommandDescriptor {
+  const { command } = entry;
+  return {
+    name: command.name,
+    description: command.description,
+    source: "extension",
+    ...(command.aliases !== undefined ? { aliases: [...command.aliases] } : {}),
+    ...(command.supportsInlineArgs !== undefined
+      ? { supportsInlineArgs: command.supportsInlineArgs }
+      : {}),
+    ...(command.inputHint !== undefined
+      ? { inputHint: command.inputHint }
+      : {}),
+  };
+}
+
+function toSlashCommand(
+  entry: ExtensionCommandEntry,
+  host: ExtensionHost,
+): SlashCommand {
+  const { command, extensionId } = entry;
+  return {
+    name: command.name,
+    description: command.description,
+    source: "extension",
+    ...(command.aliases !== undefined ? { aliases: [...command.aliases] } : {}),
+    ...(command.supportsInlineArgs !== undefined
+      ? { supportsInlineArgs: command.supportsInlineArgs }
+      : {}),
+    ...(command.inputHint !== undefined
+      ? { inputHint: command.inputHint }
+      : {}),
+    async handler(invocation) {
+      try {
+        const result = await command.handler({
+          rawInput: invocation.rawInput,
+          signal: invocation.signal,
+          sessionId: host.sessionId,
+          cwd: host.cwd,
+        });
+        const normalized = normalizeExtensionCommandResult(result);
+        if (!normalized) {
+          const message = `扩展命令「${command.name}」返回了不支持的结果`;
+          host.reportError(extensionId, message);
+          return { kind: "error", text: message };
+        }
+        // 扩展命令的文本结果是一条「命令结果」系统播报（C117 方案 A，2026-12-23）：
+        // 写进会话、刷新还在，但模型看不到；空文本不产生一条空消息。
+        if (
+          normalized.kind === "success" &&
+          normalized.text !== undefined &&
+          normalized.text.trim() !== ""
+        ) {
+          return {
+            kind: "notice",
+            noticeKind: "command-result",
+            text: normalized.text,
+            command: command.name,
+            extensionId,
+          };
+        }
+        return normalized;
+      } catch (error) {
+        const message = `扩展命令「${command.name}」执行失败：${
+          error instanceof Error ? error.message : String(error)
+        }`;
+        host.reportError(extensionId, message);
+        return { kind: "error", text: message };
+      }
+    },
+  };
+}
+
+function normalizeExtensionCommandResult(value: unknown): CommandResult | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const result = value as Record<string, unknown>;
+  if (result.kind === "success") {
+    if (result.text !== undefined && typeof result.text !== "string")
+      return null;
+    return {
+      kind: "success",
+      ...(result.text !== undefined ? { text: result.text } : {}),
+    };
+  }
+  if (result.kind === "error") {
+    if (typeof result.text !== "string") return null;
+    return { kind: "error", text: result.text };
+  }
+  return null;
 }

@@ -36,6 +36,7 @@ export type TriggerGroup = {
 
 const COMMAND_TITLE: Record<CommandSource, string> = {
   builtin: "命令",
+  extension: "扩展命令",
   skill: "技能",
 };
 const FILE_GROUP_TITLE = "文件";
@@ -52,7 +53,8 @@ export function buildCommandGroups(
       id: `/${command.name}`,
       label: `/${command.name}`,
       hint: command.description,
-      kind: command.source === "builtin" ? "command" : "skill",
+      // 只有技能是「插入 `/名字 ` 继续打」；内置与扩展命令都是选中即执行。
+      kind: command.source === "skill" ? "skill" : "command",
       payload: command.name,
       dormant: command.dormant === true,
     })),

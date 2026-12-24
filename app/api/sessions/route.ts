@@ -31,6 +31,7 @@ import { isValidSessionId, sessionManager } from "@/lib/session";
 import { loadWorkspaces } from "@/lib/workspace";
 import { config } from "@/lib/config";
 import { runHub } from "../chat/_lib/run-hub";
+import { disposeExtensionHost } from "@/lib/extensions";
 
 export const runtime = "nodejs";
 
@@ -143,10 +144,12 @@ export async function DELETE(req: NextRequest) {
     if (ifEmpty) {
       // 只有空才删；有内容返回 deleted:false（**不是错误** —— 这是正常结果）
       const deleted = await sessionManager.deleteIfEmpty(id);
+      if (deleted) disposeExtensionHost(id);
       return NextResponse.json({ ok: true, deleted });
     }
 
     await sessionManager.delete(id);
+    disposeExtensionHost(id);
     return NextResponse.json({ ok: true, deleted: true });
   } catch (error) {
     return NextResponse.json(

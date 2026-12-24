@@ -32,6 +32,7 @@ import {
 import { config } from "@/lib/config";
 import { workspaceErrorResponse } from "./_lib/errors";
 import { runHub } from "../chat/_lib/run-hub";
+import { disposeExtensionHost } from "@/lib/extensions";
 
 export const runtime = "nodejs";
 
@@ -127,6 +128,7 @@ export async function DELETE(req: NextRequest) {
     const deletedSessions = await sessionManager.deleteSessionsWithCwd(
       record.path,
     );
+    for (const session of doomed) disposeExtensionHost(session.id);
     await deleteWorkspace(config.paths.home, { id });
     return NextResponse.json({ ok: true, deletedSessions });
   } catch (error) {

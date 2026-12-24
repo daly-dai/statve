@@ -50,6 +50,7 @@ import {
 import { runPipeline } from "./_pipeline/index";
 import { runHub } from "./_lib/run-hub";
 import { runEventStream, SSE_HEADERS } from "./_lib/stream-response";
+import { disposeExtensionHost } from "@/lib/extensions";
 
 export const runtime = "nodejs";
 
@@ -304,6 +305,8 @@ export async function DELETE(req: NextRequest) {
     );
   }
   await store.reset();
+  // 会话还在，但扩展状态按清空后的新会话重新开始（C117）
+  disposeExtensionHost(sessionId);
   return NextResponse.json({ ok: true, sessionId });
 }
 

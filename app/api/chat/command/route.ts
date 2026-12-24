@@ -12,13 +12,15 @@
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { isValidSessionId } from "@/lib";
+import { isValidSessionId, type CommandResult } from "@/lib";
 import { createCommands } from "../_pipeline/commands";
 import { createSessionStore } from "../_pipeline/context";
 import { resolveSessionModel } from "@/lib/models/runtime";
 import { parseSlashName } from "@/lib/commands/parse";
 import { createNoticeMessage } from "@/lib/message";
 import { runHub } from "../_lib/run-hub";
+import { sessionManager } from "@/lib/session";
+import { getOrCreateExtensionHost } from "@/lib/extensions";
 
 export const runtime = "nodejs";
 
@@ -51,20 +53,25 @@ export async function POST(req: NextRequest) {
 
   // 命令执行需要 store（/compact 落盘）+ model（生成摘要）——每请求组装。
   // 会话必须已经存在：命令作用在某个会话上，"顺手建一个空的"没有意义。
-  const store = await createSessionStore(sessionId).catch(() => undefined);
-  if (!store) {
+  const commandContext = await findCommandSession(sessionId);
+  if (!commandContext) {
     return NextResponse.json(
       { error: `会话不存在：${sessionId}` },
       { status: 404 },
     );
   }
+  const { store, location } = commandContext;
 
   const selected = await resolveSessionModel({ store });
   if (!selected.ok) {
     return NextResponse.json({ error: selected.error }, { status: 400 });
   }
 
-  const registry = createCommands();
+  const extensionHost = await getOrCreateExtensionHost({
+    sessionId,
+    cwd: location.cwd,
+  });
+  const registry = createCommands(extensionHost);
   // 生命周期日志（DSH command/run ↔ command/done 配对的 console 版，
   // 详案补记 2/3：不引入事件系统，先用日志保可观测性）
   console.log(`[command/run] ${line}`);
@@ -95,9 +102,7 @@ export async function POST(req: NextRequest) {
   // notice 类结果要**落进会话**（C85）：它是"给人看的一条消息"，不是横幅文案。
   // ⚠️ 落盘之后前端会重新拉历史（和 /compact 同一条路），所以顺序必须是先写再返回。
   if (result.kind === "notice") {
-    await store.appendMessage(
-      createNoticeMessage(result.noticeKind, result.text, Date.now()),
-    );
+    await store.appendMessage(noticeMessageFor(result));
   }
 
   console.log(`[command/done] ${line} → ${result.kind}`);
@@ -120,4 +125,29 @@ function busyCommandResponse(
     },
     { status: 409 },
   );
+}
+
+/** 命令执行需要真正的会话（store）和它的 cwd；两者一起取，少一次分支。 */
+async function findCommandSession(sessionId: string) {
+  const [store, location] = await Promise.all([
+    createSessionStore(sessionId).catch(() => undefined),
+    sessionManager.locate(sessionId),
+  ]);
+  if (!store || !location) return null;
+  return { store, location };
+}
+
+/** notice 结果 → 落进会话的消息；command-result 额外带上命令与扩展来源。 */
+function noticeMessageFor(
+  result: Extract<CommandResult, { kind: "notice" }>,
+): ReturnType<typeof createNoticeMessage> {
+  return createNoticeMessage({
+    kind: result.noticeKind,
+    text: result.text,
+    timestamp: Date.now(),
+    ...(result.command !== undefined ? { command: result.command } : {}),
+    ...(result.extensionId !== undefined
+      ? { extensionId: result.extensionId }
+      : {}),
+  });
 }

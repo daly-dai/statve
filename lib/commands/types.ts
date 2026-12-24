@@ -10,8 +10,8 @@ import type { JsonlSessionStore } from "@/lib/session";
 import type { TeachingModel } from "@/lib/model";
 import type { NoticeMessage } from "@/lib/types";
 
-/** 命令来源分类（统一入口预留：未来 skill 进面板） */
-export type CommandSource = "builtin" | "skill";
+/** 命令来源分类：内置 / 用户级扩展（C117）/ 技能 */
+export type CommandSource = "builtin" | "extension" | "skill";
 
 /**
  * 命令结果。抄 DSH CommandResult：
@@ -28,7 +28,14 @@ export type CommandResult =
    * 仍然不走模型。路由看到 `notice` 就把它**落盘成一条 `notice` 消息**，
    * 前端刷新历史后按消息渲染（不再走底部横幅）。
    */
-  | { kind: "notice"; noticeKind: NoticeMessage["kind"]; text: string };
+  | {
+      kind: "notice";
+      noticeKind: NoticeMessage["kind"];
+      text: string;
+      /** 仅 `noticeKind: "command-result"`：命令名（不含 `/`）与扩展来源 */
+      command?: string;
+      extensionId?: string;
+    };
 
 /** 命令执行时可用到的服务端能力（app 层组装时注入；前端命令不用即可） */
 export interface CommandApi {

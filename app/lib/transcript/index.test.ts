@@ -102,6 +102,28 @@ describe("buildTranscript：回合边界", () => {
     expect(turns[1].steps).toEqual([]);
   });
 
+  it("command-result notice 保留命令名与扩展来源（C117 方案 A）", () => {
+    const turns = buildTranscript([
+      {
+        role: "notice",
+        kind: "command-result",
+        text: "你好，小明！",
+        command: "hello",
+        extensionId: "hello-command",
+        timestamp: 600,
+      },
+    ]);
+
+    expect(turns[0].notice).toEqual({
+      kind: "command-result",
+      text: "你好，小明！",
+      command: "hello",
+      extensionId: "hello-command",
+    });
+    expect(turns[0].prompt).toBe("");
+    expect(turns[0].answer).toBe("");
+  });
+
   it("两条用户消息 ⇒ 两个回合（一条用户消息开一回合）", () => {
     const turns = buildTranscript([
       user("第一个问题"),

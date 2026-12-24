@@ -4,7 +4,7 @@ import styles from "./notice-card.module.css";
 import { formatMessageTime, type TranscriptTurn } from "@/app/lib/transcript";
 
 /**
- * 一条系统播报（C85）：`/mcp` 之类命令的结果，以**消息**的身份出现在对话流里。
+ * 一条系统播报（C85 / C117）：`/mcp` 或扩展命令的结果，以**消息**的身份出现在对话流里。
  *
  * 形态取舍（用户 2026-12-08 从三版里挑的 A）：
  * **不画任何线、不做卡片**，只靠「字号与正文一致 + 颜色淡一档 + 组标题留白」区分。
@@ -17,30 +17,43 @@ import { formatMessageTime, type TranscriptTurn } from "@/app/lib/transcript";
  */
 const GROUP_TITLES = new Set(["已连接", "正在连接", "连不上", "已关闭"]);
 
-const KIND_LABEL: Record<
-  NonNullable<TranscriptTurn["notice"]>["kind"],
-  string
-> = {
-  "mcp-status": "MCP 状态",
-};
+type TranscriptNotice = NonNullable<TranscriptTurn["notice"]>;
+
+function describeNotice(notice: TranscriptNotice): {
+  command: string;
+  label: string;
+} {
+  if (notice.kind === "command-result") {
+    return {
+      command: notice.command ? `/${notice.command}` : "/命令",
+      label: notice.extensionId ? `扩展 ${notice.extensionId}` : "扩展命令",
+    };
+  }
+  return { command: "/mcp", label: "MCP 状态" };
+}
 
 export function NoticeCard({
   notice,
   at,
 }: {
-  notice: NonNullable<TranscriptTurn["notice"]>;
+  notice: TranscriptNotice;
   at: number;
 }) {
+  const heading = describeNotice(notice);
   return (
     <div className={styles.card}>
       <div className={styles.head}>
-        <span className={styles.cmd}>/mcp</span>
+        <span className={styles.cmd}>{heading.command}</span>
         <span className={styles.sep}>·</span>
-        <span>{KIND_LABEL[notice.kind]}</span>
+        <span>{heading.label}</span>
         <span className={styles.sep}>·</span>
         <span>{formatMessageTime(at)}</span>
       </div>
-      <div className={styles.body}>{renderLines(notice.text)}</div>
+      {notice.kind === "command-result" ? (
+        <div className={styles.commandBody}>{notice.text}</div>
+      ) : (
+        <div className={styles.body}>{renderLines(notice.text)}</div>
+      )}
     </div>
   );
 }
