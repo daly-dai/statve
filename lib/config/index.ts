@@ -137,6 +137,8 @@ export const config = {
     home,
     /** 会话根：下面一层是工作空间键、再一层是会话目录（见 lib/session/paths） */
     sessions: env("SESSION_DIR", join(home, "sessions")),
+    /** 用户级扩展目录（C117）：只读这一层，不读项目级；一文件一扩展 */
+    extensions: env("EXTENSIONS_DIR", join(home, "extensions")),
     /** 参考开源项目根（C15 仓库更新面板：E:\agents-read 下的 git clone） */
     reposRoot: env("REPOS_ROOT", "E:\\agents-read"),
     /** 仓库更新基线（C15：记录每个仓库上次更新到的 commit，增量总结用；gitignore） */
