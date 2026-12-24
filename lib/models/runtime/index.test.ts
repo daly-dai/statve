@@ -95,6 +95,23 @@ describe("会话模型解析", () => {
     expect(resolved.reasoning).toEqual({ current: null, options: [] });
   });
 
+  it("reasoningOverride=off：辅助调用不继承会话的思考档（标题请求用）", async () => {
+    writeModelsConfig(config(), home);
+    await credentialStoreFor(home).setApiKey("deepseek", "sk-test");
+    await store.updateSettings({
+      model: { provider: "deepseek", model: "deepseek-flash" },
+      reasoning: "max",
+    });
+    const resolved = await resolveSessionModel({
+      store,
+      home,
+      reasoningOverride: "off",
+    });
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) return;
+    expect(resolved.reasoning.current).toBe("off");
+  });
+
   it("会话思考档位：存的合法档位优先；不合法回落模型默认", async () => {
     writeModelsConfig(config(), home);
     await credentialStoreFor(home).setApiKey("deepseek", "sk-test");

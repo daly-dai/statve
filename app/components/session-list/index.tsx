@@ -30,6 +30,7 @@ import { WorkspaceGroup } from "../workspace-group";
 import { FolderPlusIcon } from "../ui/icons";
 import { useSelectionPill } from "@/app/lib/motion/use-selection-pill";
 import { useRunStore } from "@/app/lib/run-store";
+import { useMinuteNow } from "@/app/lib/use-minute-now";
 import styles from "./session-list.module.css";
 
 type SessionListProps = {
@@ -60,6 +61,8 @@ export function SessionList({
   onDeleteWorkspace,
 }: SessionListProps) {
   const actionError = useRunStore((state) => state.sessionActionError);
+  // C144：相对时间（「2小时 / 3天」）每 60 秒共用一次心跳；全列表只订阅一个时钟
+  const now = useMinuteNow();
   // 行内重命名：editingId 是正在编辑的会话，draft 是输入框草稿
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -170,7 +173,7 @@ export function SessionList({
           aria-label="新增工作空间"
           onClick={onCreateWorkspace}
         >
-          <FolderPlusIcon size={18} />
+          <FolderPlusIcon size={16} />
         </button>
       </div>
 
@@ -246,6 +249,7 @@ export function SessionList({
                   <SessionRow
                     key={session.id}
                     session={session}
+                    now={now}
                     rowRef={
                       session.id === currentId ? currentRowRef : undefined
                     }

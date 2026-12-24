@@ -70,6 +70,7 @@ export default function Home() {
     create,
     discardEmpty,
     rename,
+    previewFirstMessageTitle,
     remove,
     refresh,
     // C67 起页面要它：列表还没回来时右栏**什么都不画**（否则"没有会话"那句话会闪一下）
@@ -149,7 +150,11 @@ export default function Home() {
   // 页面既不拆开用、也不往下透传单个字段。
   const command = useCommandMenu({
     onRunCommand: runCommand,
-    onSend: send,
+    onSend: (text) => {
+      // B15：发出第一句 → 侧栏立刻显示首句标题；run 结束后 refresh() 换成权威值
+      previewFirstMessageTitle(currentId, text);
+      send(text);
+    },
     onError: setError,
     sessionId: currentId,
     disabled: composerDisabled,

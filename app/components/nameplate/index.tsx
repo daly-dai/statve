@@ -19,7 +19,9 @@ import styles from "./nameplate.module.css";
 export function Nameplate() {
   return (
     <div className={styles.brand}>
-      <PenMark />
+      <span className={styles.markTile} aria-hidden="true">
+        <PenMark />
+      </span>
       <span className={styles.wordmark}>statve</span>
     </div>
   );
@@ -35,8 +37,8 @@ function PenMark() {
   return (
     <svg
       className={styles.mark}
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       aria-hidden="true"
     >

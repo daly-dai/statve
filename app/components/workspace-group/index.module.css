@@ -7,7 +7,7 @@
    ============================================================ */
 
 .group {
-  margin: 2px 0 4px;
+  margin: 2px 0;
   min-width: 0;
   animation: fade-in var(--motion-dur-enter) ease-out both;
 }
@@ -20,9 +20,9 @@
   animation-delay: 120ms;
 }
 
-/* 2026-11-17：组与组之间**不再画线**，只靠留白分组（用户定） */
+/* 2026-11-17：组与组之间**不再画线**，只靠留白分组（用户定；C144 把留白从 4 加到 8） */
 .group + .group {
-  padding-top: 4px;
+  padding-top: 8px;
 }
 
 /* 组头（2026-11-17 改）：**整行可点**、28px、没有会话数徽标。
@@ -31,9 +31,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 4px 0 8px;
-  border-radius: var(--r);
+  height: 30px;
+  /* C144：与行的 hover / 选中面同宽（都内缩 8px） */
+  margin: 0 8px;
+  padding: 0 6px;
+  border-radius: 8px;
   cursor: pointer;
   transition: background-color var(--motion-dur-ui) ease;
 }
@@ -65,9 +67,11 @@
 
 .name {
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  /* C144：人写的名字用无衬线、机器读数用等宽 */
+  font-family: var(--font-sans);
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.005em;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -148,15 +152,15 @@
   flex-direction: column;
   min-width: 0;
   /* C106 二次改版：会话行自己内缩 8px（.sessionItem 的 margin），组体不再左缩进 */
-  padding: 2px 0 6px;
+  padding: 1px 0 4px;
 }
 
 /* 「展开其余 N 个」是一行文字，不是按钮面 —— 与组头的 ⌄ 形态区分开，
    避免两个"展开"看起来是同一件事 */
 .showMore {
-  /* C106 二次改版：文字左沿仍与会话标题对齐（行 8px 外边距 + 32px 左内边距 = 40px） */
-  margin: 2px 8px 4px;
-  padding: 4px 10px 4px 32px;
+  /* C144：与标题同一条 32px 左沿（行 8px 外边距 + 24px 左内边距） */
+  margin: 1px 8px 2px;
+  padding: 6px 8px 6px 24px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -177,8 +181,8 @@
   flex: 1;
   min-width: 0;
   padding: 4px 8px;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-family: var(--font-sans);
+  font-size: 12px;
   color: var(--ink);
   background: var(--plate);
   border: 1px solid var(--pen-model);

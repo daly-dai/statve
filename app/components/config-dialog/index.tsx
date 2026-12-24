@@ -27,6 +27,7 @@ import { ExtensionsPane } from "./extensions-pane";
 import { ToastStack, useToasts, type ToastInput } from "./toast";
 import { Modal } from "@/app/components/ui/modal";
 import { Button } from "@/app/components/ui/button";
+import { SettingsIcon } from "@/app/components/ui/icons";
 import { Switch } from "@/app/components/ui/switch";
 import { ModelsPane } from "@/app/components/models-pane";
 import {
@@ -100,9 +101,7 @@ export function ConfigEntry({
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
       >
-        <span className={styles.entryIcon} aria-hidden="true">
-          ⚙
-        </span>
+        <SettingsIcon size={15} />
         配置
       </button>
       {open ? (

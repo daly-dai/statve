@@ -21,7 +21,7 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { Button } from "@/app/components/ui/button";
 import type { SessionSummary } from "../../lib/use-sessions";
-import { formatClock } from "../../lib/format";
+import { formatSessionAge } from "../../lib/session-age";
 import {
   useRunStore,
   useSessionReading,
@@ -33,6 +33,8 @@ import styles from "./session-list.module.css";
 
 type SessionRowProps = {
   session: SessionSummary;
+  /** C144：相对时间的「现在」；0 = 还在服务端渲染 / 还没水合（先不显示时间） */
+  now: number;
   /** 当前会话那一行挂到 SessionList 的 ref（白色滑块量它） */
   rowRef?: Ref<HTMLDivElement>;
   /** 是否当前会话（高亮态） */
@@ -73,6 +75,7 @@ const DOT_TITLES: Record<DotKind, string> = {
 
 export function SessionRow({
   session,
+  now,
   rowRef,
   current,
   editing,
@@ -122,6 +125,10 @@ export function SessionRow({
       disconnected,
     });
   }
+
+  // 侧栏一行装不下时会打省略号：用原生 title 让鼠标悬停能看全名。
+  // 短标题也带上无妨（与显示内容相同）；比量 scrollWidth 再决定更省事也更稳。
+  const fullTitle = session.title ?? session.preview ?? "新会话";
 
   // 行内容三态互斥，优先级：删除确认 > 重命名编辑 > 正常展示。
   // （原先是嵌套三目，"哪一态"要数冒号才看得出来，改成显式分支。）
@@ -196,19 +203,16 @@ export function SessionRow({
             ⚠️ 2026-11-17（C56 密度）：**不再单独渲染"预览"那一行** ——
             一行 60–80px 太占地方；标题本来就是"标题 ?? 预览"，
             没改过名的会话照样看得到那句话。 */}
-        <div className={styles.sessionTitle}>
-          {session.title ?? session.preview ?? "新会话"}
+        <div className={styles.sessionTitle} title={fullTitle}>
+          {fullTitle}
         </div>
-        {/* 条数已删（2026-09-01 用户拍板）；时间常驻右侧，悬停时淡出给 ⋯ 让位。
-            ⭐ 2026-11-18 晚：**侧栏不显示耗时**。用户原话「我没说过侧边栏要展示耗时，
-            这个功能是无用的」。这一槽只回答"上次动过是什么时候"；
-            "跑了多久"只出现在右栏的过程组头里（那才是你眼睛在的地方）。 */}
-        <span className={styles.sessionTime}>
-          {formatClock(session.updatedAt)}
-        </span>
       </>
     );
   }
+
+  // C144：右侧同一格 —— 平时显示「距现在多久」，hover / 键盘聚焦时换成 ⋯。
+  // now === 0（服务端 / hydration 第一帧）先不显示，避免把「刚刚」闪给每条旧会话。
+  const age = now > 0 ? formatSessionAge(session.updatedAt, now) : "";
 
   return (
     <div
@@ -220,32 +224,36 @@ export function SessionRow({
       {rowBody}
 
       {!editing && !confirmingDelete && (
-        /* V2（2026-08-26）：⋯ 菜单（重命名/删除，34px 命中区）。
-           二次调整：从"常驻显示"改回"鼠标移上去才显示"（抄 DSH
-           会话列表的 hover 操作模式）——行平时干净，干预才动手。
-           键盘可达：焦点进到行内（focus-within）时同样显示 */
-        <Menu
-          label={`会话操作：${
-            session.title ?? session.preview ?? "未命名会话"
-          }`}
-          /* V2 微调（2026-08-26，用户要求"偏右，别挡会话列表"）：
-             side = 弹框贴 ⋯ 右侧水平展开，浮到转录稿上方，
-             不再往下盖住下面会话行的标题/预览 */
-          align="side"
-          className={styles.sessionMenu}
-          items={[
-            {
-              label: "重命名",
-              onSelect: onStartRename,
-            },
-            {
-              label: "删除",
-              hint: "不可恢复",
-              danger: true,
-              onSelect: onRequestDelete,
-            },
-          ]}
-        />
+        <div className={styles.sessionTail}>
+          <span className={styles.sessionTime}>{age}</span>
+          {/* V2（2026-08-26）：⋯ 菜单（重命名/删除，24px 命中区）。
+              二次调整：从"常驻显示"改回"鼠标移上去才显示"（抄 DSH 会话列表的
+              hover 操作模式）—— 行平时干净，干预才动手。
+              键盘可达：焦点进到行内（focus-within）时同样显示。
+              C144：与 .sessionTime 叠在同一格，hover 时时间淡出、它现身。 */}
+          <Menu
+            label={`会话操作：${
+              session.title ?? session.preview ?? "未命名会话"
+            }`}
+            /* V2 微调（2026-08-26，用户要求"偏右，别挡会话列表"）：
+               side = 弹框贴 ⋯ 右侧水平展开，浮到转录稿上方，
+               不再往下盖住下面会话行的标题/预览 */
+            align="side"
+            className={styles.sessionMenu}
+            items={[
+              {
+                label: "重命名",
+                onSelect: onStartRename,
+              },
+              {
+                label: "删除",
+                hint: "不可恢复",
+                danger: true,
+                onSelect: onRequestDelete,
+              },
+            ]}
+          />
+        </div>
       )}
     </div>
   );

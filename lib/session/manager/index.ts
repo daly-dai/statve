@@ -28,6 +28,7 @@ import { join } from "node:path";
 import type { SessionEntry } from "../../types";
 import { DEFAULT_SESSION_TITLE } from "../../types";
 import { config } from "../../config";
+import { firstMessageTitle } from "../../session-title";
 import { JsonlSessionStore } from "../store";
 import {
   forgetSessionReadCache,
@@ -50,9 +51,6 @@ import {
  * ⚠️ 定义在 `lib/types.ts`（协议层，前端也要用它判断"这是不是新会话"）。
  */
 export { DEFAULT_SESSION_TITLE };
-
-/** 自动标题最多几个字（侧栏一行本来就会省略，这里只挡"整段话塞进文件头"） */
-const TITLE_MAX_CHARS = 30;
 
 export type SessionSummary = {
   id: string;
@@ -153,7 +151,7 @@ export class SessionManager {
    * 它挂在发消息的路径上，标题改不动不该让这次对话失败。
    */
   async adoptFirstMessageAsTitle(id: string, text: string): Promise<boolean> {
-    const title = oneLine(text, TITLE_MAX_CHARS);
+    const title = firstMessageTitle(text);
     if (!title) return false;
 
     try {
@@ -172,6 +170,40 @@ export class SessionManager {
       const lines = (await readFile(location.logPath, "utf8")).split("\n");
       if (!lines[0]?.trim()) return false;
       lines[0] = JSON.stringify({ ...header, title });
+      await writeLinesAtomically(location.logPath, lines);
+      forgetSessionReadCache(location.logPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * B15：把模型起的短标题写进文件头 —— **只当当前 title 还等于首句兜底时**。
+   *
+   * 资格判据沿用「标题里存的就是那个值」，所以：
+   *   · 用户手动改过名 ⇒ header.title !== 兜底 ⇒ 返回 false，人的名字永远赢；
+   *   · 会话不存在 / 文件坏 / 新标题为空 ⇒ false，不抛业务错误（挂在 run 收尾路径上）。
+   * 调用时机由 route 保证：首轮成功、run 还活跃（改名 / 下一轮都进不来）→ 无并发对手。
+   */
+  async applyGeneratedTitle(
+    id: string,
+    title: string,
+    firstUserMessage: string,
+  ): Promise<boolean> {
+    const next = firstMessageTitle(title);
+    const expected = firstMessageTitle(firstUserMessage);
+    if (!next || !expected) return false;
+    try {
+      const location = await this.locate(id);
+      if (!location) return false;
+      const header = await readSessionHeader(location.logPath);
+      if (!header) return false;
+      if (header.title?.trim() !== expected) return false;
+
+      const lines = (await readFile(location.logPath, "utf8")).split("\n");
+      if (!lines[0]?.trim()) return false;
+      lines[0] = JSON.stringify({ ...header, title: next });
       await writeLinesAtomically(location.logPath, lines);
       forgetSessionReadCache(location.logPath);
       return true;
@@ -322,16 +354,6 @@ async function readLocation(
   const header = await readSessionHeader(found.logPath);
   if (!header) return undefined;
   return { dir: found.dir, logPath: found.logPath, cwd: header.cwd };
-}
-
-function truncate(input: string, max: number): string {
-  return input.length <= max ? input : `${input.slice(0, max)}…`;
-}
-
-/** 压成单行并截断（标题只能占一行：换行会把侧栏那一行撑破） */
-function oneLine(input: string, max: number): string {
-  const flat = input.replace(/\s+/g, " ").trim();
-  return truncate(flat, max);
 }
 
 /**

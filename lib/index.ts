@@ -75,6 +75,17 @@ export type { ToolContext } from "./tools";
 // 压缩总结（B2：真摘要生成）
 export { generateSummary } from "./summarize";
 
+// 会话标题（B15：首轮回答后让模型起一个短名字；失败保留首句兜底）
+export {
+  parseGeneratedTitle,
+  generateSessionTitle,
+  startFirstTurnTitle,
+  settleFirstTurnTitle,
+  firstMessageTitle,
+  TITLE_SETTLE_MS,
+} from "./session-title";
+export type { TitleAttempt } from "./session-title";
+
 // 越界判定与一次性通行证（C55）：围栏与审批共用这一份判据
 export {
   classifyEscape,

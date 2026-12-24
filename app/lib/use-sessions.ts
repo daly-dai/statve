@@ -28,6 +28,8 @@ import {
 } from "@/app/services/sessions";
 import { sessionIdFromSearch, withSessionInSearch } from "./session-url";
 import { useRunStore } from "./run-store";
+import { DEFAULT_SESSION_TITLE } from "@/lib/types";
+import { firstMessageTitle } from "@/lib/session-title";
 
 // 类型定义搬到 app/services/sessions/types.ts；
 // 这里 re-export 保持组件 import（session-list.tsx）不变
@@ -156,6 +158,27 @@ export function useSessions() {
     [refresh],
   );
 
+  /**
+   * B15：发出第一条消息的这一刻，侧栏就显示「首句兜底标题」。
+   *
+   * 服务端 adoptFirstMessageAsTitle 本来就在 run 开头改盘上标题，但会话列表
+   * 只在 run 结束时才刷新 —— 不补这一步，首轮回答期间侧栏仍是「新会话」。
+   * 只改还有资格被自动命名的行（title 为空或仍是默认名）；后续由 run 结束后的
+   * refresh() 用盘上的权威值（可能是模型短标题）覆盖。
+   */
+  const previewFirstMessageTitle = useCallback((id: string, text: string) => {
+    const next = firstMessageTitle(text);
+    if (!id || !next) return;
+    setSessions((prev) =>
+      prev.map((session) => {
+        if (session.id !== id) return session;
+        const current = session.title?.trim();
+        if (current && current !== DEFAULT_SESSION_TITLE) return session;
+        return { ...session, title: next };
+      }),
+    );
+  }, []);
+
   const remove = useCallback(
     async (id: string) => {
       useRunStore.getState().clearSessionActionError();
@@ -190,6 +213,7 @@ export function useSessions() {
     create,
     discardEmpty,
     rename,
+    previewFirstMessageTitle,
     remove,
   };
 }
