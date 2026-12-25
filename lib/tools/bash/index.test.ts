@@ -16,12 +16,15 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BASH_MAX_TIMEOUT_MS,
   bashStatusNote,
   cleanBashOutput,
   createBashTool,
+  normalizeBashTimeout,
   selfMergedStreamNote,
 } from ".";
 import { BashRunner } from "./bash-runner";
+import { config } from "../../config";
 import {
   REAL_PWSH_MESSAGE,
   REAL_PWSH_STDERR,
@@ -57,6 +60,12 @@ describe("bash 的 guidelines（规矩住工具文件里，C34 归属规则）",
     expect(guidelines).toMatch(/2>&1/);
     expect(guidelines).toMatch(/消失|丢弃/);
   });
+
+  it("告诉模型可传 timeoutMs 要更长的时限，但不劝它超时后重试", () => {
+    expect(guidelines).toContain("timeoutMs");
+    expect(guidelines).toContain(String(BASH_MAX_TIMEOUT_MS));
+    expect(guidelines).not.toMatch(/超时后.*(调大|重试)|(调大|重试).*超时后/);
+  });
 });
 
 describe("bash 的 description（工具是什么，随 tools 字段发给模型）", () => {
@@ -70,6 +79,38 @@ describe("bash 的 description（工具是什么，随 tools 字段发给模型�
     expect(tool.description).toMatch(/PowerShell/);
     expect(tool.description).toMatch(/确认/); // 执行前弹框
   });
+
+  it("参数表暴露 timeoutMs，说明里的默认值与上限跟 config 一致", () => {
+    const props = tool.parameters.properties as Record<
+      string,
+      { description?: string }
+    >;
+    expect(props.timeoutMs).toBeDefined();
+    expect(props.timeoutMs.description).toContain(
+      String(config.bash.timeoutMs),
+    );
+    expect(props.timeoutMs.description).toContain(String(BASH_MAX_TIMEOUT_MS));
+  });
+});
+
+describe("normalizeBashTimeout —— 缺省 / 校验 / 上限", () => {
+  it("undefined → config.bash.timeoutMs（默认仍是 30 秒，由 config 管）", () => {
+    expect(normalizeBashTimeout(undefined)).toBe(config.bash.timeoutMs);
+  });
+
+  it("正数向下取整；超过上限截到 10 分钟", () => {
+    expect(normalizeBashTimeout(1234.9)).toBe(1234);
+    expect(normalizeBashTimeout(BASH_MAX_TIMEOUT_MS + 1)).toBe(
+      BASH_MAX_TIMEOUT_MS,
+    );
+  });
+
+  it.each([0, -1, 0.5, Number.NaN, Infinity, "3000", null])(
+    "非法值 %s → 抛中文错误",
+    (value) => {
+      expect(() => normalizeBashTimeout(value)).toThrow(/timeoutMs 必须是正数/);
+    },
+  );
 });
 
 // ============================================================
@@ -132,35 +173,95 @@ describe("cleanBashOutput —— 只信 stderr，stdout 里的同形文本是内
 //   ⇒ 修 ① 是**延长既有的标记机制**，不是换机制。
 
 describe("bashStatusNote —— 尾部标记的四格判据", () => {
+  const TIMEOUT_MS = 30_000;
+
   it("退出码 ≠ 0 → 只报退出码（现状不动）", () => {
     expect(
-      bashStatusNote({ exitCode: 2, cancelled: false, pwshErrorCount: 0 }),
+      bashStatusNote({
+        exitCode: 2,
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 0,
+      }),
     ).toBe("\n[命令退出码：2]");
   });
 
   it("⭐ 退出码 = 0 但 stderr 有报错 → 说清「退出码是 0」（这是新增的那一格）", () => {
     expect(
-      bashStatusNote({ exitCode: 0, cancelled: false, pwshErrorCount: 3 }),
+      bashStatusNote({
+        exitCode: 0,
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 3,
+      }),
     ).toBe("\n[退出码为 0，但 stderr 有 3 条报错]");
   });
 
   it("退出码 = 0 且 stderr 干净 → 不加任何标记", () => {
     expect(
-      bashStatusNote({ exitCode: 0, cancelled: false, pwshErrorCount: 0 }),
+      bashStatusNote({
+        exitCode: 0,
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 0,
+      }),
     ).toBe("");
   });
 
-  it("被终止 → 终止优先（此时退出码是 null，没有可比的东西）", () => {
+  it("超时 → 说清超时与秒数（3 秒 / 0.25 秒按 timeoutMs 换算）", () => {
     expect(
-      bashStatusNote({ exitCode: null, cancelled: true, pwshErrorCount: 2 }),
-    ).toBe("\n[命令被终止：超时或用户取消]");
+      bashStatusNote({
+        exitCode: null,
+        termination: "timeout",
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 2,
+      }),
+    ).toBe("\n[命令超时：运行超过 30 秒被终止]");
+    expect(
+      bashStatusNote({
+        exitCode: null,
+        termination: "timeout",
+        timeoutMs: 3_000,
+        pwshErrorCount: 0,
+      }),
+    ).toBe("\n[命令超时：运行超过 3 秒被终止]");
+    expect(
+      bashStatusNote({
+        exitCode: null,
+        termination: "timeout",
+        timeoutMs: 250,
+        pwshErrorCount: 0,
+      }),
+    ).toBe("\n[命令超时：运行超过 0.25 秒被终止]");
+  });
+
+  it("超时文案不劝重试、不提参数名（是否重试由模型自己判断）", () => {
+    const note = bashStatusNote({
+      exitCode: null,
+      termination: "timeout",
+      timeoutMs: TIMEOUT_MS,
+      pwshErrorCount: 0,
+    });
+    expect(note).not.toMatch(/重试|调大|timeoutMs/);
+  });
+
+  it("用户取消 → 单独的「命令被用户取消」（不再与超时共用一句）", () => {
+    expect(
+      bashStatusNote({
+        exitCode: null,
+        termination: "cancelled",
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 2,
+      }),
+    ).toBe("\n[命令被用户取消]");
   });
 
   it("两个信号都有（非 0 且有报错）→ 只报退出码，不叠加两条", () => {
     // 表格第一行「≠ 0 → 现状不动」的含义：避免同一件事说两遍，
     // 而报错正文（×N + 人话）已经在正文里了。
     expect(
-      bashStatusNote({ exitCode: 1, cancelled: false, pwshErrorCount: 7 }),
+      bashStatusNote({
+        exitCode: 1,
+        timeoutMs: TIMEOUT_MS,
+        pwshErrorCount: 7,
+      }),
     ).toBe("\n[命令退出码：1]");
   });
 });
@@ -222,7 +323,7 @@ describe("bash execute —— 工具定义的五条既有行为（B19）", () =>
     output: string;
     stderr: string;
     exitCode: number | null;
-    cancelled: boolean;
+    termination?: "timeout" | "cancelled";
     truncated: boolean;
   };
 
@@ -231,7 +332,6 @@ describe("bash execute —— 工具定义的五条既有行为（B19）", () =>
       output: "",
       stderr: "",
       exitCode: 0,
-      cancelled: false,
       truncated: false,
     };
     vi.spyOn(BashRunner.prototype, "run").mockImplementation(
@@ -250,15 +350,50 @@ describe("bash execute —— 工具定义的五条既有行为（B19）", () =>
     expect(BashRunner.prototype.run).not.toHaveBeenCalled();
   });
 
-  it("被终止 → 正文后面接终止提示", async () => {
+  it("非法 timeoutMs → 抛错，根本不调用 runner", async () => {
+    await expect(tool.execute({ command: "x", timeoutMs: 0 })).rejects.toThrow(
+      /timeoutMs 必须是正数/,
+    );
+    expect(BashRunner.prototype.run).not.toHaveBeenCalled();
+  });
+
+  it("timeoutMs 原样传下去；不传时用 config 默认值", async () => {
+    await tool.execute({ command: "x", timeoutMs: 60_000 });
+    expect(BashRunner.prototype.run).toHaveBeenCalledWith(
+      "x",
+      expect.objectContaining({ timeoutMs: 60_000 }),
+    );
+    await tool.execute({ command: "y" });
+    expect(BashRunner.prototype.run).toHaveBeenLastCalledWith(
+      "y",
+      expect.objectContaining({ timeoutMs: config.bash.timeoutMs }),
+    );
+  });
+
+  it("超时 → 正文后面接超时提示（30 秒）", async () => {
     runResult = {
       ...runResult,
       exitCode: null,
-      cancelled: true,
+      termination: "timeout",
+      output: "半截输出",
+    };
+    const result = await tool.execute({ command: "npm run build" });
+    expect(textOf(result)).toBe("半截输出\n[命令超时：运行超过 30 秒被终止]");
+    expect(result.details).toMatchObject({
+      termination: "timeout",
+      exitCode: null,
+    });
+  });
+
+  it("用户取消 → 正文后面接取消提示", async () => {
+    runResult = {
+      ...runResult,
+      exitCode: null,
+      termination: "cancelled",
       output: "半截输出",
     };
     const result = await tool.execute({ command: "npm install" });
-    expect(textOf(result)).toBe("半截输出\n[命令被终止：超时或用户取消]");
+    expect(textOf(result)).toBe("半截输出\n[命令被用户取消]");
   });
 
   it("退出码非 0 → 正文后面接退出码", async () => {
@@ -278,7 +413,21 @@ describe("bash execute —— 工具定义的五条既有行为（B19）", () =>
     expect(result.content[0]).toMatchObject({ type: "text" });
     expect(result.details).toEqual({
       exitCode: 3,
-      cancelled: false,
+      truncated: true,
+    });
+  });
+
+  it("被终止时 details 带 termination（不再有 cancelled 字段）", async () => {
+    runResult = {
+      ...runResult,
+      exitCode: null,
+      termination: "cancelled",
+      truncated: true,
+    };
+    const result = await tool.execute({ command: "x" });
+    expect(result.details).toEqual({
+      exitCode: null,
+      termination: "cancelled",
       truncated: true,
     });
   });
