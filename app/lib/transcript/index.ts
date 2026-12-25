@@ -113,6 +113,8 @@ export type TranscriptTurn = {
   index: number;
   /** 用户那句话（compaction 开头的回合为空串） */
   prompt: string;
+  /** 这一回合的开头不在已加载窗口里（上面还有更早的页） */
+  partial?: boolean;
   /** 回合开始时间（用户消息 / compaction 的时间戳） */
   at: number;
   steps: ProcessStep[];
@@ -182,6 +184,15 @@ function answerStartOf(message: AssistantMessage): number {
   return start + 1;
 }
 
+/** 回合起点：用户消息（技能注入不算）、压缩记录、或一条系统播报（C85） */
+function isTurnStart(message: AgentMessage): boolean {
+  return (
+    message.role === "compactionSummary" ||
+    message.role === "notice" ||
+    (message.role === "user" && !isSkillInjection(message))
+  );
+}
+
 /** 一个回合的原始材料：从开头的用户消息/压缩记录，到下一条用户消息之前 */
 type TurnSlice = {
   prompt: string;
@@ -194,12 +205,7 @@ function sliceTurns(messages: readonly AgentMessage[]): TurnSlice[] {
   let current: TurnSlice | undefined;
 
   for (const message of messages) {
-    // 回合起点：用户消息（技能注入不算）、压缩记录、或一条系统播报（C85）
-    const startsTurn =
-      message.role === "compactionSummary" ||
-      message.role === "notice" ||
-      (message.role === "user" && !isSkillInjection(message));
-    if (startsTurn) {
+    if (isTurnStart(message)) {
       current = {
         prompt: message.role === "user" ? textOf(message) : "",
         at: message.timestamp,
@@ -254,11 +260,22 @@ function statusOf(
 
 /**
  * 把消息列表折成回合。纯函数：只读输入，不改它，也不依赖时间/环境。
+ *
+ * `hasEarlierMessages`：调用方（历史分页）上面还有没有更早的页。若第一条消息
+ * 不是回合起点（说明这一回合被窗口切成两半），第一个回合标 `partial: true`。
  */
 export function buildTranscript(
   messages: readonly AgentMessage[],
+  options: { hasEarlierMessages?: boolean } = {},
 ): TranscriptTurn[] {
-  return sliceTurns(messages).map(foldTurn);
+  const first = messages[0];
+  const firstIsPartial =
+    options.hasEarlierMessages === true &&
+    first !== undefined &&
+    !isTurnStart(first);
+  return sliceTurns(messages).map((slice, index) =>
+    foldTurn(slice, index, index === 0 && firstIsPartial),
+  );
 }
 
 /** 一条助手消息里的一个块：正文进回答或过程，工具调用进过程 */
@@ -305,7 +322,11 @@ function pushBlock(input: {
 }
 
 /** 一个回合的折叠：工具结果先按 id 归位，再按顺序走一遍消息 */
-function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
+function foldTurn(
+  slice: TurnSlice,
+  index: number,
+  partial = false,
+): TranscriptTurn {
   const first = slice.messages[0];
   // 播报回合（C85）：里面只有一条 notice —— 渲染成一张卡片，不是普通对话回合。
   // 它没有 prompt、没有过程、没有回答，所以提前返回比让它走完整条折叠路径更诚实。
@@ -331,6 +352,7 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
   const turn: TranscriptTurn = {
     index,
     prompt: slice.prompt,
+    ...(partial ? { partial: true } : {}),
     at: slice.at,
     steps: [],
     answer: "",
@@ -415,6 +437,24 @@ export function countByCategory(
       count: counts.get(category) ?? 0,
     }),
   );
+}
+
+/**
+ * 只数真正的工具调用：reasoning / text / note 不算。
+ * `commands` 是其中 category === "command" 的那部分（当前只有 bash）。
+ */
+export function countToolCalls(steps: readonly ProcessStep[]): {
+  total: number;
+  commands: number;
+} {
+  let total = 0;
+  let commands = 0;
+  for (const step of steps) {
+    if (step.kind !== "tool") continue;
+    total += 1;
+    if (step.category === "command") commands += 1;
+  }
+  return { total, commands };
 }
 
 /**

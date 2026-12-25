@@ -11,6 +11,7 @@ import type {
 import {
   buildTranscript,
   countByCategory,
+  countToolCalls,
   formatElapsed,
   formatMessageTime,
   reasoningSummary,
@@ -491,5 +492,109 @@ describe("思考摘要（C58 P2）", () => {
 
   it("空思考返回空串（组件据此整行不渲染）", () => {
     expect(reasoningSummary("   ", false)).toBe("");
+  });
+});
+
+// ---------- C149：长会话被分页切断时，第一个回合标 partial ----------
+
+describe("buildTranscript：partial（C149）", () => {
+  it("还有更早的页 + 第一条是 assistant → 第一个回合 partial: true", () => {
+    const [turn] = buildTranscript([assistant([text("答")])], {
+      hasEarlierMessages: true,
+    });
+    expect(turn.partial).toBe(true);
+  });
+
+  it("第一条是 toolResult 或技能注入 → 同样不是回合起点，partial: true", () => {
+    const [fromTool] = buildTranscript([result("x", "read_file", "内容")], {
+      hasEarlierMessages: true,
+    });
+    expect(fromTool.partial).toBe(true);
+
+    const [fromSkill] = buildTranscript(
+      [
+        user("技能正文", {
+          source: {
+            kind: "skill-invocation",
+            name: "demo",
+            baseDir: "/skills/demo",
+          },
+        }),
+      ],
+      { hasEarlierMessages: true },
+    );
+    expect(fromSkill.partial).toBe(true);
+  });
+
+  it("第一条是 user → 已经是回合起点，不标", () => {
+    const [turn] = buildTranscript([user("问"), assistant([text("答")])], {
+      hasEarlierMessages: true,
+    });
+    expect(turn.partial).toBeUndefined();
+  });
+
+  it("hasEarlierMessages 为 false 或省略 → 不标（即使第一条是 assistant）", () => {
+    const message = assistant([text("答")]);
+    expect(buildTranscript([message]).at(0)?.partial).toBeUndefined();
+    expect(
+      buildTranscript([message], { hasEarlierMessages: false })[0].partial,
+    ).toBeUndefined();
+  });
+
+  it("两个回合时只有第一个可能 partial；后面那个以 user 开头的没有", () => {
+    const turns = buildTranscript(
+      [assistant([text("半截")]), user("下一问"), assistant([text("下一答")])],
+      { hasEarlierMessages: true },
+    );
+    expect(turns).toHaveLength(2);
+    expect(turns[0].partial).toBe(true);
+    expect(turns[1].partial).toBeUndefined();
+  });
+
+  it("compactionSummary / notice 本身是回合起点 → 不标 partial", () => {
+    const [fromCompaction] = buildTranscript([compaction("摘要")], {
+      hasEarlierMessages: true,
+    });
+    expect(fromCompaction.partial).toBeUndefined();
+
+    const [fromNotice] = buildTranscript(
+      [
+        {
+          role: "notice",
+          kind: "mcp-status",
+          text: "MCP 状态",
+          timestamp: 500,
+        },
+      ],
+      { hasEarlierMessages: true },
+    );
+    expect(fromNotice.partial).toBeUndefined();
+  });
+});
+
+describe("countToolCalls（C149 新读数）", () => {
+  it("只数工具：reasoning / 过程文字不算；commands 只数 command 类", () => {
+    const mixed: AssistantMessage = {
+      ...assistant([call("c1", "bash"), call("c2", "read_file")], "toolUse"),
+      content: [
+        { type: "reasoning", text: "先想一下" },
+        text("先说一句过程"),
+        call("c1", "bash"),
+        call("c2", "read_file"),
+      ],
+    };
+    const [turn] = buildTranscript([
+      user("问"),
+      mixed,
+      result("c1", "bash", "ok"),
+      result("c2", "read_file", "ok"),
+      assistant([text("答")]),
+    ]);
+    expect(countToolCalls(turn.steps)).toEqual({ total: 2, commands: 1 });
+  });
+
+  it("没有工具步（纯文字 / 思考）→ 0 / 0", () => {
+    const [turn] = buildTranscript([user("问"), assistant([text("答")])]);
+    expect(countToolCalls(turn.steps)).toEqual({ total: 0, commands: 0 });
   });
 });

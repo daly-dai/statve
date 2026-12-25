@@ -13,41 +13,23 @@ import { useState } from "react";
 import { ChevronDownIcon } from "../ui/icons";
 import { StepView } from "./step-view";
 import {
-  countByCategory,
+  countToolCalls,
   formatElapsed,
   type ProcessStep,
-  type ToolCategory,
 } from "../../lib/transcript";
 import styles from "./process-group.module.css";
 
-/** 类别 → 摘要里的话。一个回合只挑最多的两类说（其余在 title 里）。
- *  用 Record 而不是 switch：漏一个类别就是类型错误（穷尽性交给 tsc）。 */
-const CATEGORY_LABEL: Record<ToolCategory, (count: number) => string> = {
-  read: (n) => `读了 ${n} 个文件`,
-  search: (n) => `搜了 ${n} 次`,
-  write: (n) => `写了 ${n} 个文件`,
-  command: (n) => `跑了 ${n} 条命令`,
-  code: (n) => `执行了 ${n} 段脚本`,
-  fetch: (n) => `取了 ${n} 页`,
-  ask: (n) => `问了 ${n} 次`,
-  plan: () => "更新了任务清单",
-  skill: (n) => `加载了 ${n} 个技能`,
-  other: (n) => `调了 ${n} 个工具`,
-};
-
-/** 摘要：按数量取前两类（多的话进 title），右侧另给步数 */
-function processSummary(steps: readonly ProcessStep[]): {
-  brief: string;
-  full: string;
-} {
-  const counts = [...countByCategory(steps)].sort((a, b) => b.count - a.count);
-  const labels = counts.map((entry) =>
-    CATEGORY_LABEL[entry.category](entry.count),
-  );
-  return {
-    brief: labels.slice(0, 2).join(" · "),
-    full: labels.join(" · "),
-  };
+/**
+ * 过程组抬头只报两个真数：执行了几条命令、调用了多少次工具（含 bash，不算
+ * 思考 / 过程文字）。旧版的「N 步」把三类混在一起，「写了 N 个文件」其实是
+ * 写类调用数而不是不同文件数——两者都撤掉了。
+ */
+function processBrief(steps: readonly ProcessStep[]): string {
+  const { total, commands } = countToolCalls(steps);
+  const parts: string[] = [];
+  if (commands > 0) parts.push(`跑了 ${commands} 条命令`);
+  if (total > 0) parts.push(`调用了 ${total} 次工具`);
+  return parts.join(" · ");
 }
 
 /** 进行中的那个回合：头上说"正在干什么"（比只说"正在执行"有用） */
@@ -69,6 +51,8 @@ type ProcessGroupProps = {
   durationLabel: string;
   /** 进行中的毫秒数（计时器；`undefined` = 还没拿到起点） */
   liveElapsedMs: number | undefined;
+  /** 这一回合的开头不在已加载窗口里（长会话分页被截断） */
+  partial?: boolean;
 };
 
 export function ProcessGroup({
@@ -78,13 +62,14 @@ export function ProcessGroup({
   toolOutputs,
   durationLabel,
   liveElapsedMs,
+  partial = false,
 }: ProcessGroupProps) {
   // 用户手动开/关过就以他为准；没表态时**跟着判据走** —— 所以跑完会自己折起来。
   // ⚠️ 不能写成 useState(!collapsedByDefault)：初值只在挂载时算一次，而这一轮是
   // "边跑边长"的（挂载时还没回答 ⇒ false），跑完之后判据翻成 true 也没人再读一次，
   // 于是"跑完不收、刷新才收"。派生值就没有这个坑。
   const [manual, setManual] = useState<boolean | null>(null);
-  const { brief, full } = processSummary(steps);
+  const brief = processBrief(steps);
   // 头的文案 = 读数串：段落之间用 ` · `，空的那段直接不出现
   // （所以 0 步的回合头是「12 秒」，不是「 · 12 秒」）。
   const head = (
@@ -107,7 +92,7 @@ export function ProcessGroup({
         className={styles.processHead}
         onClick={() => canCollapse && setManual(!open)}
         aria-expanded={canCollapse ? open : undefined}
-        title={full}
+        title={head}
         disabled={!canCollapse}
       >
         {/* 行首箭头：**它**才是"这行能展开"的信号（下划线是分隔，两件事别挤在一起）。
@@ -116,7 +101,14 @@ export function ProcessGroup({
           {canCollapse && <ChevronDownIcon size={12} />}
         </span>
         <span className={styles.processLabel}>{head}</span>
-        <span className={styles.processMeta}>{steps.length} 步</span>
+        {partial && (
+          <span
+            className={styles.partialNote}
+            title="更早的消息还没加载，这里的用时和计数只算已加载的部分"
+          >
+            仅已加载部分
+          </span>
+        )}
       </button>
       {open && steps.length > 0 && (
         <div className={styles.processBody}>

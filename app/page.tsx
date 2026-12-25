@@ -182,7 +182,11 @@ export default function Home() {
   const approval = useApprovalMode(currentId, approve);
 
   // 消息 → 回合（纯函数，逐帧重算；messages 引用没变就不重算）
-  const turns = useMemo(() => buildTranscript(messages), [messages]);
+  const hasOlder = chat.history.olderCursor !== null;
+  const turns = useMemo(
+    () => buildTranscript(messages, { hasEarlierMessages: hasOlder }),
+    [messages, hasOlder],
+  );
 
   // 本轮 run 的本机起点（过程组头那个计时器用）。和侧栏用的是同一个字段：
   // `startRun` 写、刷新后为空 —— 因为刷新后本来也没有 run 在连（C27 还没做）。

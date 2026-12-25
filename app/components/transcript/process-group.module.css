@@ -63,12 +63,23 @@
   white-space: nowrap;
 }
 
-.processMeta {
+/* 长会话分页被截断时的诚实标注：独立一项，不跟长 label 一起被省略。 */
+.partialNote {
   flex: none;
-  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid rgba(176, 116, 27, 0.32);
+  border-radius: 999px;
+  background: rgba(176, 116, 27, 0.055);
+  color: var(--pen-signal-ink);
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--ink-faint);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: help;
 }
 
 .processBody {
