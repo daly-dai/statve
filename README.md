@@ -45,7 +45,7 @@
 
 **⑥ 全量单测覆盖内核与适配层**
 
-覆盖引擎循环（含工具报错不崩循环、block → isError 进上下文、maxTurns 护栏）、模型适配（SSE 坏 JSON、tool_call_id 配对、流式参数分片累积）、会话日志语义（线性追加 + 压缩折叠）、审批决策、路径沙箱……**FakeModel 测试基建**支持断言"模型第 N 轮看到了什么"。
+覆盖引擎循环（含工具报错不崩循环、block → isError 进上下文、无轮次上限）、模型适配（SSE 坏 JSON、tool_call_id 配对、流式参数分片累积）、会话日志语义（线性追加 + 压缩折叠）、审批决策、路径沙箱……**FakeModel 测试基建**支持断言"模型第 N 轮看到了什么"。
 
 ---
 
@@ -116,7 +116,7 @@ pnpm build       # 生产构建
 | `MOCK_MODE` | `true` = 用 MockModel 离线跑（教学 / 演示） |
 | `DEEPSEEK_API_KEY` | 真实模型的 Key |
 | `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 覆盖默认端点与模型 |
-| `CONTEXT_WINDOW` / `RESERVE_TOKENS` / `MAX_TURNS` … | 覆盖内核参数（配置唯一入口是 `lib/config/`） |
+| `CONTEXT_WINDOW` / `RESERVE_TOKENS` … | 覆盖内核参数（配置唯一入口是 `lib/config/`） |
 
 ---
 
