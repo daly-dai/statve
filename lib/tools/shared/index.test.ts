@@ -2,8 +2,19 @@
 // shared.test.ts —— 工具共享纯函数
 // ============================================================
 
-import { describe, expect, it } from "vitest";
-import { countOccurrences, escapeRegExp, truncate } from ".";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import {
+  countOccurrences,
+  escapeRegExp,
+  listFiles,
+  listFilesForSearch,
+  truncate,
+} from ".";
+import {
+  createFixtureWorkspace,
+  destroyFixtureWorkspace,
+} from "../test-fixtures";
 
 describe("truncate —— 长文本截断", () => {
   it("短文本原样返回", () => {
@@ -52,5 +63,43 @@ describe("escapeRegExp —— 正则特殊字符转义", () => {
 
   it("普通文本不受影响", () => {
     expect(escapeRegExp("hello")).toBe("hello");
+  });
+});
+
+describe("listFilesForSearch —— grep/find 的搜索起点可以是文件", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await createFixtureWorkspace();
+  });
+
+  afterAll(async () => {
+    await destroyFixtureWorkspace(root);
+  });
+
+  it("传目录时与 listFiles 完全一致（递归 + 跳过隐藏项）", async () => {
+    await expect(listFilesForSearch(root, root)).resolves.toEqual(
+      await listFiles(root, root),
+    );
+  });
+
+  it("传单个文件时返回它的工作区相对路径（单元素）", async () => {
+    const absolute = join(root, "notes", "b.md");
+    await expect(listFilesForSearch(absolute, root)).resolves.toEqual([
+      join("notes", "b.md"),
+    ]);
+  });
+
+  it("显式点名的隐藏文件也能作为搜索起点", async () => {
+    const absolute = join(root, ".hidden");
+    await expect(listFilesForSearch(absolute, root)).resolves.toEqual([
+      ".hidden",
+    ]);
+  });
+
+  it("不存在的路径照常抛 ENOENT（不吞成空列表）", async () => {
+    await expect(
+      listFilesForSearch(join(root, "missing.txt"), root),
+    ).rejects.toThrow(/ENOENT/);
   });
 });

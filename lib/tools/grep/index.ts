@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
 import { resolveInsideWorkspace, stringArg } from "../path-utils";
-import { listFiles, truncate } from "../shared";
+import { listFilesForSearch, truncate } from "../shared";
 import { text } from "../../message";
 
 export function createGrepTool(
@@ -29,7 +29,7 @@ export function createGrepTool(
         path: {
           type: "string",
           description:
-            "搜索起点目录：工作空间内用相对路径，默认 '.'；需要工作空间外时用绝对路径（会走一次人工确认）。",
+            "搜索起点：目录（递归）或单个文件。工作空间内用相对路径，默认 '.'；需要工作空间外时用绝对路径（会走一次人工确认）。",
         },
         maxResults: {
           type: "number",
@@ -59,7 +59,7 @@ export function createGrepTool(
           ? Math.max(1, Math.floor(args.maxResults))
           : 50;
 
-      const files = await listFiles(rootDir, workspaceRoot);
+      const files = await listFilesForSearch(rootDir, workspaceRoot);
       const matches: string[] = [];
       for (const rel of files) {
         if (matches.length >= maxResults) break;

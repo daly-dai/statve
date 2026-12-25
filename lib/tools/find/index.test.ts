@@ -56,4 +56,33 @@ describe("find", () => {
       tool.execute({ pattern: "*.md", path: "../x" }),
     ).rejects.toThrow(/路径越界/);
   });
+
+  it("path 传单个文件：命中时只返回这个文件", async () => {
+    const result = await tool.execute({
+      pattern: "b.md",
+      path: join("notes", "b.md"),
+    });
+    expect(result.details).toMatchObject({
+      hits: [join("notes", "b.md")],
+    });
+  });
+
+  it("path 传单个文件但不匹配文件名 → 无匹配", async () => {
+    const result = await tool.execute({ pattern: "*.md", path: "a.txt" });
+    expect(result.details).toMatchObject({ hits: [] });
+    if (result.content[0].type === "text") {
+      expect(result.content[0].text).toBe("(无匹配)");
+    }
+  });
+
+  it("显式点名的隐藏文件也能找", async () => {
+    const result = await tool.execute({ pattern: ".hidden", path: ".hidden" });
+    expect(result.details).toMatchObject({ hits: [".hidden"] });
+  });
+
+  it("path 不存在仍抛错（不吞成 (无匹配)）", async () => {
+    await expect(
+      tool.execute({ pattern: "*", path: "missing.txt" }),
+    ).rejects.toThrow(/ENOENT/);
+  });
 });

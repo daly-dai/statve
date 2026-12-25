@@ -2,9 +2,8 @@
 // 工具共享纯函数与常量（lib/tools/ 内部）
 // ============================================================
 
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-import { stat } from "node:fs/promises";
 
 /**
  * 「外部内容不可信」声明——**web_fetch / web_search 两个工具共用同一句**。
@@ -40,6 +39,23 @@ export async function listFiles(
     }
   }
   return results.sort();
+}
+
+/**
+ * grep / find 的搜索起点：目录（递归列文件）或单个文件。
+ *
+ * 为什么要单独一个入口：`path` 写的是「搜索起点」，模型自然会把一个文件路径
+ * 塞进来（pi / DSH 也都接受文件）。直接拿 `listFiles` 会撞 `ENOTDIR`。
+ * 显式点名的文件不套「遍历目录时跳过隐藏项」的规则 —— 用户都点到它了。
+ * 不存在时让 `stat` 的 ENOENT 照常抛，不能吞成「无匹配」。
+ */
+export async function listFilesForSearch(
+  searchPath: string,
+  workspaceRoot: string,
+): Promise<string[]> {
+  const info = await stat(searchPath);
+  if (info.isFile()) return [relative(workspaceRoot, searchPath)];
+  return listFiles(searchPath, workspaceRoot);
 }
 
 export function truncate(input: string, max: number): string {
