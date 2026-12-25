@@ -21,6 +21,7 @@ export type { SessionLocation, SessionSummary } from "./manager";
 export {
   clearSessionReadCache,
   hasAnyMessage,
+  readLatestApprovalState,
   readHistoryPage,
   readSessionReadouts,
   readSessionHeader,
@@ -30,6 +31,7 @@ export {
 export type {
   HistoryPage,
   HistoryPageOptions,
+  LatestApprovalState,
   SessionFileSummary,
   SessionReadouts,
 } from "./read";

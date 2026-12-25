@@ -50,6 +50,7 @@ export {
   JsonlSessionStore,
   SessionManager,
   isValidSessionId,
+  readLatestApprovalState,
   sessionManager,
   summarizeEntries,
   readHistoryPage,
@@ -61,6 +62,7 @@ export {
 export type {
   HistoryPage,
   HistoryPageOptions,
+  LatestApprovalState,
   SessionFileSummary,
   SessionLocation,
   SessionReadouts,

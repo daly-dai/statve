@@ -5,8 +5,8 @@
 // CodeWhale Shift+Tab）——模式不能靠改 env 重启。
 //
 // 模式属于会话，且**落盘**在会话主日志的 settings 快照里（和模型、思考档位一起）：
-//   GET  ?sessionId=            → 该会话当前模式（没设过 → config 默认）
-//   POST { sessionId, mode }    → 只改该会话；运行中不能切换（409 session_busy）
+//   GET  ?sessionId=            → 该会话当前模式 + 本次会话允许的工具名单
+//   POST { sessionId, mode }    → 只改该会话；运行中也允许（C147）
 //   mode: "suggest" | "bypass" | "never" | "full"
 // 旧实现存在 globalThis.__approvalModes 里（刷新 / 重启会丢），C116 已删除。
 // ============================================================
@@ -15,12 +15,12 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, sessionManager } from "@/lib";
 import {
+  parseAllowedTools,
   parseStoredApprovalMode,
   resolveApprovalMode,
 } from "@/lib/approval-mode";
 import { resolveSessionModel } from "@/lib/models/runtime";
 import { createSessionStore } from "../_pipeline/context";
-import { runHub } from "../_lib/run-hub";
 
 export const runtime = "nodejs";
 
@@ -45,8 +45,10 @@ export async function GET(req: NextRequest) {
     );
   }
   const store = await createSessionStore(sessionId);
+  const settings = store.getLatestSettings();
   return NextResponse.json({
-    mode: resolveApprovalMode(store.getLatestSettings()),
+    mode: resolveApprovalMode(settings),
+    allowedTools: parseAllowedTools(settings?.allowedTools),
   });
 }
 
@@ -66,16 +68,8 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
-  // 与模型 / 思考路由同款顺序：运行中先拒（409），再查会话存在（404）。
-  if (runHub.hasActive(sessionId)) {
-    return NextResponse.json(
-      {
-        error: "该会话正在运行，运行中不能切换权限模式",
-        code: "session_busy",
-      },
-      { status: 409 },
-    );
-  }
+  // C147：权限模式可以在 run 进行中切换（下一次工具调用前会现读 settings）；
+  // 模型 / 思考档位仍然保留运行中的 busy 锁。
   if (!(await sessionManager.locate(sessionId))) {
     return NextResponse.json(
       { error: `会话不存在：${sessionId}` },
@@ -90,7 +84,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
     await store.updateSettings({ model: resolved.ref, approval: mode });
-    return NextResponse.json({ ok: true, mode });
+    return NextResponse.json({
+      ok: true,
+      mode,
+      // C146：切模式时把没被冲掉的「本次会话允许」名单一并回给客户端
+      allowedTools: parseAllowedTools(store.getLatestSettings()?.allowedTools),
+    });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : String(error) },

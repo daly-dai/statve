@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
 import { resolveInsideWorkspace, stringArg } from "../path-utils";
-import { escapeRegExp, listFiles } from "../shared";
+import { escapeRegExp, listFilesForSearch } from "../shared";
 import { text } from "../../message";
 
 export function createFindTool(
@@ -28,7 +28,7 @@ export function createFindTool(
         path: {
           type: "string",
           description:
-            "搜索起点目录：工作空间内用相对路径，默认 '.'；需要工作空间外时用绝对路径（会走一次人工确认）。",
+            "搜索起点：目录（递归）或单个文件。工作空间内用相对路径，默认 '.'；需要工作空间外时用绝对路径（会走一次人工确认）。",
         },
       },
       required: ["pattern"],
@@ -45,7 +45,7 @@ export function createFindTool(
       const regex = new RegExp(
         `^${pattern.split("*").map(escapeRegExp).join(".*")}$`,
       );
-      const files = await listFiles(rootDir, workspaceRoot);
+      const files = await listFilesForSearch(rootDir, workspaceRoot);
       const hits = files.filter(
         (rel) => !rel.endsWith("/") && regex.test(basename(rel)),
       );

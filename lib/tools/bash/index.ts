@@ -9,8 +9,26 @@
 
 import type { RegisteredTool } from "../types";
 import { BashRunner } from "./bash-runner";
+import type { BashTermination } from "./bash-runner";
 import { text } from "../../message";
 import { readPwshErrors, stripPwshClixml } from "../../process-output";
+import { config } from "../../config";
+
+/** 单条命令能要的最长时限；再大就按这个截（不是静默超限） */
+export const BASH_MAX_TIMEOUT_MS = 10 * 60_000;
+
+/** timeoutMs 的校验：缺省用默认值；非法输入直接报错；超过上限按上限算 */
+export function normalizeBashTimeout(value: unknown): number {
+  if (value === undefined) return config.bash.timeoutMs;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error("bash: timeoutMs 必须是正数（单位毫秒）");
+  }
+  const floored = Math.floor(value);
+  if (floored <= 0) {
+    throw new Error("bash: timeoutMs 必须是正数（单位毫秒）");
+  }
+  return Math.min(floored, BASH_MAX_TIMEOUT_MS);
+}
 
 /**
  * 把子进程的原始输出整理成**给模型看**的正文（C36 T2，纯函数）。
@@ -43,7 +61,9 @@ export function cleanBashOutput(
 export type BashStatusInput = {
   /** 退出码；被终止时为 null */
   exitCode: number | null;
-  cancelled: boolean;
+  termination?: BashTermination;
+  /** 这次命令用的时限（超时文案里的秒数由它算） */
+  timeoutMs: number;
   /** 从 stderr 解出来的 pwsh 报错条数（0 = 没有） */
   pwshErrorCount: number;
 };
@@ -65,10 +85,14 @@ export type BashStatusInput = {
  */
 export function bashStatusNote({
   exitCode,
-  cancelled,
+  termination,
+  timeoutMs,
   pwshErrorCount,
 }: BashStatusInput): string {
-  if (cancelled) return "\n[命令被终止：超时或用户取消]";
+  if (termination === "timeout") {
+    return `\n[命令超时：运行超过 ${timeoutMs / 1000} 秒被终止]`;
+  }
+  if (termination === "cancelled") return "\n[命令被用户取消]";
   if (exitCode !== 0) return `\n[命令退出码：${exitCode}]`;
   if (pwshErrorCount > 0) {
     return `\n[退出码为 0，但 stderr 有 ${pwshErrorCount} 条报错]`;
@@ -130,6 +154,9 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
       //    且不说怎么接着读，模型于是绕道用本工具（每次弹一次审批框：真机一个会话 6 次）。
       //    住这里是因为**它回答的是「用哪个工具」**，不是 `read_file` 的形状（C34 的判据）。
       "读文件用 `read_file`，不要用 `Get-Content` / `type` / `Select-String` 去读：它支持 `offset` / `limit` 按行区间分段读，**而且不弹审批**（本工具每调用一次都要人点批准）。用 `Get-Content` 读文件 = 白多一次审批。",
+      // ⑤ 默认时限不变，但**知道会久的命令可以一开始就要更长的时限**（C145）：
+      //    只说参数存在；是否重试、要不要传由模型自己判断，不写「超时后调大再试」。
+      `预计会跑得久的命令，可以在调用时直接传 \`timeoutMs\`（单位毫秒，最多 ${BASH_MAX_TIMEOUT_MS}）要更长的时限；不传就用默认值。`,
     ],
     parameters: {
       type: "object",
@@ -137,6 +164,10 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
         command: {
           type: "string",
           description: "要执行的命令。",
+        },
+        timeoutMs: {
+          type: "number",
+          description: `单条命令最多运行多久（毫秒），默认 ${config.bash.timeoutMs}，最多 ${BASH_MAX_TIMEOUT_MS}。`,
         },
       },
       required: ["command"],
@@ -150,9 +181,11 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
       if (!command) {
         throw new Error("bash: command 不能为空。");
       }
+      const timeoutMs = normalizeBashTimeout(args.timeoutMs);
 
       const result = await runner.run(command, {
         cwd: workspaceRoot,
+        timeoutMs,
         signal: options?.signal,
         onChunk: options?.onChunk,
       });
@@ -163,7 +196,8 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
       // 尾部标记：退出码 + "其实有报错"这条判据（T3）
       const statusNote = bashStatusNote({
         exitCode: result.exitCode,
-        cancelled: result.cancelled,
+        termination: result.termination,
+        timeoutMs,
         pwshErrorCount: view.pwshErrorCount,
       });
 
@@ -180,7 +214,7 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
         ],
         details: {
           exitCode: result.exitCode,
-          cancelled: result.cancelled,
+          ...(result.termination ? { termination: result.termination } : {}),
           truncated: result.truncated,
         },
       };

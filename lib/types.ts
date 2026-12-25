@@ -289,6 +289,8 @@ export type SessionSettings = {
   reasoning?: string;
   /** 审批（现在界面叫「权限」）模式；旧 settings 行没有这个字段 → 回退默认。 */
   approval?: ApprovalMode;
+  /** 本次会话已允许的工具名（C146）：suggest 下这些工具不再逐次问。 */
+  allowedTools?: string[];
 };
 
 export type SessionEntry =
@@ -339,6 +341,8 @@ export type SessionEntry =
       reasoning?: string;
       /** 省略 = 旧 settings 行 / 没设过审批模式 → 读的时候回退 config 默认 */
       approval?: ApprovalMode;
+      /** 省略 = 空名单；非空时是「本次会话允许」过的工具名（C146） */
+      allowedTools?: string[];
     }
   | {
       /** 旧格式 · 只读兼容：新写入一律走 settings，不得再追加这种条目 */

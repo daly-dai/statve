@@ -17,6 +17,8 @@ import type { EscapeDanger } from "../index";
 
 export type PendingApprovalParams = {
   call: ToolCallContent;
+  /** 这次确认所属的会话（「本次会话允许」写入它的 settings） */
+  sessionId: string;
   send: (frame: StreamFrame) => void;
   /** 越界提示（普通写操作没有） */
   danger?: EscapeDanger;
@@ -32,7 +34,7 @@ export type PendingApprovalParams = {
 export function askUserApproval(
   params: PendingApprovalParams,
 ): Promise<ApprovalOutcome> {
-  const { call, send, danger, grant, signal } = params;
+  const { call, sessionId, send, danger, grant, signal } = params;
   const timeoutMs = params.timeoutMs ?? config.approval.timeoutMs;
 
   return new Promise((resolve) => {
@@ -60,6 +62,9 @@ export function askUserApproval(
 
     toolApprovals.set(call.id, {
       toolName: call.name,
+      sessionId,
+      // danger 卡不提供「本次会话允许」；服务端据此拒绝伪造的 allowForSession
+      allowForSession: danger === undefined,
       // approve 路由在"允许"时调它 —— 这是凭据跨越两个 HTTP 请求的唯一通路
       ...(grant ? { grant } : {}),
       resolve: finish,

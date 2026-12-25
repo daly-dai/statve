@@ -70,6 +70,9 @@ type ComposerProps = {
   approval: {
     mode: ApprovalMode;
     onChange: (mode: ApprovalMode) => void;
+    /** 「本次会话允许」过的工具名（C146）；每个名字是一颗可撤销 chip */
+    allowedTools: string[];
+    onRevoke: (tool: string) => void;
     error?: string;
   };
   /** 本次 run 的运行态：发送按钮「变身」成停止键要它 */
@@ -214,8 +217,28 @@ export function Composer({
             <ApprovalModeMenu
               mode={approval.mode}
               onChange={approval.onChange}
-              disabled={run.loading}
             />
+            {approval.allowedTools.length > 0 && (
+              <div className={styles.allowedChips}>
+                {approval.allowedTools.map((tool) => (
+                  <button
+                    key={tool}
+                    type="button"
+                    className={styles.allowedChip}
+                    onClick={() => approval.onRevoke(tool)}
+                    title={`撤销：本次会话不再允许 ${tool}`}
+                    aria-label={`撤销本次会话对 ${tool} 的允许`}
+                  >
+                    <span className={styles.allowedChipTool}>{tool}</span>
+                    <span aria-hidden="true">·</span>
+                    本次会话已允许
+                    <span className={styles.allowedChipX} aria-hidden="true">
+                      ×
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div className={styles.consoleActionsRight}>
               {modelPicker}
               <SubmitButton run={run} input={input} />

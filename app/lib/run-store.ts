@@ -145,7 +145,7 @@ export type RunStore = {
   /** 回传挂起工具确认的决定（审批卡属于桶——切走再切回，卡还在） */
   approve: (
     sessionId: string,
-    decision: { allow: boolean; session?: boolean; persist?: boolean },
+    decision: { allow: boolean; allowForSession?: boolean },
   ) => Promise<void>;
   /** 回传挂起模型提问的回答（A4，空数组 = 全部跳过） */
   answerAsk: (sessionId: string, answers: string[]) => Promise<void>;

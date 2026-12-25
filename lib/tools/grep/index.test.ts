@@ -55,4 +55,41 @@ describe("grep", () => {
     const content = (result.content[0] as { text: string }).text;
     expect(content).toContain(`${join("notes", "b.md")}:1:`);
   });
+
+  it("path 传单个文件：只搜这个文件，返回 相对路径:行号:内容", async () => {
+    const result = await tool.execute({
+      pattern: "content",
+      path: join("notes", "b.md"),
+    });
+    const content = (result.content[0] as { text: string }).text;
+    expect(content).toBe(`${join("notes", "b.md")}:2: content line`);
+    expect(content).not.toContain("deep.txt");
+    expect(content).not.toContain("a.txt");
+  });
+
+  it("path 传单个文件且没有匹配 → (无匹配)", async () => {
+    const result = await tool.execute({
+      pattern: "zzz-not-exist",
+      path: "a.txt",
+    });
+    expect(result.details).toMatchObject({ count: 0, truncated: false });
+    expect(result.content[0].type).toBe("text");
+    if (result.content[0].type === "text") {
+      expect(result.content[0].text).toBe("(无匹配)");
+    }
+  });
+
+  it("显式点名的隐藏文件也能搜", async () => {
+    const result = await tool.execute({ pattern: "hidden", path: ".hidden" });
+    expect(result.content[0].type).toBe("text");
+    if (result.content[0].type === "text") {
+      expect(result.content[0].text).toContain(".hidden:1:");
+    }
+  });
+
+  it("path 不存在仍抛错（不吞成 (无匹配)）", async () => {
+    await expect(
+      tool.execute({ pattern: "content", path: "missing.txt" }),
+    ).rejects.toThrow(/ENOENT/);
+  });
 });

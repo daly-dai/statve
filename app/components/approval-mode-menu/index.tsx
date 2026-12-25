@@ -10,7 +10,8 @@
 // （文案 / 行为与 DSH 当前会话版一致，见 doc/plan/c120-full-permission.md 2.8）；
 // 勾选「我已了解风险，并愿意继续」之前不能点「启用完全权限」。取消 / 关闭不改模式。
 //
-// 运行中禁止切换（C116：POST 返回 409 session_busy）—— Composer 传 disabled。
+// C147 起运行中也能切换：不再有 disabled（POST 不因 run.loading / hasActive 拒绝），
+// 下一次工具调用前会现读会话文件里的最新设置。
 // ============================================================
 
 import { useRef, useState } from "react";
@@ -25,15 +26,9 @@ import styles from "./approval-mode-menu.module.css";
 type ApprovalModeMenuProps = {
   mode: ApprovalMode;
   onChange: (mode: ApprovalMode) => void;
-  /** 运行中 / 输入台不可用（C116：运行中不能切换权限模式） */
-  disabled?: boolean;
 };
 
-export function ApprovalModeMenu({
-  mode,
-  onChange,
-  disabled = false,
-}: ApprovalModeMenuProps) {
+export function ApprovalModeMenu({ mode, onChange }: ApprovalModeMenuProps) {
   const [confirming, setConfirming] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const ackRef = useRef<HTMLInputElement>(null);
@@ -42,7 +37,7 @@ export function ApprovalModeMenu({
     APPROVAL_MODES.find((item) => item.value === mode) ?? APPROVAL_MODES[0];
 
   function choose(next: ApprovalMode): void {
-    if (disabled || next === mode) return;
+    if (next === mode) return;
     if (next === "full") {
       // 必须经过风险确认框；在确认之前绝不改模式。
       setAcknowledged(false);
@@ -75,7 +70,6 @@ export function ApprovalModeMenu({
         selection="single"
         triggerClassName={styles.trigger}
         panelClassName={styles.panel}
-        disabled={disabled}
         items={APPROVAL_MODES.map((item) => ({
           label: item.label,
           description: item.description,

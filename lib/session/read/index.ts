@@ -14,6 +14,12 @@ import { messageText } from "../../message";
 import type { SessionEntry } from "../../types";
 import { fileVersionOf } from "./page";
 import { clearReadoutsCache, forgetReadoutsCache } from "./readouts";
+import { linesBackward } from "./backward";
+import {
+  parseAllowedTools,
+  resolveApprovalMode,
+  type ApprovalMode,
+} from "../../approval-mode";
 
 export {
   DEFAULT_PAGE_LIMIT,
@@ -37,6 +43,12 @@ const PREVIEW_MAX_CHARS = 60;
 
 export type SessionHeader = Extract<SessionEntry, { type: "session" }>;
 
+/** 一次实时审批读数：模式 + 本次会话已允许的工具名（C146/C147，都不是 run 快照） */
+export type LatestApprovalState = {
+  mode: ApprovalMode;
+  allowedTools: string[];
+};
+
 export type SessionFileSummary = {
   id: string;
   cwd: string;
@@ -44,6 +56,38 @@ export type SessionFileSummary = {
   preview?: string;
   updatedAt: number;
 };
+
+/**
+ * 从会话文件尾倒着找**第一条 settings**，拿当前审批模式与 allowedTools。
+ *
+ * 为什么要从文件读、而不是运行中那个 store：store 的 entries 是它创建时的快照，
+ * 别的请求刚 append 的 settings（C147 切模式 / C146 点「本次会话允许」）它看不见。
+ * 没有 settings / 读失败 → undefined，调用方回退到 run 开始时的快照。
+ * 不加缓存：这里要的就是「下一次工具调用立刻看到」。
+ */
+export async function readLatestApprovalState(
+  logPath: string,
+): Promise<LatestApprovalState | undefined> {
+  try {
+    const file = await stat(logPath);
+    for await (const raw of linesBackward(logPath, file.size)) {
+      let entry: SessionEntry;
+      try {
+        entry = JSON.parse(raw.text) as SessionEntry;
+      } catch {
+        continue; // 尾部并发写入可能是半行，等下一次读
+      }
+      if (entry.type !== "settings") continue;
+      return {
+        mode: resolveApprovalMode({ approval: entry.approval }),
+        allowedTools: parseAllowedTools(entry.allowedTools),
+      };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 type CachedSummary = {
   version: string;

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  addAllowedTool,
   defaultApprovalMode,
+  parseAllowedTools,
   parseStoredApprovalMode,
+  removeAllowedTool,
   resolveApprovalMode,
 } from ".";
 
@@ -45,5 +48,34 @@ describe("审批模式纯解析（C116：session settings 是唯一来源）", (
     expect(resolveApprovalMode({ approval: "bogus" as never })).toBe(
       defaultApprovalMode(),
     );
+  });
+});
+
+describe("本次会话允许的工具名单（C146）", () => {
+  it("parseAllowedTools：非数组 → []；只留非空字符串、trim、去重、保序", () => {
+    for (const value of [undefined, null, "bash", 1, {}]) {
+      expect(parseAllowedTools(value)).toEqual([]);
+    }
+    expect(
+      parseAllowedTools(["bash", "", "  ", 1, " bash ", "write_file", "bash"]),
+    ).toEqual(["bash", "write_file"]);
+  });
+
+  it("addAllowedTool：追加、幂等、不改原数组；非法名不改变名单", () => {
+    const original = ["bash"];
+    expect(addAllowedTool(original, "write_file")).toEqual([
+      "bash",
+      "write_file",
+    ]);
+    expect(addAllowedTool(original, " bash ")).toEqual(["bash"]);
+    expect(addAllowedTool(original, "")).toEqual(["bash"]);
+    expect(original).toEqual(["bash"]);
+  });
+
+  it("removeAllowedTool：只删目标、不改原数组", () => {
+    const original = ["bash", "write_file"];
+    expect(removeAllowedTool(original, "bash")).toEqual(["write_file"]);
+    expect(removeAllowedTool(original, "not-in-list")).toEqual(original);
+    expect(original).toEqual(["bash", "write_file"]);
   });
 });

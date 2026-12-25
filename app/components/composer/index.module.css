@@ -193,6 +193,54 @@
   gap: 8px;
 }
 
+/* C146：输入台上常驻的「本次会话允许」撤销 chip。范围比「这一次」大，
+   沿用审批卡 A 的信号琥珀色；点整颗即撤销。 */
+.allowedChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.allowedChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgba(176, 116, 27, 0.32);
+  border-radius: 999px;
+  background: rgba(176, 116, 27, 0.06);
+  color: var(--ink-mid);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s;
+}
+
+.allowedChip:hover {
+  border-color: var(--pen-signal);
+  background: rgba(176, 116, 27, 0.12);
+  color: var(--ink);
+}
+
+.allowedChipTool {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.allowedChipX {
+  color: var(--ink-mid);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
 /* ---- 输入台底部的状态条（C25 按已确认原型）----
    会话级统计 + 上下文占用圆环放同一行、整体居中；圆环不再挤在工具栏里。 */
 .statusBar {

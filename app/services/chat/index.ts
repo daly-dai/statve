@@ -24,6 +24,7 @@ import type {
   ApprovalMode,
   ApprovalModeInfo,
   ApprovalModeResult,
+  AllowedToolsResult,
   StopRunParams,
   StopRunResult,
   ClearHistoryResult,
@@ -109,6 +110,17 @@ export function clearHistory(sessionId: string): Promise<ClearHistoryResult> {
 /** POST /api/chat/approve —— 回传工具确认的用户决定 */
 export function approveTool(params: ApproveParams): Promise<ApproveResult> {
   return api("/api/chat/approve", { method: "POST", body: params });
+}
+
+/** DELETE /api/chat/allowed-tools —— 撤销「本次会话允许」的一个工具（C146 chip 的 ×） */
+export function revokeAllowedTool(
+  sessionId: string,
+  tool: string,
+): Promise<AllowedToolsResult> {
+  const query = new URLSearchParams({ sessionId, tool });
+  return api(`/api/chat/allowed-tools?${query.toString()}`, {
+    method: "DELETE",
+  });
 }
 
 /** GET /api/chat/approval-mode?sessionId= —— 该会话的审批模式 */

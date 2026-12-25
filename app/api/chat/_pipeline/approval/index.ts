@@ -5,14 +5,11 @@
 //   - decideToolCall(call, ctx) → ToolDecision：纯决策（同输入必同输出）
 //   - 副作用（推确认帧、写轨迹事件）留在 route 壳 / approve 接口
 //
-// ⭐ 2026-11-17 砍掉了"审批记忆"（本会话允许 / 一直允许）。理由（抄 DSH 的
-// `interaction/user-approval`）：
-//   - DSH 的审批结果只有**一次性**（`allowed-once`），"别再问我了"不是弹框里
-//     的选项，而是**策略设置**（`approval/policy = ask | never` + 沙箱模式）。
-//   - 按工具名记住"允许"是很粗糙的信任：点一次 `write_file` 的「本会话允许」，
-//     之后**任何**路径的写都不再问 —— 而人当时看的是那一个路径。
-//   - 所以这里只保留一条：**每一次都要问**。想整轮不被打断，用页面上的审批模式
-//     切到 YOLO（运行时状态，重启恢复 —— 不写盘、不留痕）。
+// 2026-11-17（C55）曾砍掉全部"审批记忆"；2026-12-25（C146）用户改拍恢复
+// **会话级**「本次会话允许」：`allowedTools` 存在会话 settings 里，每张普通确认卡
+// 的 A 只把那把工具的**名字**写进去。它仍然住在这个纯决策函数之外：
+// 名单由调用方每次现读传进来，本函数只判断「名字在不在名单里」。
+// `never` 仍优先 block；danger 越界和 secret 仍由更前面的分支处理。
 //
 // ⭐ 2026-12-01（C1）：当时加了「MCP 工具一律弹框」这一条 —— 不是偏好，是实证。
 //   当时 `TOOLS_NEEDING_CONFIRM` 是**写死的名字白名单**，而 MCP 工具的名字来自
@@ -38,12 +35,13 @@
 
 import { classifyEscape } from "@/lib/permission/tool-escape";
 import type { ApprovalMode } from "@/lib/approval-mode";
+import type { ApprovalOutcome } from "@/lib/permission/approval-outcome";
 import type { ToolAnnotations } from "@/lib/tools/types";
 import type { ToolCallContent } from "@/lib/types";
 import type { ToolDecision } from "@/lib/agent";
 
-/** 用户在弹框里的选择：允许这一次 / 拒绝 / 超时（超时按拒绝算） */
-export type { ApprovalOutcome } from "@/lib/permission/approval-outcome";
+/** 用户在弹框里的选择：允许这一次 / 本次会话允许 / 拒绝 / 超时（超时按拒绝算） */
+export type { ApprovalOutcome };
 
 /**
  * decideToolCall 的返回类型：ToolDecision 三选一（allow/block/rewrite）+ request。
@@ -72,6 +70,11 @@ export type ApprovalContext = {
    * 没声明 = 没说自己危险；注册表里没有的，执行时也一定会 `Tool not found`。
    */
   annotations?: ToolAnnotations;
+  /**
+   * 会话 settings 里的「本次会话已允许」工具名（C146）。调用方每次现读；
+   * 纯只读视图，测试可直接塞 Set。
+   */
+  allowedTools?: ReadonlySet<string>;
 };
 
 /**
@@ -143,11 +146,32 @@ export function decideToolCall(
       reason: "当前审批模式为 never：需人工确认的工具直接拒绝。",
     };
   }
+  // 本次会话允许（C146）：名单在 never 之后才生效，所以「禁止」仍能盖过它。
+  // 越界（danger）在这之前已经 return request；secret 更早 block；full/bypass 也已返回。
+  if (needsConfirm && ctx.allowedTools?.has(call.name)) {
+    return { action: "allow" };
+  }
 
-  // --- 人工确认（suggest 默认）：每一次都问，没有记忆 ---
+  // --- 人工确认（suggest 默认）：不在本次会话名单里的，每一次都问 ---
   if (needsConfirm) return { action: "request" };
 
   return applyDefaultArguments(call);
+}
+
+/**
+ * 用户点了审批卡里的哪一档 → 给 approve 路由的结果（C146）。
+ * 「本次会话允许」只有在服务端允许这张卡这么做（danger 卡为 false）时才成立；
+ * 客户端伪造 allowForSession 也不会越过这道门。
+ */
+export function approvalOutcomeOf(input: {
+  allow: boolean;
+  allowForSession: boolean;
+  canAllowForSession: boolean;
+}): Exclude<ApprovalOutcome, "timeout"> {
+  if (!input.allow) return "denied";
+  return input.allowForSession && input.canAllowForSession
+    ? "approved-for-session"
+    : "approved";
 }
 
 /**

@@ -22,6 +22,7 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
 
     const promise = askUserApproval({
       call,
+      sessionId: "s1",
       send: (frame) => frames.push(frame),
       grant: () => {
         grantCount++;
@@ -39,6 +40,8 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
     ]);
     expect(toolApprovals.has("pending-normal")).toBe(true);
     expect(toolApprovals.get("pending-normal")?.toolName).toBe("write_file");
+    expect(toolApprovals.get("pending-normal")?.sessionId).toBe("s1");
+    expect(toolApprovals.get("pending-normal")?.allowForSession).toBe(true);
 
     toolApprovals.get("pending-normal")?.grant?.();
     toolApprovals.get("pending-normal")?.resolve("approved");
@@ -53,6 +56,7 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
     const call = makeCall("pending-timeout");
     const promise = askUserApproval({
       call,
+      sessionId: "s1",
       send: () => undefined,
       timeoutMs: 100,
     });
@@ -73,6 +77,7 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
 
     const promise = askUserApproval({
       call,
+      sessionId: "s1",
       send,
       signal: controller.signal,
       timeoutMs: 100,
@@ -101,6 +106,7 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
 
     const outcome = await askUserApproval({
       call: makeCall("pending-already-aborted"),
+      sessionId: "s1",
       send,
       signal: controller.signal,
       timeoutMs: 100,
@@ -110,5 +116,21 @@ describe("askUserApproval —— 挂起、超时、用户决定与取消", () =>
     expect(send).not.toHaveBeenCalled();
     expect(toolApprovals.has("pending-already-aborted")).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("danger 卡：allowForSession 为 false（越界只能按一次）", async () => {
+    vi.useFakeTimers();
+    const promise = askUserApproval({
+      call: makeCall("pending-danger"),
+      sessionId: "s1",
+      send: () => undefined,
+      danger: { kind: "outside-workspace", targets: ["C:\\outside.txt"] },
+      timeoutMs: 100,
+    });
+    const pending = toolApprovals.get("pending-danger");
+    expect(pending?.allowForSession).toBe(false);
+    expect(pending?.sessionId).toBe("s1");
+    pending?.resolve("denied");
+    await expect(promise).resolves.toBe("denied");
   });
 });

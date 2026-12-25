@@ -17,12 +17,14 @@ import {
   config,
   generateRunId,
   isValidSessionId,
+  readLatestApprovalState,
   resolveApprovalMode,
   sessionManager,
   startFirstTurnTitle,
   settleFirstTurnTitle,
   TITLE_SETTLE_MS,
 } from "@/lib";
+import { parseAllowedTools } from "@/lib/approval-mode";
 import type {
   AgentMessage,
   ApprovalMode,
@@ -203,8 +205,11 @@ async function executeChatRun(params: {
     });
     recorder = context.recorder;
     const { store, toolContext } = context;
-    // C116：一次 run 一份审批模式快照（运行中禁止切换设置——新请求才会读上新值）。
-    const approvalMode = resolveApprovalMode(store.getLatestSettings());
+    // 初始快照只用于「文件里还没有 settings」时的回退；每次工具调用前会再读文件尾
+    // （C147：运行中也能切模式；C146：「本次会话允许」写入后立刻生效）。
+    const startSettings = store.getLatestSettings();
+    const initialApprovalMode = resolveApprovalMode(startSettings);
+    const initialAllowedTools = parseAllowedTools(startSettings?.allowedTools);
 
     // 水位线 = 本轮开始前的显示历史条数（含最新压缩的投影），在用户消息落盘前取
     runHub.setBaseMessageCount(runId, store.buildContext().length);
@@ -248,7 +253,10 @@ async function executeChatRun(params: {
       beforeToolCall: (request) =>
         handleToolApproval({
           ...request,
-          approvalMode,
+          initialApprovalMode,
+          initialAllowedTools,
+          sessionId,
+          logPath: location.logPath,
           send: publish,
           toolContext,
         }),
@@ -356,8 +364,14 @@ export async function DELETE(req: NextRequest) {
 // 可用 APPROVAL_TIMEOUT_MS 覆盖）。
 
 async function handleToolApproval(params: {
-  /** 这次 run 开工时从会话 settings 读到的权限模式（C116） */
-  approvalMode: ApprovalMode;
+  /** run 开工时的权限模式；文件里没有 settings / 读失败时回退到它 */
+  initialApprovalMode: ApprovalMode;
+  /** run 开工时的「本次会话允许」名单；只作同样情况下的回退 */
+  initialAllowedTools: readonly string[];
+  /** 审批挂起项 / 「本次会话允许」要写进的会话 */
+  sessionId: string;
+  /** 会话主日志：每次调用从它尾部现读最新 approval + allowedTools */
+  logPath: string;
   call: ToolCallContent;
   send: (frame: StreamFrame) => void;
   toolContext: ToolContext;
@@ -369,20 +383,36 @@ async function handleToolApproval(params: {
    */
   annotations?: ToolAnnotations;
 }): Promise<ToolDecision> {
-  const { approvalMode, call, send, toolContext, signal, annotations } = params;
+  const {
+    initialApprovalMode,
+    initialAllowedTools,
+    sessionId,
+    logPath,
+    call,
+    send,
+    toolContext,
+    signal,
+    annotations,
+  } = params;
+  // C147 / C146：运行中也能切模式、点「本次会话允许」。run 开始时的 store 是旧快照，
+  // 不能拿它读当前设置——从文件尾现读（没 settings / 读失败才回退初始值）。
+  const latest = await readLatestApprovalState(logPath);
+  const approvalMode = latest?.mode ?? initialApprovalMode;
+  const allowedTools = new Set(latest?.allowedTools ?? initialAllowedTools);
   // C120：完全权限时把执行期围栏也解开（同一个 beforeToolCall 对所有顶层 / 嵌套调用都先跑）。
   toolContext.permits?.setUnrestricted(approvalMode === "full");
   const decision = decideToolCall(call, {
     // 越界判定基准 = 这个会话的工作空间（值来自会话头，不是全局配置）
     workspaceRoot: toolContext.workspaceRoot,
-    // 一次 run 一份快照（运行中禁止切换设置：新请求才会读上新值）
     getApprovalMode: () => approvalMode,
+    allowedTools,
     annotations,
   });
   if (decision.action !== "request") return decision;
 
   const outcome = await askUserApproval({
     call,
+    sessionId,
     send,
     danger: decision.danger,
     ...(signal ? { signal } : {}),
@@ -392,6 +422,12 @@ async function handleToolApproval(params: {
 
   if (signal?.aborted) {
     return { action: "block", reason: "运行已取消，工具调用未执行。" };
+  }
+
+  // 本次会话允许（C146）：approve 路由已先把 call.name 写进会话 settings 才 resolve 这个结果。
+  // danger 卡本来就不提供会话级选项（allowForSession=false），这里再守一道。
+  if (outcome === "approved-for-session" && !decision.danger) {
+    return { action: "allow" };
   }
 
   if (outcome === "approved") {

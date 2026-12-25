@@ -768,6 +768,51 @@ describe("C25：会话 settings 快照与缺失 usage", () => {
     }
   });
 
+  it("C146：allowedTools 随 settings 快照保存，改其它设置不冲掉；[] 可清空", async () => {
+    const { store, filePath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        approval: "suggest",
+        allowedTools: ["bash", "bash", "  ", "write_file"],
+      });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        approval: "suggest",
+        allowedTools: ["bash", "write_file"],
+      });
+
+      // 改审批 / 改思考都不冲掉名单
+      await store.updateSettings({ approval: "bypass" });
+      await store.updateSettings({ reasoning: "high" });
+      expect(store.getLatestSettings()?.allowedTools).toEqual([
+        "bash",
+        "write_file",
+      ]);
+
+      // 重开 store（读盘）也还在
+      const opened = await JsonlSessionStore.open({
+        filePath,
+        cwd: ".",
+        sessionId: "test-session",
+      });
+      expect(opened.getLatestSettings()?.allowedTools).toEqual([
+        "bash",
+        "write_file",
+      ]);
+
+      // 传 [] 才是清空；不传是保持
+      await store.updateSettings({ allowedTools: [] });
+      expect(store.getLatestSettings()).toEqual({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+        reasoning: "high",
+        approval: "bypass",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
   it("成功回复但 usage 全 0 → tokensKnown=false；settings 条目不干扰统计", async () => {
     const { store, cleanup } = makeStore();
     try {

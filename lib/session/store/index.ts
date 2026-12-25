@@ -40,7 +40,7 @@ import type {
   SessionStats,
   TodoItem,
 } from "../../types";
-import type { ApprovalMode } from "../../approval-mode";
+import { parseAllowedTools, type ApprovalMode } from "../../approval-mode";
 import {
   createCompactionSummaryMessage,
   isTextContent,
@@ -57,6 +57,7 @@ export type SessionSettingsPatch = {
   model?: SessionModelRef;
   reasoning?: string | null;
   approval?: ApprovalMode;
+  allowedTools?: string[];
 };
 
 const LOAD_YIELD_EVERY_LINES = 200;
@@ -236,6 +237,9 @@ export class JsonlSessionStore {
         ? current?.reasoning
         : (patch.reasoning ?? undefined);
     const approval = patch.approval ?? current?.approval;
+    const allowedTools = parseAllowedTools(
+      patch.allowedTools ?? current?.allowedTools,
+    );
     const id = this.nextId();
     const entry: SettingsEntry = {
       type: "settings",
@@ -244,6 +248,7 @@ export class JsonlSessionStore {
       model: { ...model },
       ...(reasoning ? { reasoning } : {}),
       ...(approval ? { approval } : {}),
+      ...(allowedTools.length > 0 ? { allowedTools } : {}),
     };
     await this.appendEntry(entry);
   }
@@ -263,6 +268,9 @@ export class JsonlSessionStore {
           model: { ...entry.model },
           ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
           ...(entry.approval ? { approval: entry.approval } : {}),
+          ...(entry.allowedTools && entry.allowedTools.length > 0
+            ? { allowedTools: [...entry.allowedTools] }
+            : {}),
         };
       } else if (entry.type === "model") {
         current = {

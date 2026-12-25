@@ -91,6 +91,7 @@ export function Transcript({
               toolOutputs={live ? toolOutputs : undefined}
               durationLabel={durationLabel}
               liveElapsedMs={live ? liveElapsedMs : undefined}
+              partial={turn.partial === true && !live}
             />
             {turn.answer !== "" && (
               <div className={styles.answerMsg}>

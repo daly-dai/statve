@@ -42,16 +42,23 @@ export type ReadoutsResult = {
 
 /**
  * POST /api/chat/approve 参数：回传用户对挂起确认的决定。
- * ⭐ 2026-11-17 只剩"允许 / 拒绝"（C55 补记 14）：本会话允许 / 一直允许已删 ——
- * 审批不产生记忆，想整轮不被打断走 `<ApprovalModeMenu>`。
+ * C146：`allowForSession` 只在 A（本次会话允许）时为 true；服务端再核这张卡
+ * 是否允许会话级（danger 卡为 false）并写会话 settings。不再有 session/persist。
  */
 export type ApproveParams = {
   toolCallId: string;
   allow: boolean;
+  allowForSession?: boolean;
 };
 
 /** POST /api/chat/approve → 成功返回 */
-export type ApproveResult = { ok: true; allow: boolean };
+export type ApproveResult = {
+  ok: true;
+  allow: boolean;
+  allowedForSession?: boolean;
+  allowedTools?: string[];
+  error?: string;
+};
 
 /**
  * 审批模式（B1-②；界面叫「权限模式」）：suggest 建议 / bypass YOLO /
@@ -59,11 +66,18 @@ export type ApproveResult = { ok: true; allow: boolean };
  */
 export type ApprovalMode = "suggest" | "bypass" | "never" | "full";
 
-/** GET /api/chat/approval-mode?sessionId= → 该会话的审批模式 */
-export type ApprovalModeInfo = { mode: ApprovalMode };
+/** GET /api/chat/approval-mode?sessionId= → 该会话的审批模式 + 本次会话允许名单 */
+export type ApprovalModeInfo = { mode: ApprovalMode; allowedTools: string[] };
+
+/** DELETE /api/chat/allowed-tools?sessionId=&tool= → 撤销后的名单 */
+export type AllowedToolsResult = { allowedTools: string[] };
 
 /** POST /api/chat/approval-mode → 切换成功 */
-export type ApprovalModeResult = { ok: true; mode: ApprovalMode };
+export type ApprovalModeResult = {
+  ok: true;
+  mode: ApprovalMode;
+  allowedTools: string[];
+};
 
 /** POST /api/chat/stop 参数 */
 export type StopRunParams = { runId: string };

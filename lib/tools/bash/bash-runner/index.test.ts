@@ -11,7 +11,7 @@
 // ============================================================
 
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { bashProcessEnv, buildWindowsCommandLine } from ".";
+import { BashRunner, bashProcessEnv, buildWindowsCommandLine } from ".";
 
 const ORIGINAL_PWSH_PATH = process.env.PWSH_PATH;
 
@@ -115,4 +115,49 @@ describe("bashProcessEnv", () => {
     bashProcessEnv(base);
     expect(base).toEqual(before);
   });
+});
+
+// ============================================================
+// C145：真起子进程，验证「超时 / 用户取消 / 正常退出」三种结局
+// ============================================================
+// 为什么必须真跑一次：`terminate(reason)` 的接线（定时器 → timeout、AbortSignal →
+// cancelled、close 时不再被旧定时器改写）只有在真进程里才能被完整验到。上面那组
+// 单测只覆盖纯函数，替代不了这里。
+describe("BashRunner —— termination（真子进程）", () => {
+  // 用当前 Node 进程起一个睡 10 秒的子进程；时间给宽一点，避免慢机器上还没起
+  // 命令就超时（即便如此也仍然应当报 timeout，只是观察不到子进程输出）。
+  const sleepCommand = 'node -e "setTimeout(function () {}, 10000)"';
+  const normalExitCommand = 'node -e "process.exit(0)"';
+  const runner = new BashRunner();
+
+  it("到点 → termination: timeout、exitCode: null", async () => {
+    const result = await runner.run(sleepCommand, {
+      cwd: process.cwd(),
+      timeoutMs: 1_000,
+    });
+    expect(result.termination).toBe("timeout");
+    expect(result.exitCode).toBeNull();
+  }, 20_000);
+
+  it("AbortSignal 触发 → termination: cancelled（不是 timeout）", async () => {
+    const controller = new AbortController();
+    const pending = runner.run(sleepCommand, {
+      cwd: process.cwd(),
+      timeoutMs: 30_000,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 300);
+    const result = await pending;
+    expect(result.termination).toBe("cancelled");
+    expect(result.exitCode).toBeNull();
+  }, 20_000);
+
+  it("正常退出 → termination 不设（不再用 cancelled:false 表达）", async () => {
+    const result = await runner.run(normalExitCommand, {
+      cwd: process.cwd(),
+      timeoutMs: 30_000,
+    });
+    expect(result.termination).toBeUndefined();
+    expect(result.exitCode).toBe(0);
+  }, 20_000);
 });

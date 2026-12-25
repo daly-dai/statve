@@ -31,6 +31,9 @@ export type BashRunOptions = {
   maxOutputChars?: number;
 };
 
+/** 谁先叫停的：超时器还是用户的取消信号 */
+export type BashTermination = "timeout" | "cancelled";
+
 export type BashResult = {
   /** 截断后的合并输出（stdout + stderr） */
   output: string;
@@ -45,8 +48,8 @@ export type BashResult = {
   stderr: string;
   /** 退出码；被终止/取消时为 null */
   exitCode: number | null;
-  /** 是否被终止（超时或用户取消） */
-  cancelled: boolean;
+  /** 被终止的原因；正常退出时为 undefined */
+  termination?: BashTermination;
   /** 输出是否因超限被丢弃过最旧部分 */
   truncated: boolean;
 };
@@ -193,10 +196,10 @@ export class BashRunner {
       });
 
       // ---- 终止进程：Windows 杀进程树，Unix 两级（SIGTERM → 5 秒后 SIGKILL）----
-      let killed = false;
-      const killProcess = () => {
-        if (killed) return;
-        killed = true;
+      let termination: BashTermination | undefined;
+      const terminate = (reason: BashTermination) => {
+        if (termination !== undefined) return;
+        termination = reason;
 
         if (process.platform === "win32") {
           // Windows 坑：proc 是 cmd（再带 pwsh 子进程），proc.kill 只能杀
@@ -216,14 +219,16 @@ export class BashRunner {
       };
 
       const timer = setTimeout(
-        killProcess,
+        () => terminate("timeout"),
         options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       );
-      options.signal?.addEventListener("abort", killProcess, { once: true });
+      const onAbort = () => terminate("cancelled");
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      if (options.signal?.aborted) onAbort();
 
       proc.on("close", (code) => {
         clearTimeout(timer);
-        options.signal?.removeEventListener("abort", killProcess);
+        options.signal?.removeEventListener("abort", onAbort);
         // 流结束：吐出两个 decoder 里可能残留的半个字符（各自归各自那一份）
         const stdoutTail = sanitize(stdoutDecoder.flush());
         if (stdoutTail.length > 0) push(stdoutTail);
@@ -235,8 +240,8 @@ export class BashRunner {
         resolve({
           output: outputBuffer.text(),
           stderr: stderrBuffer.text(),
-          exitCode: killed ? null : code,
-          cancelled: killed,
+          exitCode: termination === undefined ? code : null,
+          ...(termination ? { termination } : {}),
           truncated: outputBuffer.truncated,
         });
       });
