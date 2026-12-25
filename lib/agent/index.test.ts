@@ -7,7 +7,7 @@
 //   - block → 不执行工具、伪造 isError 结果进 context（spy 布尔断言没执行）
 //   - rewrite → 用新参数执行，tool_permission 事件带 originalArgs/args 成对
 //   - 工具抛错 → isError toolResult 回给模型，循环不崩（agent.ts:119 catch 分支）
-//   - maxTurns 护栏 → 超限停止，产出 guardrail 消息
+//   - 无轮次上限 → 连续 40 轮 toolCall 后仍继续，直到模型给出最终答案
 //   - 模型返回 error → 受控收尾（不执行工具、agent_end 正常发出）
 //   - 默认 allow 不发 tool_permission；不改动调用方 messages；onEvent 双通道
 //
@@ -326,30 +326,62 @@ describe("runAgentLoop —— 容错与护栏", () => {
     ).toBe(true);
   });
 
-  it("maxTurns 护栏：每轮都 toolCall 时超限停止，产出 guardrail 消息", async () => {
-    // 每次 complete 都返回 toolCall（重复最后一条的序列即可，FakeModel 友好行为）
-    const model = new FakeModel([
-      assistantWithToolCall("tool-1", "echo", { value: "1" }),
-      assistantWithToolCall("tool-2", "echo", { value: "2" }),
-    ]);
+  it("没有轮次上限：连续 40 轮 toolCall 后仍继续，直到模型给出最终答案", async () => {
+    const model = new FakeModel((input) => {
+      const toolResultCount = input.messages.filter(
+        (message) => message.role === "toolResult",
+      ).length;
+      if (toolResultCount >= 40) {
+        return createAssistantMessage([text("最终答案")]);
+      }
+      return assistantWithToolCall(`tool-${toolResultCount + 1}`, "echo", {
+        value: String(toolResultCount + 1),
+      });
+    });
     const registry = new ToolRegistry();
     registerSpyTool(registry, "echo", makeEchoTool([]));
 
     const { newMessages, events } = await runAgentLoop({
       ...baseOptions({ model, registry }),
       tools: registry.definitions(),
-      maxTurns: 2,
     });
 
-    // 收尾消息：guardrail（stopReason=error + errorMessage 标记）
+    // 旧代码默认 36 轮就会被 guardrail 截断；现在跑满 41 轮（40 轮工具 + 1 轮最终答案）
+    expect(model.calls).toHaveLength(41);
+    expect(events.filter((e) => e.type === "turn_start")).toHaveLength(41);
     const last = newMessages[newMessages.length - 1] as AssistantMessage;
     expect(last.role).toBe("assistant");
-    expect(last.stopReason).toBe("error");
-    expect(last.errorMessage).toBe("max_turns_exceeded");
-    expect(messageText(last)).toContain("最大轮次 2");
+    expect(messageText(last)).toBe("最终答案");
+    expect(events[events.length - 1].type).toBe("agent_end");
+  });
 
-    // 只跑了 2 轮（turn_start 出现 2 次），agent_end 正常发出
+  it("停止：工具执行期间用户取消 → 模型返回 aborted，循环受控收尾", async () => {
+    const controller = new AbortController();
+    const registry = new ToolRegistry();
+    registerSpyTool(registry, "echo", async (): Promise<ToolResult> => {
+      // 模拟用户在工具执行期间点了「停止」
+      controller.abort();
+      return { content: [text("echoed")] };
+    });
+    const model = new FakeModel((input) => {
+      // 真实适配器 DeepSeekModel 的行为：看到取消信号已中止 → stopReason="aborted"
+      if (input.signal?.aborted) {
+        return createAssistantMessage([text("（请求已中止）")], "aborted");
+      }
+      return assistantWithToolCall("tool-1", "echo", { value: "1" });
+    });
+
+    const { newMessages, events } = await runAgentLoop({
+      ...baseOptions({ model, registry }),
+      tools: registry.definitions(),
+      signal: controller.signal,
+    });
+
+    // 第 1 轮调工具（工具里点了停止）→ 第 2 轮模型立即返回 aborted → 不再有第 3 轮
+    expect(model.calls).toHaveLength(2);
     expect(events.filter((e) => e.type === "turn_start")).toHaveLength(2);
+    const last = newMessages[newMessages.length - 1] as AssistantMessage;
+    expect(last.stopReason).toBe("aborted");
     expect(events[events.length - 1].type).toBe("agent_end");
   });
 

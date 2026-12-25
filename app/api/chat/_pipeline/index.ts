@@ -201,8 +201,6 @@ export async function runPipeline(params: RunPipelineParams) {
     model,
     // 工具注册表
     toolRegistry: extensionToolRegistry,
-    // 最大轮数
-    maxTurns: config.agent.maxTurns,
     // 工具调用前审批钩子。
     // ⚠️ 包一层：引擎给 `call` 和取消信号，这里补上"这把工具声明了什么"（查注册表）。
     //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按「不问」处理（C83 4.3）。

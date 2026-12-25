@@ -7,8 +7,7 @@
 //
 // 两种用法（构造签名二选一）：
 //   - 响应序列：new FakeModel([msg1, msg2]) —— 第 i 次 complete 返回第 i 条。
-//     超出序列时重复最后一条（测 maxTurns 护栏时模型"每次都返回 toolCall"
-//     只需两条即可，不必造 maxTurns 条）。
+//     超出序列时重复最后一条（适合"每轮都返回同一条"的场景）。
 //   - handler 函数：new FakeModel((input) => ...) —— 每次调用动态生成响应，
 //     可在函数体内断言 input（比如摘要提示词内容，见 summarize.test.ts）。
 //
