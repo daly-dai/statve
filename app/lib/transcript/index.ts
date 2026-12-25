@@ -89,6 +89,15 @@ export type ProcessStep =
       /** pending = 还没结果（正在跑，或被打断） */
       status: "ok" | "error" | "pending";
       result: string;
+      /**
+       * 工具结果里的 `details`（原样透传，B4b v1）。
+       *
+       * 为什么透传而不是在折叠时就挑几个字段：v1 只用到 `write_file` 的
+       * `created`（JSONL 里本来就有，实测 808/851 条工具结果带 details），
+       * 但把它整块留着的代价是 0 —— 前端要什么自己取。
+       * **老消息没有这个字段**（`undefined`）⇒ 界面据此退回老样式，不猜。
+       */
+      details?: unknown;
     }
   /**
    * 模型的思考（C58）：也是过程里的一条 —— 不是回答。
@@ -268,7 +277,10 @@ function pushBlock(input: {
   blockIndex: number;
   /** 回答从这个块下标开始（Infinity = 这条消息不产出回答） */
   answerStart: number;
-  results: ReadonlyMap<string, { status: "ok" | "error"; result: string }>;
+  results: ReadonlyMap<
+    string,
+    { status: "ok" | "error"; result: string; details?: unknown }
+  >;
 }): void {
   const { turn, block, blockIndex, answerStart, results } = input;
   // 思考块（C58）：进过程组，**不是**回答 —— 回答的判定（answerStartOf）会把它
@@ -301,6 +313,7 @@ function pushBlock(input: {
     args: block.arguments,
     status: result?.status ?? "pending",
     result: result?.result ?? "",
+    details: result?.details,
   });
 }
 
@@ -338,12 +351,16 @@ function foldTurn(slice: TurnSlice, index: number): TranscriptTurn {
   };
 
   // 工具结果按 toolCallId 归位（结果总是跟在调用之后）
-  const results = new Map<string, { status: "ok" | "error"; result: string }>();
+  const results = new Map<
+    string,
+    { status: "ok" | "error"; result: string; details?: unknown }
+  >();
   for (const message of slice.messages) {
     if (message.role !== "toolResult") continue;
     results.set(message.toolCallId, {
       status: message.isError ? "error" : "ok",
       result: textOf(message),
+      details: message.details,
     });
   }
 

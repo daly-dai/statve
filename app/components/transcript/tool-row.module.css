@@ -68,6 +68,15 @@
   color: var(--ink-faint);
 }
 
+/* B4b：折叠行上的 +A −R（颜色同 diff token，不借通道色） */
+.stepDiffAdd {
+  color: var(--diff-add);
+}
+
+.stepDiffDel {
+  color: var(--diff-del);
+}
+
 /* 展开体：左侧一条细线，背景退一档（复用的是外壳色，不新造色） */
 .stepBody {
   margin: 2px 0 8px 28px;

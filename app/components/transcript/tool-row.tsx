@@ -11,9 +11,11 @@
 // （原型文件已于 2026-12-10 清理）。
 // ============================================================
 
-import { useState, type ComponentType } from "react";
+import { useMemo, useState, type ComponentType } from "react";
 import { Button } from "@/app/components/ui/button";
+import { stepDiffOf } from "../../lib/line-diff";
 import type { ProcessStep, ToolCategory } from "../../lib/transcript";
+import { DiffBlock } from "./diff-block";
 import {
   BookOpenIcon,
   BracesIcon,
@@ -78,6 +80,15 @@ export function ToolRow({ step, live }: ToolRowProps) {
   const [copied, setCopied] = useState(false);
   const output = step.result || live || "";
   const lines = output === "" ? 0 : output.split("\n").length;
+  // B4b：能不能画 diff、画什么（纯函数 · 算不了 → null，界面退回老样式）。
+  // 依赖取 args / details 的**引用**而不是整个 step：流式每一帧 buildTranscript
+  // 都会重建 ProcessStep，但 arguments 还是消息里同一个对象 —— 不这样 memo，
+  // 每帧都会跑一遍 O(n·m) 的 DP。
+  const { name, args, details } = step;
+  const diff = useMemo(
+    () => stepDiffOf({ name, args, details }),
+    [name, args, details],
+  );
   const CategoryIcon = CATEGORY_ICON[step.category];
 
   const copy = async () => {
@@ -105,6 +116,14 @@ export function ToolRow({ step, live }: ToolRowProps) {
         <span className={styles.stepName}>{step.name}</span>
         <span className={styles.stepArg}>{argBrief(step.args)}</span>
         <span className={styles.stepStatus}>
+          {diff && (
+            <>
+              <span className={styles.stepDiffAdd}>+{diff.diff.added}</span>
+              {diff.mode === "edit" && (
+                <span className={styles.stepDiffDel}>−{diff.diff.removed}</span>
+              )}
+            </>
+          )}
           {STATUS_MARK[step.status]}
           {lines > 0 && <span className={styles.stepLines}>{lines} 行</span>}
         </span>
@@ -112,16 +131,20 @@ export function ToolRow({ step, live }: ToolRowProps) {
 
       {open && (
         <div className={styles.stepBody}>
-          <div>
-            {Object.entries(step.args).map(([key, value]) => (
-              <div key={key} className={styles.kvRow}>
-                <span className={styles.kvKey}>{key}</span>
-                <span className={styles.kvValue}>
-                  {typeof value === "string" ? value : JSON.stringify(value)}
-                </span>
-              </div>
-            ))}
-          </div>
+          {diff ? (
+            <DiffBlock {...diff} />
+          ) : (
+            <div>
+              {Object.entries(step.args).map(([key, value]) => (
+                <div key={key} className={styles.kvRow}>
+                  <span className={styles.kvKey}>{key}</span>
+                  <span className={styles.kvValue}>
+                    {typeof value === "string" ? value : JSON.stringify(value)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className={styles.stepTools}>
             <Button variant="default" size="small" onClick={() => setRaw(!raw)}>
               {raw ? "收起原始 JSON" : "原始 JSON"}
@@ -137,7 +160,11 @@ export function ToolRow({ step, live }: ToolRowProps) {
               {JSON.stringify(step.args, null, 2)}
             </pre>
           )}
-          {output !== "" && <pre className={styles.out}>{output}</pre>}
+          {/* 出参：成功时 diff 已经把「改了什么」说全了（edit_file 的「已替换 1 处」
+              跟它重复）；失败时原因必须看得见 —— 照旧渲染。 */}
+          {output !== "" && !(diff && step.status === "ok") && (
+            <pre className={styles.out}>{output}</pre>
+          )}
         </div>
       )}
     </div>

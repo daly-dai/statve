@@ -89,6 +89,14 @@
   --pen-signal-ink: #8a5a12; /* 同一支笔的文字版，保证对比度 */
   --pen-error: #a32d1f; /* 错误 */
 
+  /* 文件 diff（B4b v1）：增 / 删两色 + 各自的行底。**单独起名，不复用五支笔** ——
+     那五支的语义是「谁写的」（通道色），这里回答的是「新增还是删除」；
+     借 --pen-model / --pen-error 会让颜色同时背两层意思。值取用户确认的原型。 */
+  --diff-add: #0b6857;
+  --diff-add-bg: rgba(11, 104, 87, 0.08);
+  --diff-del: #a32d1f;
+  --diff-del-bg: rgba(163, 45, 31, 0.07);
+
   /* Trace Viewer v2（C20）的 DeepSeek 浅色主题。只由 trace-viewer 的 .viewer
      作用域映射到通用的 --paper / --ink / --pen-* 名字，不外溢到其他界面。
      色值抄自 chat.deepseek.com 线上浅色 CSS（2026-12-17）：
