@@ -43,3 +43,45 @@ export function resolveApprovalMode(
 ): ApprovalMode {
   return parseStoredApprovalMode(settings?.approval) ?? defaultApprovalMode();
 }
+
+/** 一个工具名只在名单里出现一次；空白 / 非字符串丢掉（存档 / API 都可能是脏的） */
+function cleanToolName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  return name.length > 0 ? name : undefined;
+}
+
+/** 会话 settings 里存的「本次会话已允许」工具名单：只留非空字符串、去重、保持顺序。 */
+export function parseAllowedTools(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of value) {
+    const name = cleanToolName(item);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    result.push(name);
+  }
+  return result;
+}
+
+/** 加一个工具名（幂等）；已有或非法时不改名单。 */
+export function addAllowedTool(
+  current: readonly string[],
+  tool: string,
+): string[] {
+  const list = parseAllowedTools(current);
+  const name = cleanToolName(tool);
+  if (!name || list.includes(name)) return list;
+  return [...list, name];
+}
+
+/** 删一个工具名；不改原数组。 */
+export function removeAllowedTool(
+  current: readonly string[],
+  tool: string,
+): string[] {
+  const name = cleanToolName(tool);
+  const list = parseAllowedTools(current);
+  return name ? list.filter((item) => item !== name) : list;
+}

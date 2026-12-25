@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { decideToolCall, type ApprovalContext } from ".";
+import { approvalOutcomeOf, decideToolCall, type ApprovalContext } from ".";
 
 // 工具调用构造器（最小化）
 function call(name: string, args: Record<string, unknown> = {}) {
@@ -451,5 +451,142 @@ describe("decideToolCall —— 完全权限（full）", () => {
         ctx({ getApprovalMode: () => "bypass" }),
       ).action,
     ).toBe("block");
+  });
+});
+
+// ============================================================
+// C146：本次会话允许（allowedTools 名单）
+// ============================================================
+describe("decideToolCall —— 本次会话允许的工具名单", () => {
+  it("suggest + 需确认 + 名单含该工具 → allow；不含 → request", () => {
+    const allowed = ctx({
+      annotations: DESTRUCTIVE,
+      allowedTools: new Set(["bash"]),
+    });
+    expect(
+      decideToolCall(call("bash", { command: "npm test" }), allowed).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(call("write_file", { path: "x.ts" }), allowed).action,
+    ).toBe("request");
+  });
+
+  it("名单按**工具名**，不看参数：换个命令 / 换个路径仍免问", () => {
+    const allowed = ctx({
+      annotations: DESTRUCTIVE,
+      allowedTools: new Set(["bash", "write_file"]),
+    });
+    expect(
+      decideToolCall(call("bash", { command: "whoami" }), allowed).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(call("write_file", { path: "other/path.ts" }), allowed)
+        .action,
+    ).toBe("allow");
+  });
+
+  it("never 仍优先：名单里有也 block", () => {
+    const c = ctx({
+      annotations: DESTRUCTIVE,
+      getApprovalMode: () => "never",
+      allowedTools: new Set(["bash"]),
+    });
+    expect(decideToolCall(call("bash", { command: "x" }), c).action).toBe(
+      "block",
+    );
+  });
+
+  it("越界 danger 仍 request(danger)（名单只在 decideEscape 之后才走不到）", () => {
+    const c = ctx({
+      allowedTools: new Set(["write_file"]),
+    });
+    const decision = decideToolCall(
+      call("write_file", { path: join(OUTSIDE, "x.txt") }),
+      c,
+    );
+    expect(decision.action).toBe("request");
+    if (decision.action === "request") {
+      expect(decision.danger?.kind).toBe("outside-workspace");
+    }
+  });
+
+  it("secret 硬拦仍在名单之前：名单里有 write_file 也 block", () => {
+    const c = ctx({ allowedTools: new Set(["write_file"]) });
+    expect(
+      decideToolCall(call("write_file", { path: "secret-key.txt" }), c).action,
+    ).toBe("block");
+  });
+
+  it("只读工具 / 空名单 / bypass / full 回归", () => {
+    expect(
+      decideToolCall(
+        call("read_file", { path: "a.md" }),
+        ctx({ annotations: READ_ONLY, allowedTools: new Set() }),
+      ).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(
+        call("bash", { command: "x" }),
+        ctx({ annotations: DESTRUCTIVE, allowedTools: new Set() }),
+      ).action,
+    ).toBe("request");
+    expect(
+      decideToolCall(
+        call("bash", { command: "x" }),
+        ctx({
+          annotations: DESTRUCTIVE,
+          getApprovalMode: () => "bypass",
+          allowedTools: new Set(),
+        }),
+      ).action,
+    ).toBe("allow");
+    expect(
+      decideToolCall(
+        call("bash", { command: "x" }),
+        ctx({
+          annotations: DESTRUCTIVE,
+          getApprovalMode: () => "full",
+          allowedTools: new Set(),
+        }),
+      ).action,
+    ).toBe("allow");
+  });
+});
+
+describe("approvalOutcomeOf —— 审批卡三档 → 服务端结果", () => {
+  const base = {
+    allow: true,
+    allowForSession: false,
+    canAllowForSession: true,
+  };
+
+  it("拒绝 → denied（不管有没有 allowForSession）", () => {
+    expect(
+      approvalOutcomeOf({
+        ...base,
+        allow: false,
+        allowForSession: true,
+      }),
+    ).toBe("denied");
+  });
+
+  it("Y：只放行这一次 → approved", () => {
+    expect(approvalOutcomeOf(base)).toBe("approved");
+  });
+
+  it("A + 这张卡提供会话级允许 → approved-for-session", () => {
+    expect(approvalOutcomeOf({ ...base, allowForSession: true })).toBe(
+      "approved-for-session",
+    );
+  });
+
+  it("danger 卡（canAllowForSession=false）伪造 allowForSession 也只 approved", () => {
+    expect(
+      approvalOutcomeOf({
+        ...base,
+        allowForSession: true,
+        canAllowForSession: false,
+      }),
+    ).toBe("approved");
   });
 });

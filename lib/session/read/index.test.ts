@@ -6,7 +6,13 @@
 // 追加不使旧游标失效、重写作废游标、字节上限、前缀读取不碰后文。
 // ============================================================
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -14,12 +20,14 @@ import { JsonlSessionStore, estimateTokens } from "../store";
 import { createAssistantMessage, createUserMessage, text } from "../../message";
 import type { AgentMessage } from "../../types";
 import {
+  readLatestApprovalState,
   readHistoryPage,
   readSessionReadouts,
   readSessionHeader,
   readSessionSummary,
   StaleCursorError,
 } from "./index";
+import { defaultApprovalMode } from "../../approval-mode";
 
 function makeStore(): {
   store: JsonlSessionStore;
@@ -382,6 +390,105 @@ describe("独立轻读数（readSessionReadouts）", () => {
       });
     } finally {
       rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ============================================================
+// C147 / C146：审批模式 + 本次会话允许名单的「从文件尾现读」
+// ============================================================
+describe("readLatestApprovalState —— 每次现读最新 settings", () => {
+  const model = { provider: "deepseek", model: "deepseek-flash" };
+
+  it("无 settings → undefined；有 settings 后返回 mode 与 allowedTools", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      expect(await readLatestApprovalState(logPath)).toBeUndefined();
+
+      await store.updateSettings({
+        model,
+        approval: "bypass",
+        allowedTools: ["bash"],
+      });
+      await appendDialogue(store, 0, 2); // 中间夹着非 settings 行也要能跳过
+
+      await expect(readLatestApprovalState(logPath)).resolves.toEqual({
+        mode: "bypass",
+        allowedTools: ["bash"],
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("更新 settings 后立刻读到最新值（不缓存），改别的字段不丢名单", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model,
+        approval: "suggest",
+        allowedTools: ["bash", "write_file"],
+      });
+      await store.updateSettings({ approval: "bypass" });
+      await expect(readLatestApprovalState(logPath)).resolves.toEqual({
+        mode: "bypass",
+        allowedTools: ["bash", "write_file"],
+      });
+
+      await store.updateSettings({ approval: "never", allowedTools: ["bash"] });
+      await expect(readLatestApprovalState(logPath)).resolves.toEqual({
+        mode: "never",
+        allowedTools: ["bash"],
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("最新 settings 缺 approval → 回退默认档；缺 allowedTools → 空名单（不翻更早那条）", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model,
+        approval: "bypass",
+        allowedTools: ["bash"],
+      });
+      await store.updateSettings({ allowedTools: [] }); // 清空名单但 approval 仍保留
+      // 直接造一条「没有 approval」的 settings（旧版本写入 / 外部修复可能出现）
+      appendFileSync(
+        logPath,
+        `${JSON.stringify({
+          type: "settings",
+          id: "entry_manual",
+          timestamp: new Date().toISOString(),
+          model,
+        })}\n`,
+        "utf8",
+      );
+      await expect(readLatestApprovalState(logPath)).resolves.toEqual({
+        mode: defaultApprovalMode(),
+        allowedTools: [],
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("尾部有半行坏 JSON（并发写入中）→ 跳过它，返回上一个完整 settings", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model,
+        approval: "suggest",
+        allowedTools: ["bash"],
+      });
+      appendFileSync(logPath, '{"type":"settings",', "utf8");
+      await expect(readLatestApprovalState(logPath)).resolves.toEqual({
+        mode: "suggest",
+        allowedTools: ["bash"],
+      });
+    } finally {
+      cleanup();
     }
   });
 });

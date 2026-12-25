@@ -9,10 +9,14 @@
 // 为什么从 lib 出发而不是 app：lib 不许依赖 app（分层）。以前它住在
 // `lib/permission/approval-log`，C52 删掉那个模块后，类型单独留在这里。
 //
-// ⭐ 2026-11-17 只剩三档（C55 补记 14）：原来的 `approved-session` /
-// `approved-persist`（本会话 / 一直允许）随"审批记忆"一起删了 ——
-// 抄 DSH `interaction/user-approval`：审批只有**一次性**，想不被打断是**改策略**
-// （页面上的审批模式），不是弹框里的一个选项。
+// 历史：2026-11-17（C55 补记 14）删过 `approved-session` / `approved-persist`。
+// 2026-12-25（C146）用户改拍恢复**会话级**「本次会话允许」，但缩成
+// `approved-for-session` 一档（一直允许 / 持久记忆仍不做）；落盘由 approve 路由的
+// 会话 settings 写入负责，这里只表达用户点了哪一档。
 
-/** 用户在弹框里的选择：允许这一次 / 拒绝 / 超时（超时按拒绝处理） */
-export type ApprovalOutcome = "approved" | "denied" | "timeout";
+/**
+ * 用户在弹框里的选择：允许这一次 / 本次会话允许（C146）/ 拒绝 / 超时（超时按拒绝处理）。
+ * `approved-for-session` 只在服务端成功把工具名写进会话 settings 之后才 resolve。
+ */
+export type ApprovalOutcome =
+  "approved" | "approved-for-session" | "denied" | "timeout";

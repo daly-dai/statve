@@ -60,7 +60,7 @@ export function useAgentRun(sessionId: string) {
     [sessionId],
   );
   const approve = useCallback(
-    (decision: { allow: boolean; session?: boolean; persist?: boolean }) =>
+    (decision: { allow: boolean; allowForSession?: boolean }) =>
       useRunStore.getState().approve(sessionId, decision),
     [sessionId],
   );

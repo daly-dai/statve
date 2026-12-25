@@ -133,6 +133,63 @@
   background: rgba(47, 75, 153, 0.16);
 }
 
+/* 本次会话允许（C146）：范围比「这一次」大，用现有的信号琥珀描边提醒。 */
+.approvalRun {
+  background: rgba(176, 116, 27, 0.07);
+  color: var(--ink);
+  border-color: var(--pen-signal);
+}
+
+.approvalRun:hover {
+  background: rgba(176, 116, 27, 0.13);
+}
+
+.approvalRun .approvalKey {
+  color: var(--pen-signal-ink);
+  border-color: var(--pen-signal);
+}
+
+.inlineTool {
+  color: inherit;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+/* 按钮下面的范围说明：与 A 同一根信号色，说清「整个会话 + 能访问工作空间外」。 */
+.scopeNote {
+  display: flex;
+  gap: 9px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid var(--pen-signal);
+  border-radius: 0 5px 5px 0;
+  background: rgba(176, 116, 27, 0.05);
+  color: var(--ink-mid);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.scopeNote strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.scopeA {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1px solid var(--pen-signal);
+  border-radius: 4px;
+  color: var(--pen-signal-ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 /* 拒绝（N）：灰底灰字，hover 变错误红 */
 .approvalDeny {
   background: var(--paper);

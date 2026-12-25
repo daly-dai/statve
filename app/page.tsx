@@ -179,7 +179,7 @@ export default function Home() {
   }, [currentId, messages.length, discardEmpty, forgetDraft]);
 
   // 审批模式（B1-②）：每个会话各一份（C27 验收补）；切会话自动读回它自己的模式。
-  const approval = useApprovalMode(currentId);
+  const approval = useApprovalMode(currentId, approve);
 
   // 消息 → 回合（纯函数，逐帧重算；messages 引用没变就不重算）
   const turns = useMemo(() => buildTranscript(messages), [messages]);
@@ -409,7 +409,7 @@ export default function Home() {
                   <div className={styles.decisionBar}>
                     <ApprovalDialog
                       request={pendingApproval}
-                      onApprove={approve}
+                      onApprove={approval.onApprove}
                     />
                   </div>
                 )}

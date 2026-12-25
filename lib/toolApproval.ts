@@ -6,8 +6,9 @@
 // 并 await；前端弹框后调 POST /api/chat/approve 回传决定，这里负责
 // 把「toolCallId → 用户决定」联系起来。
 //
-// ⭐ 2026-11-17：结果只剩 `approved | denied | timeout`，而且 approve 接口
-// **不再写任何记忆**（"本会话允许 / 一直允许"已删，见 C55 补记 14）。
+// 2026-12-25（C146）：用户改拍恢复**会话级**「本次会话允许」。挂起项带上
+// sessionId（落盘到哪条会话）与 allowForSession（普通确认才有；danger 没有）；
+// 工具名仍取服务端挂起时的 toolName，不接受客户端指定。落盘由 approve 路由做。
 //
 // 为什么挂 globalThis 而不是模块级变量：Next dev server 可能开多个
 // worker，每个 worker 有独立的模块实例——SSE 请求（挂起确认）和
@@ -20,6 +21,10 @@ import type { ApprovalOutcome } from "./permission/approval-outcome";
 export type PendingApproval = {
   /** 被确认的工具名（轨迹审计 / 调试时对得上号） */
   toolName: string;
+  /** 确认属于哪条会话（「本次会话允许」要写进那一条的 settings） */
+  sessionId: string;
+  /** 这张卡是否提供「本次会话允许」（danger 卡没有） */
+  allowForSession: boolean;
   /**
    * 越界调用的**一次性凭据发放口**（C55）：人点头时调它，围栏消费一次就作废。
    * 为什么要挂在这里：凭据活在 chat 请求的闭包里，而"批准"来自**另一个** HTTP

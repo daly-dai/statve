@@ -244,6 +244,8 @@ describe("RunHub 订阅者隔离与状态摘要", () => {
     const timer = setTimeout(() => {}, 60_000);
     toolApprovals.set("t1", {
       toolName: "write_file",
+      sessionId: "s-test",
+      allowForSession: true,
       resolve: () => {},
       timer,
     });
@@ -282,6 +284,8 @@ describe("RunHub 订阅者隔离与状态摘要", () => {
     const timer = setTimeout(() => {}, 60_000);
     toolApprovals.set("t-resolved", {
       toolName: "write_file",
+      sessionId: "s-test",
+      allowForSession: true,
       resolve: () => {},
       timer,
     });
@@ -335,6 +339,8 @@ describe("RunHub 订阅者隔离与状态摘要", () => {
     // 删掉挂起项，但 B 标签的原 SSE 还连着，不会自己知道审批已结束。
     toolApprovals.set("t-other-tab", {
       toolName: "bash",
+      sessionId: "s-test",
+      allowForSession: true,
       resolve: () => {},
       timer,
     });
