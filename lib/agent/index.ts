@@ -1,7 +1,6 @@
 import type {
   AgentEvent,
   AgentMessage,
-  AssistantMessage,
   ToolCallContent,
   ToolDefinition,
   ToolResultMessage,
@@ -28,7 +27,6 @@ type RunAgentLoopOptions = {
   tools: ToolDefinition[];
   model: TeachingModel;
   toolRegistry: ToolRegistry;
-  maxTurns?: number;
   beforeToolCall?: BeforeToolCall;
   // 事件回调：每产生一个事件就立刻调用一次（推送式通道）
   onEvent?: (event: AgentEvent) => void;
@@ -72,33 +70,6 @@ function toolResultMessage(outcome: ToolCallOutcome): ToolResultMessage {
   };
 }
 
-// ------------------------------------------------------------
-// 超过最大轮次时的「兜底消息」。stopReason="error" + errorMessage 标记，
-// 让使用端知道这不是模型的正常回答，而是被循环上限截断的。
-//
-// ⚠️ **pi 的引擎没有轮次上限**：`packages/agent/src/agent-loop.ts:171` 是无界
-// `while (true)`，它只提供 `shouldStopAfterTurn` 钩子（`src/types.ts:223` 定义、
-// `agent-loop.ts:252` 调用），把"什么时候该停"交给调用方，自己的产品层也没接。
-//
-// 我们**故意保留**这个上限，因为形态不同：
-//   - pi 是 CLI —— 循环跑飞了，用户按 Ctrl-C 就能掐断，代价可控；
-//   - 我们是 Web 产品 —— 一个 HTTP 请求挂住不动 = 浏览器一直转圈 + 持续烧钱，
-//     用户没有"掐断"的手段。所以必须有一条引擎级硬护栏。
-// 即：**这处不对齐 pi 是有据可查的决策，不是抄漏了。**
-// ------------------------------------------------------------
-function createLoopGuardrailMessage(maxTurns: number): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [
-      text(`statve 已达到最大轮次 ${maxTurns}，为避免无限循环已停止。`),
-    ],
-    stopReason: "error",
-    usage: { input: 0, output: 0, totalTokens: 0 },
-    timestamp: Date.now(),
-    errorMessage: "max_turns_exceeded",
-  };
-}
-
 // ============================================================
 // runAgentLoop —— 引擎主体
 // 入参：options；出参：{ newMessages, events }
@@ -124,13 +95,14 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<{
   const context = [...options.messages];
   // 本轮新增的消息（最终 return 给调用方）
   const newMessages: AgentMessage[] = [];
-  // 最大轮数，默认 16（与 config.agent.maxTurns 一致；防无限循环）
-  const maxTurns = options.maxTurns ?? 16;
 
   emit({ type: "agent_start" });
 
-  // --- 2. 主循环：最多 maxTurns 轮 ---
-  for (let turn = 1; turn <= maxTurns; turn++) {
+  // --- 2. 主循环：没有轮次上限（对齐 pi 的 `while (true)`）---
+  // 出口只有两个：模型报错/被中止、模型不再要求工具（给出最终答案）。
+  // 用户点「停止」会让 signal 中止 → 模型返回 aborted → 走第一个出口。
+  let turn = 1;
+  while (true) {
     emit({ type: "turn_start", turn });
 
     // 2a. 让模型"想"一次：给定系统提示词 + 当前上下文 + 工具列表
@@ -280,16 +252,8 @@ export async function runAgentLoop(options: RunAgentLoopOptions): Promise<{
 
     // 2f. 本轮结束，进入下一轮（模型会基于 context 里的新 toolResult 继续）
     emit({ type: "turn_end", turn, message: assistant, toolResults });
+    turn++;
   }
-
-  // --- 3. 超出最大轮次 → guardrail ---
-  const guardrail = createLoopGuardrailMessage(maxTurns);
-
-  newMessages.push(guardrail);
-  emitMessageLifecycle(guardrail, emit);
-  emit({ type: "agent_end", messages: newMessages });
-
-  return { newMessages, events };
 }
 
 function unavailableTopLevelToolMessage(

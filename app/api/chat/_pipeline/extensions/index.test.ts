@@ -658,7 +658,6 @@ describe("runAgentLoop —— 模型真的调用扩展工具（装配 + 执行 +
       tools: registry.liveDefinitions(),
       model,
       toolRegistry: withToolResultExtensions(registry, host),
-      maxTurns: 4,
       beforeToolCall: (call, signal) =>
         beforeToolCallWithExtensions({
           host,
