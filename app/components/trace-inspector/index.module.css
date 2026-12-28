@@ -78,6 +78,30 @@
   color: var(--ink-faint);
 }
 
+/* 头部 × 关闭按钮（C152）：24px 命中区，照原型的样式；hover 底色用反馈 token */
+.close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1;
+  color: var(--ink-faint);
+  cursor: pointer;
+}
+
+.close:hover {
+  color: var(--ink);
+  background: var(--feed-hover);
+}
+
 .title {
   margin: 4px 0 6px;
   font-family: var(--font-mono);

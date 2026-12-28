@@ -20,6 +20,7 @@ import { Button } from "@/app/components/ui/button";
 import type { TraceMeta } from "@/lib/trace";
 import { buildTraceView, traceRunWindow } from "@/app/lib/trace-layout";
 import type { TraceFold, TraceRecord } from "@/app/lib/trace-steps";
+import { isEditableTarget } from "@/app/lib/keys";
 import { readMotionEnv, scrollBehaviorOf } from "@/app/lib/motion";
 import { useStickyScroll } from "@/app/lib/use-sticky-scroll";
 import { ServiceActivity } from "../service-activity";
@@ -69,14 +70,28 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
   );
 
   const latest = fold.records[fold.records.length - 1];
-  const selected =
-    (selectedId ? recordsById.get(selectedId) : undefined) ?? latest;
-  const activeRun = selected?.runIndex;
+  // C152：selectedId === null 就是「面板关着」—— 不再兜底到最新一条。
+  // 泳道总览另走 activeRun（选中优先，没选中就跟最近一条 run），不随面板收起来。
+  const selected = selectedId ? recordsById.get(selectedId) : undefined;
+  const activeRun = selected?.runIndex ?? latest?.runIndex;
   const activeWindow =
     activeRun === undefined ? undefined : traceRunWindow(fold, runs, activeRun);
   const selectedChildren = selected
     ? (childrenByParent.get(selected.id) ?? [])
     : [];
+
+  // Esc 收起详情（C152）：只在面板开着时响应，只管关这一件事；
+  // 焦点在输入框里时让路（不抢用户打字时的 Esc）。
+  useEffect(() => {
+    if (selectedId === null) return undefined;
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key !== "Escape") return;
+      if (isEditableTarget(event.target as { tagName?: string } | null)) return;
+      setSelectedId(null);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selectedId]);
 
   // 新记录到达时吸底跟随；用户往上滚就停（是否停靠由 useStickyScroll 判定）。
   // 依赖记录总数而不是过滤后的条数：切换筛选不应该把列表又拽到底。
@@ -191,7 +206,10 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
         />
       ) : null}
 
-      <div className={styles.body}>
+      <div
+        className={styles.body}
+        data-inspector={selected ? "open" : "closed"}
+      >
         <div className={styles.list} ref={listRef} aria-label="轨迹记录列表">
           {items.length > 0 ? (
             <TraceList
@@ -200,7 +218,11 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
               runStarts={runStarts}
               selectedId={selected?.id}
               collapsedIds={collapsedIds}
-              onSelect={(id) => selectRecord(id)}
+              // 再点一次已选中的那一行 = 收起（C152）；只是「点行」这条路做 toggle，
+              // 跳转入口（下一个错误 / 泳道色块 / 检查器内跳转）仍总是打开
+              onSelect={(id) =>
+                id === selectedId ? setSelectedId(null) : selectRecord(id)
+              }
               onToggle={(id) =>
                 setCollapsedIds((previous) => {
                   const next = new Set(previous);
@@ -218,16 +240,19 @@ export function TraceViewer({ fold, runs, loading }: TraceViewerProps) {
           <ServiceActivity />
         </div>
 
-        <TraceInspector
-          record={selected}
-          runWindow={activeWindow}
-          childRecords={selectedChildren}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onGoto={(id) =>
-            selectRecord(id, { clearFilters: true, scroll: true })
-          }
-        />
+        {selected ? (
+          <TraceInspector
+            record={selected}
+            runWindow={activeWindow}
+            childRecords={selectedChildren}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            onClose={() => setSelectedId(null)}
+            onGoto={(id) =>
+              selectRecord(id, { clearFilters: true, scroll: true })
+            }
+          />
+        ) : null}
       </div>
     </div>
   );

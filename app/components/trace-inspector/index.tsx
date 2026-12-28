@@ -7,6 +7,7 @@
 // 参数 / 结果 / 正文的格式判断在 trace-display；Markdown 复用 app/markdown。
 
 import { Markdown } from "@/app/markdown";
+import { DiffBlock } from "@/app/components/transcript/diff-block";
 import { formatMs, formatTokens } from "@/app/lib/format";
 import type { TraceRunWindow } from "@/app/lib/trace-layout";
 import type { TraceRecord } from "@/app/lib/trace-steps";
@@ -19,10 +20,12 @@ import {
 } from "@/app/lib/trace-display";
 import styles from "./index.module.css";
 
-export type InspectorTab = "params" | "result" | "text" | "timing";
+export type InspectorTab = "diff" | "params" | "result" | "text" | "timing";
 
 type TabDef = { id: InspectorTab; label: string };
 
+/** 只有带 diff 的记录（现在只有 edit_file，C151）才有这个页签，排在工具页签最前 */
+const DIFF_TAB: TabDef = { id: "diff", label: "改动" };
 const TOOL_TABS: TabDef[] = [
   { id: "params", label: "参数" },
   { id: "result", label: "结果" },
@@ -33,7 +36,15 @@ const TEXT_TABS: TabDef[] = [
   { id: "timing", label: "计时" },
 ];
 
+/** 这条记录该有哪些页签：工具记录三件套，有 diff 的再加一个排最前的「改动」 */
+function tabsFor(record: TraceRecord): TabDef[] {
+  if (!isToolRecord(record)) return TEXT_TABS;
+  return record.diff ? [DIFF_TAB, ...TOOL_TABS] : TOOL_TABS;
+}
+
 export function defaultInspectorTab(record: TraceRecord): InspectorTab {
+  // 有 diff 的记录默认停在「改动」；没有就照旧（工具→参数，其余→正文）
+  if (record.diff) return "diff";
   return isToolRecord(record) ? "params" : "text";
 }
 
@@ -45,6 +56,8 @@ type TraceInspectorProps = {
   activeTab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   onGoto: (id: string) => void;
+  /** 头部 × 的手动关闭入口（C152）；开 / 关的真相在 TraceViewer 的 selectedId */
+  onClose: () => void;
 };
 
 export function TraceInspector({
@@ -54,6 +67,7 @@ export function TraceInspector({
   activeTab,
   onTabChange,
   onGoto,
+  onClose,
 }: TraceInspectorProps) {
   if (!record) {
     return (
@@ -71,7 +85,7 @@ export function TraceInspector({
       endedAt: record.endedAt,
       durationMs: Math.max(0, record.endedAt - record.startedAt),
     } satisfies TraceRunWindow);
-  const tabs = isToolRecord(record) ? TOOL_TABS : TEXT_TABS;
+  const tabs = tabsFor(record);
   const tab = tabs.some((item) => item.id === activeTab)
     ? activeTab
     : tabs[0].id;
@@ -92,6 +106,15 @@ export function TraceInspector({
             {kindLabelOf(record)} · 第 {record.turn} 轮
           </span>
           <span className={styles.id}>{record.id}</span>
+          <button
+            type="button"
+            className={styles.close}
+            aria-label="关闭详情"
+            title="关闭详情"
+            onClick={onClose}
+          >
+            ×
+          </button>
         </div>
         <h2
           className={`${styles.title}${
@@ -126,6 +149,7 @@ export function TraceInspector({
       </div>
 
       <div className={styles.body}>
+        {tab === "diff" ? <DiffTab record={record} /> : null}
         {tab === "params" ? <ParamsTab record={record} /> : null}
         {tab === "result" ? <ResultTab record={record} /> : null}
         {tab === "text" ? <TextTab record={record} /> : null}
@@ -141,6 +165,13 @@ export function TraceInspector({
       </div>
     </aside>
   );
+}
+
+function DiffTab({ record }: { record: TraceRecord }) {
+  if (!record.diff)
+    return <p className={styles.empty}>（这一步没有改动可看）</p>;
+  // 复用转录那把 diff 块（C151）：同一套 +A −R 与红绿，不另画一种
+  return <DiffBlock {...record.diff} />;
 }
 
 function ParamsTab({ record }: { record: TraceRecord }) {

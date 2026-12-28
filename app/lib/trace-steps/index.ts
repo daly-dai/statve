@@ -22,6 +22,7 @@
 import type { AgentEvent, ToolResult } from "@/lib/types";
 import type { TraceEntry } from "@/lib/trace";
 import { messageText } from "@/lib/message";
+import { stepDiffOf, type StepDiff } from "@/lib/line-diff";
 
 /** 大纲预览的封顶长度（对齐 DSH session-turn-outline：prompt 50 / response 120） */
 export const PROMPT_PREVIEW = 50;
@@ -70,6 +71,12 @@ export type TraceRecord = {
    * 顶层记录没有这个字段；只用于视图分组，不改变记录的时间顺序。
    */
   parentId?: string;
+  /**
+   * 这一步能画 diff 才有这个字段（C151；不能画就不带这个键）。
+   * 判定交给 B24 的 `stepDiffOf`，这里只接 `edit_file`（v1 的范围）——
+   * 嵌套 write/delete 的 details.diff 不在 v1 里，所以先判工具名再算。
+   */
+  diff?: StepDiff;
 };
 
 export type TraceTurn = {
@@ -356,6 +363,13 @@ function openTool(params: {
 }): void {
   const { state, event, id, startedAt } = params;
   const parentId = parentRecordId(state, event.parentToolCallId);
+  // C151：diff 在 start 时就能算（edit_file 的 oldText/newText 都在 args 里）。
+  // 先看工具名 —— stepDiffOf 对别的名字会读 details（write/delete 走另一条路，
+  // 不在 v1 范围）；不算出来就不带这个键。
+  const diff =
+    event.toolName === "edit_file"
+      ? stepDiffOf({ name: "edit_file", args: event.args })
+      : null;
   const record: TraceRecord = {
     id,
     kind: "tool",
@@ -366,6 +380,7 @@ function openTool(params: {
     startedAt,
     endedAt: startedAt,
     ...(parentId ? { parentId } : {}),
+    ...(diff ? { diff } : {}),
   };
   state.records.push(record);
   state.openTools.set(`${state.runIndex}:${event.toolCallId}`, {
