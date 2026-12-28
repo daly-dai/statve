@@ -721,6 +721,13 @@ describe("foldTrace：工具记录的 diff（C151）", () => {
           toolName: "edit_file",
           args: { path: "src/a.ts", oldText: 1, newText: "const a = 2;" },
         }),
+        entry(2, {
+          type: "tool_execution_end",
+          toolCallId: "call_e",
+          toolName: "edit_file",
+          result: toolResult("已改"),
+          isError: false,
+        }),
       ]),
     ]);
 
@@ -736,18 +743,20 @@ describe("foldTrace：工具记录的 diff（C151）", () => {
           toolName: "edit_file",
           args: { path: "src/a.ts", oldText: "同一行", newText: "同一行" },
         }),
+        entry(2, {
+          type: "tool_execution_end",
+          toolCallId: "call_e",
+          toolName: "edit_file",
+          result: toolResult("没改"),
+          isError: false,
+        }),
       ]),
     ]);
 
     expect(records[0].diff).toBeUndefined();
   });
 
-  it("v1 边界：嵌套 write_file 覆盖的 details.diff 不算进 record.diff", () => {
-    const details = {
-      path: "notes.md",
-      created: false,
-      diff: buildLineDiff("旧一行", "新一行"),
-    };
+  it("C153：嵌套 write_file 覆盖 → 用 details.diff 出 diff（mode edit）", () => {
     const { records } = foldTrace([
       run(0, [
         entry(1, {
@@ -767,17 +776,57 @@ describe("foldTrace：工具记录的 diff（C151）", () => {
           type: "tool_execution_end",
           toolCallId: "call_a#1",
           toolName: "write_file",
-          result: { ...toolResult("已写"), details },
+          result: {
+            ...toolResult("已写"),
+            details: {
+              path: "notes.md",
+              created: false,
+              diff: buildLineDiff("旧一行", "新一行"),
+            },
+          },
           isError: false,
           parentToolCallId: "call_a",
         }),
       ]),
     ]);
 
-    expect(records.find((record) => record.id === "0:2")?.diff).toBeUndefined();
+    const child = records.find((record) => record.id === "0:2");
+    expect(child?.parentId).toBe("0:1");
+    expect(child?.diff).toMatchObject({ path: "notes.md", mode: "edit" });
+    expect(child?.diff?.diff.added).toBe(1);
+    expect(child?.diff?.diff.removed).toBe(1);
   });
 
-  it("v1 边界：嵌套 delete_file / write_note 不出 diff", () => {
+  it("C153：顶层 write_file 覆盖也出 diff", () => {
+    const { records } = foldTrace([
+      run(0, [
+        entry(1, {
+          type: "tool_execution_start",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          args: { path: "notes.md", content: "新一行" },
+        }),
+        entry(2, {
+          type: "tool_execution_end",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          result: {
+            ...toolResult("已写"),
+            details: {
+              path: "notes.md",
+              created: false,
+              diff: buildLineDiff("旧一行", "新一行"),
+            },
+          },
+          isError: false,
+        }),
+      ]),
+    ]);
+
+    expect(records[0].diff).toMatchObject({ path: "notes.md", mode: "edit" });
+  });
+
+  it("C153：嵌套 delete_file → 整块红（mode delete）", () => {
     const { records } = foldTrace([
       run(0, [
         entry(1, {
@@ -804,33 +853,100 @@ describe("foldTrace：工具记录的 diff（C151）", () => {
           isError: false,
           parentToolCallId: "call_a",
         }),
-        entry(4, {
+      ]),
+    ]);
+
+    const child = records.find((record) => record.label === "delete_file");
+    expect(child?.diff).toMatchObject({ path: "gone.txt", mode: "delete" });
+    expect(child?.diff?.diff.added).toBe(0);
+  });
+
+  it("C153：write_note 覆盖 → mode edit，path 取 details.path", () => {
+    const { records } = foldTrace([
+      run(0, [
+        entry(1, {
           type: "tool_execution_start",
-          toolCallId: "call_a#2",
+          toolCallId: "call_n",
           toolName: "write_note",
           args: { fileName: "n", content: "新" },
-          parentToolCallId: "call_a",
         }),
-        entry(5, {
+        entry(2, {
           type: "tool_execution_end",
-          toolCallId: "call_a#2",
+          toolCallId: "call_n",
           toolName: "write_note",
           result: {
             ...toolResult("已写"),
-            details: { path: "n.md", diff: buildLineDiff("旧\n", "新\n") },
+            details: {
+              path: "notes/n.md",
+              diff: buildLineDiff("旧\n", "新\n"),
+            },
           },
           isError: false,
-          parentToolCallId: "call_a",
         }),
       ]),
     ]);
 
-    expect(
-      records.find((record) => record.label === "delete_file")?.diff,
-    ).toBeUndefined();
-    expect(
-      records.find((record) => record.label === "write_note")?.diff,
-    ).toBeUndefined();
+    expect(records[0].diff).toMatchObject({ path: "notes/n.md", mode: "edit" });
+  });
+
+  it("C153：write_file 新建（created === true，无 details.diff）→ create 分支照旧", () => {
+    const { records } = foldTrace([
+      run(0, [
+        entry(1, {
+          type: "tool_execution_start",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          args: { path: "fresh.md", content: "第一行" },
+        }),
+        entry(2, {
+          type: "tool_execution_end",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          result: {
+            ...toolResult("已写"),
+            details: { path: "fresh.md", created: true },
+          },
+          isError: false,
+        }),
+      ]),
+    ]);
+
+    expect(records[0].diff).toMatchObject({ path: "fresh.md", mode: "create" });
+  });
+
+  it("C153：超预算 / 老数据（details 没有 diff）→ 不加 diff、不抛", () => {
+    const { records } = foldTrace([
+      run(0, [
+        entry(1, {
+          type: "tool_execution_start",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          args: { path: "notes.md", content: "新一行" },
+        }),
+        entry(2, {
+          type: "tool_execution_end",
+          toolCallId: "call_w",
+          toolName: "write_file",
+          result: { ...toolResult("已写"), details: { path: "notes.md" } },
+          isError: false,
+        }),
+        entry(3, {
+          type: "tool_execution_start",
+          toolCallId: "call_d",
+          toolName: "delete_file",
+          args: { path: "gone.txt" },
+        }),
+        entry(4, {
+          type: "tool_execution_end",
+          toolCallId: "call_d",
+          toolName: "delete_file",
+          result: toolResult("已删"),
+          isError: false,
+        }),
+      ]),
+    ]);
+
+    expect(records.every((record) => record.diff === undefined)).toBe(true);
   });
 
   it("bash / 未知工具：不出 diff", () => {
