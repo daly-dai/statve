@@ -577,7 +577,7 @@ details: { path: rel, ...(diff ? { diff } : {}) },
 
 - `diff-block.tsx` 头部：`create` → 「新建」+ 只画 `+A`；**`delete` → 「删除」+ 只画 `−R`**（不画 `+0`，同 v1 的 create 规则）；`edit` 照旧 `+A −R`。
 - `tool-row.tsx`：现在 `diff.mode === "edit"` 才画 `−R` → 改成 `diff.mode !== "create"`（edit / delete 都画 `−R`）。
-- **新增的视觉只有「删除」那枚 tag + 整块红**：按 AGENTS 11.8，先出静态原型再看代码。⚠️ 2026-12-28 核实：v1 的原型 `workspace/prototype-b4-transcript-diff.html` 已随 2026-12-10 那批清理删掉（`workspace/` 下只剩三个别的原型）⇒ **重画一份** `workspace/prototype-b24-tool-diff.html`（单文件，含 delete_file 整块红 + 头部「删除」、write_file 覆盖、write_note 覆盖三个场景），用户看过点头再改 `app/`。
+- **新增的视觉只有「删除」那枚 tag + 整块红**：按 AGENTS 11.8，先出静态原型再看代码。⚠️ 2026-12-28 核实：v1 的原型 `workspace/prototype-b4-transcript-diff.html` 已随 2026-12-10 那批清理删掉（`workspace/` 下只剩三个别的原型）⇒ **重画一份** `workspace/prototype-b24-diff.html`（单文件，含 delete_file 整块红 + 头部「删除」、write_file 覆盖、write_note 覆盖三个场景），用户看过点头再改 `app/`。
 
 ### 13.9 明确不做（B24）
 
@@ -601,7 +601,7 @@ details: { path: rel, ...(diff ? { diff } : {}) },
 | `lib/tools/write-note/index.ts` + test | → `details.diff` | +12 |
 | `app/components/transcript/tool-row.tsx` | import 路径 + `−R` 条件 | +3 |
 | `app/components/transcript/diff-block.tsx` | import 路径 + `delete` 头部 | +10 |
-| `workspace/prototype-b24-tool-diff.html` | 新画（delete 整块红 + 覆盖写两个场景；先给用户看） | 新文件 |
+| `workspace/prototype-b24-diff.html` | 新画（delete 整块红 + 覆盖写两个场景；先给用户看） | 新文件 |
 
 不碰：`lib/agent/index.ts`（红线）、`app/lib/transcript/`（details 已透传）、JSONL 结构。
 
@@ -663,6 +663,6 @@ details: { path: rel, ...(diff ? { diff } : {}) },
 
 ### 14.4 开工前
 
-- 先画 `workspace/prototype-b24-tool-diff.html`（delete 头部「删除」+ 整块红、write_file 覆盖、write_note 覆盖）→ 用户看一眼点头 → 才动 `app/`（AGENTS 11.8）。v1 的旧原型已删，不能在上面补。
+- 先画 `workspace/prototype-b24-diff.html`（delete 头部「删除」+ 整块红、write_file 覆盖、write_note 覆盖）→ 用户看一眼点头 → 才动 `app/`（AGENTS 11.8）。v1 的旧原型已删，不能在上面补。
 - 新开分支（`feat/b24-b4b2-diff`，不叠在 `feat/b4b-transcript-diff` 上——那条已并入无界 while 的提交）。
 
