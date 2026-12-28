@@ -4,7 +4,7 @@
 // DiffBlock —— 转录里的一块红绿单栏 diff（B4b v1）
 // ============================================================
 // 职责一句话：**把 `StepDiff` 画出来**（头部 + 逐行 + 折叠），不算 diff
-// （算在 `app/lib/line-diff`，这里只负责画）。
+// （算在 `lib/line-diff`，这里只负责画）。
 //
 // 为什么单栏不并排（原型已定，DSH DiffBlock 同理）：转录列本来就窄，
 // 两栏一挤每行只剩二十来个字符，长行会折成一坨 —— 源码靠缩进读，折行就废了。
@@ -14,11 +14,12 @@
 //
 // 与原型的两处**有意**差异（用户 2026-12-25 定）：
 //   ① 不画 footer 的 `└ +A −R · path` —— 头部已经给了同一组数，footer 是重复；
-//   ② `mode === "create"` 只画 `+N`（不画 `−0`：没有删除侧，写个 0 只是噪音）。
+//   ② `mode === "create"` 只画 `+N`（不画 `−0`：没有删除侧，写个 0 只是噪音）；
+//      B24 的 `mode === "delete"` 对称：只画 `−N` + 头部「删除」标（不画 `+0`）。
 // ============================================================
 
 import { useState } from "react";
-import type { DiffRow, StepDiff } from "../../lib/line-diff";
+import type { DiffRow, StepDiff } from "@/lib/line-diff";
 import styles from "./diff-block.module.css";
 
 /** 默认最多画 16 行，超了折起来 */
@@ -63,12 +64,16 @@ export function DiffBlock({ path, mode, diff }: StepDiff) {
     <div>
       <div className={styles.head}>
         <span className={styles.path}>{path}</span>
-        <span className={styles.statAdd}>+{diff.added}</span>
-        {mode === "create" ? (
-          <span className={styles.tag}>新建</span>
-        ) : (
+        {/* create 只画 +A（不画 −0）；delete 只画 −R（不画 +0）；edit 两个都画。
+            B24 新增的只有 delete 这一支：头部「删除」标 + 整块红。 */}
+        {mode !== "delete" && (
+          <span className={styles.statAdd}>+{diff.added}</span>
+        )}
+        {mode !== "create" && (
           <span className={styles.statDel}>−{diff.removed}</span>
         )}
+        {mode === "create" && <span className={styles.tag}>新建</span>}
+        {mode === "delete" && <span className={styles.tag}>删除</span>}
       </div>
       <div className={styles.box}>
         {head.map((row, index) => (

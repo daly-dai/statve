@@ -13,7 +13,7 @@
 
 import { useMemo, useState, type ComponentType } from "react";
 import { Button } from "@/app/components/ui/button";
-import { stepDiffOf } from "../../lib/line-diff";
+import { stepDiffOf } from "@/lib/line-diff";
 import type { ProcessStep, ToolCategory } from "../../lib/transcript";
 import { DiffBlock } from "./diff-block";
 import {
@@ -118,8 +118,10 @@ export function ToolRow({ step, live }: ToolRowProps) {
         <span className={styles.stepStatus}>
           {diff && (
             <>
-              <span className={styles.stepDiffAdd}>+{diff.diff.added}</span>
-              {diff.mode === "edit" && (
+              {diff.mode !== "delete" && (
+                <span className={styles.stepDiffAdd}>+{diff.diff.added}</span>
+              )}
+              {diff.mode !== "create" && (
                 <span className={styles.stepDiffDel}>−{diff.diff.removed}</span>
               )}
             </>

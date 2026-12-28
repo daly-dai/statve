@@ -1,5 +1,5 @@
 // ============================================================
-// line-diff —— 行级 diff 的纯函数层（B4b v1 · 转录里的 diff）
+// line-diff —— 行级 diff 的纯函数层（B4b v1 + B24 工具 diff 补全）
 // ============================================================
 // 职责一句话：**把「改前 / 改后」两段文本算成能直接画的那些行**，别的一概不管
 // （不碰 DOM、不碰 React、不读消息、不落盘）。
@@ -171,10 +171,81 @@ export function buildLineDiff(
 
 export type StepDiff = {
   path: string;
-  /** create = 整块绿（新建文件，没有删除侧） */
-  mode: "edit" | "create";
+  /** create = 整块绿（新建文件，没有删除侧）；delete = 整块红（删除文件，没有新增侧） */
+  mode: "edit" | "create" | "delete";
   diff: LineDiff;
 };
+
+/**
+ * `details.diff` 的字符预算（B24）：rows 里所有 text 的字符合起来超过这个数 →
+ * **整份不存**（`clipDiffForDetails` 返回 null），前端退回老样式。
+ *
+ * 为什么是 16,000：这是写进 JSONL 的每步额外体积。一条工具结果里 16KB 级别的
+ * diff 已经是极端情况（400 行上限 + 3 行上下文本来就很少到这），再大就不值得为
+ * 一个「看个大概」把会话文件撑起来。**不截断成半份**：半份 diff 会骗人。
+ */
+export const DETAILS_DIFF_MAX_CHARS = 16_000;
+
+/** 把算好的 diff 过一遍字符预算；`null` 进 `null` 出；超预算 → `null` */
+export function clipDiffForDetails(diff: LineDiff | null): LineDiff | null {
+  if (diff === null) return null;
+  let chars = 0;
+  for (const row of diff.rows) {
+    if (row.kind === "gap") continue;
+    chars += row.text.length;
+  }
+  return chars > DETAILS_DIFF_MAX_CHARS ? null : diff;
+}
+
+/** 有限的数字（`details` 来自 JSONL，宁可一律验过） */
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** 一行的形状对不对（四种 kind 各验各的字段） */
+function isDiffRow(value: unknown): value is DiffRow {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as {
+    kind?: unknown;
+    count?: unknown;
+    oldNo?: unknown;
+    newNo?: unknown;
+    text?: unknown;
+  };
+  if (row.kind === "gap") return typeof row.count === "number";
+  if (row.kind === "ctx") {
+    return (
+      isFiniteNumber(row.oldNo) &&
+      isFiniteNumber(row.newNo) &&
+      typeof row.text === "string"
+    );
+  }
+  if (row.kind === "del") {
+    return isFiniteNumber(row.oldNo) && typeof row.text === "string";
+  }
+  if (row.kind === "add") {
+    return isFiniteNumber(row.newNo) && typeof row.text === "string";
+  }
+  return false;
+}
+
+/**
+ * `details.diff` 是不是一份合法的 `LineDiff`（B24）。
+ * **不信 details 里来的任何东西** —— 它来自 JSONL / 老数据，形状不对就退回老样式。
+ */
+export function isLineDiff(value: unknown): value is LineDiff {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as {
+    rows?: unknown;
+    added?: unknown;
+    removed?: unknown;
+  };
+  if (!Array.isArray(candidate.rows)) return false;
+  if (!isFiniteNumber(candidate.added) || !isFiniteNumber(candidate.removed)) {
+    return false;
+  }
+  return candidate.rows.every(isDiffRow);
+}
 
 /** `details` 是对象且 `created === true` 才算新建 —— 缺字段 / false 一律不算 */
 function isCreated(details: unknown): boolean {
@@ -197,8 +268,7 @@ function editDiffOf(args: Record<string, unknown>): StepDiff | null {
 }
 
 /**
- * `write_file`：v1 **只做新建**（`details.created === true`）——
- * 覆盖已有文件时参数里没有旧文，画不出「改前」，退到 B4b-2。
+ * `write_file` 新建（v1 / B24 不变）：`details.created === true` 才画整块绿。
  */
 function createDiffOf(
   args: Record<string, unknown>,
@@ -211,19 +281,62 @@ function createDiffOf(
   return diff === null ? null : { path, mode: "create", diff };
 }
 
+/** `details` 里服务端算好的 `details.diff`（已通过 isLineDiff）——没有就是老记录 */
+function storedDiffOf(details: unknown): LineDiff | null {
+  if (typeof details !== "object" || details === null) return null;
+  const diff = (details as { diff?: unknown }).diff;
+  return isLineDiff(diff) ? diff : null;
+}
+
+/** `details.path` 优先（write_note 的 fileName 不等于路径），没有就退 `args.path` */
+function pathOf(
+  args: Record<string, unknown>,
+  details: unknown,
+): string | null {
+  if (typeof details === "object" && details !== null) {
+    const detailPath = (details as { path?: unknown }).path;
+    if (typeof detailPath === "string") return detailPath;
+  }
+  return typeof args.path === "string" ? args.path : null;
+}
+
+/**
+ * B24：`write_file` 覆盖 / `delete_file` / `write_note` 覆盖 —— 旧文不在参数里，
+ * diff 是服务端写盘 / 删除前读盘算好、塞进 `details.diff` 的那一份。
+ */
+function storedDiffFor(
+  name: "write_file" | "delete_file" | "write_note",
+  args: Record<string, unknown>,
+  details: unknown,
+): StepDiff | null {
+  const diff = storedDiffOf(details);
+  if (diff === null) return null;
+  const path = pathOf(args, details);
+  if (path === null) return null;
+  return { path, mode: name === "delete_file" ? "delete" : "edit", diff };
+}
+
 /**
  * 从一步工具调用决定「能不能画 diff」；**不能 → null**（界面跟今天一模一样）。
  *
- * 判定顺序照详案 §7.4：先认工具名，再认参数，最后才看 details。
- * 没见过的工具（`delete_file` / `write_note` / `bash` / MCP / 扩展工具）不猜 —— 全部 null。
+ * 判定顺序照详案 §13.7（自上而下，先中先得）：
+ *   1/2 是 v1 的 `edit_file` 与 `write_file` 新建（从参数算）；
+ *   3–5 是 B24 的三个「旧文在服务端」的工具（只认 `details.diff`，且验过形状）；
+ *   6   其余一律 null（bash / MCP / 扩展 / 没 details.diff 的老记录）。
  */
 export function stepDiffOf(input: {
   name: string;
   args: Record<string, unknown>;
   details?: unknown;
 }): StepDiff | null {
-  if (input.name === "edit_file") return editDiffOf(input.args);
-  if (input.name === "write_file")
-    return createDiffOf(input.args, input.details);
+  const { name, args, details } = input;
+  if (name === "edit_file") return editDiffOf(args);
+  if (name === "write_file") {
+    const created = createDiffOf(args, details);
+    return created ?? storedDiffFor("write_file", args, details);
+  }
+  if (name === "delete_file")
+    return storedDiffFor("delete_file", args, details);
+  if (name === "write_note") return storedDiffFor("write_note", args, details);
   return null;
 }

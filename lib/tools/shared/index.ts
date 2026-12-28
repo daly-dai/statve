@@ -2,7 +2,7 @@
 // 工具共享纯函数与常量（lib/tools/ 内部）
 // ============================================================
 
-import { readdir, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 
 /**
@@ -86,4 +86,26 @@ export function countOccurrences(content: string, needle: string): number {
 /** 把字符串里的正则特殊字符转义，用于把用户输入安全地嵌进 RegExp */
 export function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * 读一份「旧文书」给 diff 用（B24）：写盘 / 删除前读一次，算改前改后的 hunk。
+ *
+ * **所有失败只回 null、不抛** —— 算不了 diff 不是工具失败的理由：
+ *   · 缺文件 / 不是普通文件（目录、设备）→ null；
+ *   · 超过 `maxBytes` → null（**不读**，避免把几十 MB 读进内存）；
+ *   · 读失败（权限等）→ null。
+ * 工具自己的报错逻辑（比如 delete_file 的「文件不存在」）照旧，不在这里抢。
+ */
+export async function readOldTextForDiff(
+  filePath: string,
+  maxBytes = 256 * 1024,
+): Promise<string | null> {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile() || info.size > maxBytes) return null;
+    return await readFile(filePath, "utf8");
+  } catch {
+    return null;
+  }
 }

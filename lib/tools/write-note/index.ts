@@ -11,7 +11,9 @@ import { dirname, relative } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
 import { resolveInsideWorkspace, stringArg } from "../path-utils";
+import { readOldTextForDiff } from "../shared";
 import { text } from "../../message";
+import { buildLineDiff, clipDiffForDetails } from "../../line-diff";
 
 export function createWriteNoteTool(
   workspaceRoot: string,
@@ -45,11 +47,22 @@ export function createWriteNoteTool(
         `notes/${fileName}`,
         permits,
       );
+      // B24：覆盖已有笔记时读旧文算 diff。对比的「新文」必须和实际写进盘的
+      // 同一个串（带结尾的 \n）—— 否则每次都会多出一个假的删除行。
+      const written = `${stringArg(args.content, "")}\n`;
+      const oldText = await readOldTextForDiff(notePath);
+      const diff =
+        oldText === null
+          ? null
+          : clipDiffForDetails(buildLineDiff(oldText, written));
       await mkdir(dirname(notePath), { recursive: true });
-      await writeFile(notePath, `${stringArg(args.content, "")}\n`, "utf8");
+      await writeFile(notePath, written, "utf8");
       return {
         content: [text(relative(workspaceRoot, notePath))],
-        details: { path: relative(workspaceRoot, notePath) },
+        details: {
+          path: relative(workspaceRoot, notePath),
+          ...(diff === null ? {} : { diff }),
+        },
       };
     },
   };

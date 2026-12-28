@@ -7,7 +7,9 @@ import { relative } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
 import { resolveInsideWorkspace, stringArg } from "../path-utils";
+import { readOldTextForDiff } from "../shared";
 import { text } from "../../message";
+import { buildLineDiff, clipDiffForDetails } from "../../line-diff";
 
 export function createDeleteTool(
   workspaceRoot: string,
@@ -46,11 +48,22 @@ export function createDeleteTool(
         throw new Error(`delete_file: ${args.path} 是目录，本工具只删除文件。`);
       }
 
+      // B24：删除前读一次旧文，新内容视为空 ⇒ 整块红（全是 del）。
+      // 读不了 / > 256KB / > 400 行 ⇒ 没有 diff，前端退回老样式（宁可不画，不画半份）。
+      const oldText = await readOldTextForDiff(filePath);
+      const diff =
+        oldText === null
+          ? null
+          : clipDiffForDetails(buildLineDiff(oldText, ""));
+
       await rm(filePath);
 
       return {
         content: [text(`已删除：${args.path}`)],
-        details: { path: relative(workspaceRoot, filePath) },
+        details: {
+          path: relative(workspaceRoot, filePath),
+          ...(diff === null ? {} : { diff }),
+        },
       };
     },
   };
