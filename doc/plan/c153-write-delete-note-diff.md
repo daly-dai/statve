@@ -114,3 +114,16 @@
 - `npm test`
 - `npm run lint`
 - `node scripts/check-plan.mjs`
+
+---
+
+## 五、实施记录（2026-12-28）
+
+- **分支**：`feat/c150-c153-workspace-fallback-trace-diff`（与 C150 同批；Owner 2026-12-28「直接在这一批里面一起写」）。
+- **改了哪几处**（对齐 §3.1）：
+  - `app/lib/trace-steps/index.ts`：`OpenTool` 加 `toolName` / `args`；`openTool` 删掉 `edit_file` 特判；`closeTool` 调 `stepDiffOf({ name, args, details: event.result.details })`，非 null 才挂 `record.diff`；`TraceRecord.diff` 注释改。
+  - `app/components/trace-inspector/index.tsx`：只改 `DIFF_TAB` 上方那句注释（列出四种记录）；逻辑未动。
+  - `app/lib/trace-steps/index.test.ts`：C151 的两条「v1 边界」用例改为 C153 的期望（嵌套 write_file 覆盖 / delete_file / write_note 出 diff），另补顶层 write_file 覆盖、write_file 新建（create 分支）、超预算/老数据（details 没 diff）、以及给两条 edit_file 反例补上 end 事件（不然测不到 close 时的判定）。
+- **实测**：拿 12-28 探针跑出来的真实轨迹 `workspace/c151-probe-nested-trace.jsonl` 过 `foldTrace` → 嵌套 `edit_file` / `write_file` / `delete_file` 三条都有 `diff`（write edit +2−2，delete −1）；顶层 codemode 没有。
+- **机械闸门**：`tsc --noEmit`、ESLint、全量 vitest 1937 passed / 2 skipped、`check-plan` 一致 ✅。
+- **终态**：§4.3 的人眼验收留 Owner 真机点（用他那条已有 write_file 覆盖记录的老会话就能看，不用重跑）。
