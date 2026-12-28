@@ -1,0 +1,141 @@
+/* ============================================================
+   diff-block.module.css —— 转录里的红绿单栏 diff（B4b v1）
+   ============================================================
+   数值全部照已确认的原型 workspace/prototype-b4-transcript-diff.html：
+   行号槽 38px（右对齐）· 符号槽 14px · 行高 1.75 · `white-space: pre` 不折行。
+
+   颜色只用 --diff-*（B4b 新增的 4 支），不复用 --pen-model / --pen-error：
+   那两支的语义是「谁的输出 / 出错」，这里说的是「加的行 / 删的行」。
+   ============================================================ */
+
+/* ---- 头部：路径 · +A · −R（新建时是 +A + 「新建」） ---- */
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.statAdd {
+  flex: none;
+  color: var(--diff-add);
+}
+
+.statDel {
+  flex: none;
+  color: var(--diff-del);
+}
+
+.tag {
+  flex: none;
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+/* ---- 体：横向滚动，**不折行**（源码靠缩进读） ---- */
+.box {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow-x: auto;
+  background: var(--plate);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.line {
+  display: flex;
+  line-height: 1.75;
+  white-space: pre;
+  min-width: max-content;
+}
+
+.no {
+  flex: none;
+  width: 38px;
+  padding-right: 8px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--ink-faint);
+  user-select: none;
+}
+
+.sign {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  user-select: none;
+}
+
+.text {
+  padding-right: 12px;
+}
+
+/* 加行 / 删行：整行淡底 + 三列同色 */
+.add {
+  background: var(--diff-add-bg);
+}
+
+.add .no,
+.add .sign,
+.add .text {
+  color: var(--diff-add);
+}
+
+.del {
+  background: var(--diff-del-bg);
+}
+
+.del .no,
+.del .sign,
+.del .text {
+  color: var(--diff-del);
+}
+
+.ctx .text {
+  color: var(--ink);
+}
+
+/* ---- 「中间还有 N 行没改」：不可点，占一整行 ---- */
+.gap {
+  padding: 3px 8px;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--recorder);
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  text-align: center;
+  white-space: pre;
+  user-select: none;
+}
+
+/* ---- 「⋯ 展开 N 行」：折叠时唯一可点的一条 ---- */
+.fold {
+  display: block;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--recorder);
+  color: var(--ink-mid);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.fold:hover {
+  color: var(--ink);
+}

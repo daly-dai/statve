@@ -2,7 +2,7 @@
 // write_file —— 写任意工作区文件（Phase 3）
 // ============================================================
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, relative } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
@@ -45,6 +45,17 @@ export function createWriteTool(
       if (await isDirectory(filePath)) {
         throw new Error(`write_file: ${args.path} 是一个目录，无法写入。`);
       }
+      // 写盘前问一次「这文件本来在不在」（B4b v1，详案 §7.2）。
+      // 为什么只有 `ENOENT` 算新建：权限、路径非法之类的失败不是「文件不存在」，
+      // 把它们算成新建会让转录里画出一整块绿（假的新建）—— 那比不画更糟，
+      // 所以其余错误照常抛出去。
+      let created = false;
+      try {
+        await stat(filePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        created = true;
+      }
       // 创建目录
       await mkdir(dirname(filePath), { recursive: true });
       // 写文件
@@ -52,7 +63,7 @@ export function createWriteTool(
       // 返回结果
       return {
         content: [text(relative(workspaceRoot, filePath))],
-        details: { path: relative(workspaceRoot, filePath) },
+        details: { path: relative(workspaceRoot, filePath), created },
       };
     },
   };

@@ -261,6 +261,37 @@ describe("buildTranscript：工具与结局", () => {
   });
 });
 
+// ---------- B4b v1（§7.3）：工具结果的 details 透传 ----------
+
+describe("buildTranscript：details 透传（B4b v1）", () => {
+  it("toolResult 带 details ⇒ 对应 step 拿到的是同一个对象", () => {
+    const details = { path: "a.txt", created: true };
+    const [turn] = buildTranscript([
+      user("写个文件"),
+      assistant([call("w1", "write_file", { path: "a.txt", content: "x" })]),
+      { ...result("w1", "write_file", "a.txt"), details },
+      assistant([text("写好了")]),
+    ]);
+
+    const step = turn.steps[0];
+    if (step.kind !== "tool") throw new Error("期望是一条工具步");
+    // 同一个引用：折叠只负责搬运，不改也不深拷贝
+    expect(step.details).toBe(details);
+  });
+
+  it("不带 details（老记录）⇒ undefined，不编一个空对象", () => {
+    const [turn] = buildTranscript([
+      user("写个文件"),
+      assistant([call("w1", "write_file", { path: "a.txt", content: "x" })]),
+      result("w1", "write_file", "a.txt"),
+    ]);
+
+    const step = turn.steps[0];
+    if (step.kind !== "tool") throw new Error("期望是一条工具步");
+    expect(step.details).toBeUndefined();
+  });
+});
+
 describe("类别与计数", () => {
   it("工具名映射到类别；没见过的落 other", () => {
     expect(toolCategoryOf("read_file")).toBe("read");
