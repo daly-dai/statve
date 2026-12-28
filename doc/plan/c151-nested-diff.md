@@ -102,12 +102,32 @@ export type TraceRecord = {
 
 ### 3.5 不碰
 
-- `lib/agent/index.ts`（红线）、`lib/agent/tool-call/*`、JSONL 结构、trace 文件格式、`app/lib/transcript/*`（转录）、trace-viewer 布局。
+- `lib/agent/index.ts`（红线）、`lib/agent/tool-call/*`、JSONL 结构、trace 文件格式、`app/lib/transcript/*`（转录）。
+- trace-viewer 的**布局**不动（不断言不碰：3.7 要改它的选中状态）
 
-### 3.6 原型（AGENTS 11.8，动手前）
+### 3.6 改动 C · 轨迹详情面板「默认可关」（Owner 2026-12-28 追加）
+
+> 原话：「目前轨迹详情是一直在右侧打开的 然后点击切换 我现在先搞做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」
+
+- **现状**：面板常驻右侧 —— 没选时用 `?? latest`（`app/components/trace-viewer/index.tsx:72-73`）兜底选中「最后一条记录」，所以一进轨迹 tab 面板就开着，且没有关掉的办法。
+- **改成**：
+  1. **默认关闭**：组件挂载时 `selectedId = null`，**去掉 `?? latest` 兜底**（不自动选中任何记录）。进轨迹 tab → 只有列表，右边没有面板。
+  2. **选中才展示**：点列表里任意一条记录 → 面板打开、显示那条（`selectRecord` 已经有）。
+  3. **手动关闭**：面板头部加一个关闭按钮（×）→ `selectedId = null`、面板消失；再点任意一条 → 又开。
+  4. **点另一条**：面板保持开着、内容切换（和今天一样）。
+- **一个状态，不新增布尔**：开 / 关 = `selectedId` 是不是 `null`（`trace-viewer/index.tsx:46` 已有的状态）。不新增 `open` 布尔 —— 两个状态会不同步（关了但还记着上一条 = 下次点开是旧记录）。
+- **对现有行为的影响（要报出来，不是顺手改）**：
+  - 「最后一条记录被自动选中」没了 —— 新 record 到达**不再自动弹开**面板（live 时也不弹）。
+  - 面板关着时**不渲染** `TraceInspector`（`trace-viewer/index.tsx:221`），列表区占满宽度（布局回流，就是它的自然表现）。
+  - **「跳转」入口要重新打开面板**：`onGoto`（计时 tab 的跳转链接 / 错误跳转 / `selectRecord`，`:113` 会 `setSelectedId(id)`）→ 本来就会把 id 设上、面板随之打开 —— 这把「跳过去却看不到详情」的坑堵住了。验收要覆盖。
+  - 切换 tab 再回来仍是关闭（组件重挂载 → 初始值）。
+  - **动到 `app/components/trace-viewer/index.tsx`**（`?? latest` 那两行 + 传 `onClose`）与 `trace-inspector/index.tsx`（关按钮）。**不碰红线 `lib/agent/index.ts`**；不动任何数据。
+
+### 3.7 原型（AGENTS 11.8，动手前）
 
 - `workspace/prototype-c151-trace-diff.html`：轨迹检查器里「改动」tab 的**改前 vs 改后并排**（用探针轨迹里真实那条嵌套 `edit_file` 调用；显示 tab 条多出来的「改动」+ `DiffBlock` 展开的样子；再看一条没有 diff 的记录：tab 条仍只有原来的三个）。
 - 跑的数据样例拷贝到 `workspace/` 下（别引用 `scratch`）。
+- **加上 3.6 的形态**：进轨迹 tab 默认只有列表（右边**没有**面板）→ 点 `edit_file` 那条才打开 → 点 × 关掉 → 再点另一条又开；没有 `diff` 的记录点开后仍是三个 tab。
 - 看过点头再动代码。
 
 ---
@@ -127,28 +147,38 @@ export type TraceRecord = {
 
 > 夹具规则（AGENTS 11.5 ②）：用真 `foldTrace` 的输入形状（`tool_execution_start` / `tool_execution_end` 事件）；夹具不超过十来行；**不手造「真实数据里不存在的状态」**。
 
-### 4.2 组件（`app/components/trace-inspector/index.test.tsx` 新增）
+### 4.2 组件（`app/components/trace-viewer/index.test.tsx` 新增 —— 3.6 可关闭）
+
+9. 刚进轨迹 tab（没有任何选中）→ **没有面板**（`TraceInspector` 不渲染）—— 去掉 `?? latest` 兜底。
+10. 点列表里一条记录 → 面板出现、显示那条；点 × → 面板消失；再点一条 → 面板又出现。
+11. 面板开着时点另一条 → 内容切换、面板保持开着。
+12. 跳转入口（`onGoto` / 错误跳转）→ 面板打开到目标记录（不是关了还看不见）。
+13. 新记录到达（`fold.records` 变长）而面板关着 → **不会自己弹开**。
+
+### 4.3 组件（`app/components/trace-inspector/index.test.tsx` 新增）
 
 9. 记录带 `diff` → tabs 里有「改动」；点开渲染 `DiffBlock`（能看到 `+` / `−` 行）。
 10. 记录带 `diff` → **默认打开「改动」**（`defaultInspectorTab` 返回 `"diff"`）。
 11. 记录没有 `diff` → 没有「改动」tab，且默认仍是 `"params"`（现有查看习惯不被改坏）。
 
-### 4.3 人眼（Owner 真机）
+### 4.4 人眼（Owner 真机）
 
 1. 跑一个 codemode 会话，脚本里 `tools.edit_file(…)` 改一处 → 打开轨迹 tab → 点开那条嵌套子行 → 默认落在「改动」tab，看到红绿 diff。
 2. 一条没有 diff 的工具记录（`bash` / 嵌套 `write_file`）→ tab 条和今天一致，没有「改动」。
 3. 顶层 `edit_file` 在轨迹里看到的 diff 和转录里一模一样。
 4. 老 run 的嵌套 `edit_file` 照样出 diff。
 5. 轨迹列表 / 时间轴没有变化（没加新行、没改布局）。
+6. 进轨迹 tab → 右侧**没有**面板，列表占满宽度；点任意一条 → 面板出现；点 × → 面板消失；再点一条 → 又出现。
+7. 关着面板时新记录进来 → 不会自己弹开。
 
-### 4.4 机械闸门
+### 4.5 机械闸门
 
 - `npm run type-check`
 - `npm test`
 - `npm run lint`
 - `node scripts/check-plan.mjs`
 
-### 4.5 开工前
+### 4.6 开工前
 
 - 先画 `workspace/prototype-c151-trace-diff.html` → 用户看一眼点头 → 才动 `app/`。
 - 从 `main` 拉分支 `feat/c151-trace-nested-diff`（一批一分支）。
