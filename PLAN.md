@@ -205,6 +205,7 @@
 | C127 | **扩展注册 MCP server**：`registerMcpServer` 在运行时加一台 MCP | C117「后续规划」；参考 pi。接现有进程级 MCP host + 配置文件 | — |
 | C131 | **扩展间事件总线 `api.events`**：扩展 A 发事件，扩展 B 收 | C117「后续规划」；2026-12-23 没选进 v1 | — |
 | C142 | **会话列表支持拖拽排序与会话固定**：侧栏里可以拖拽调整会话顺序；可以把某个会话固定（置顶，不随最近活跃被顶下去） | 用户 2026-12-24 提出「拖拽排序和会话固定」；现状：侧栏按工作空间分组、组内按 `updatedAt` 倒序（`app/lib/session-groups/index.ts:112-114`），`SessionSummary` 只有 id / title / updatedAt / preview / cwd（`app/services/sessions/types.ts:9-18`），没有固定或手动顺序字段；参考项目待侦察 | — |
+| C153 | **轨迹里的 `write_file` 覆盖、`delete_file`、`write_note` 也出 diff**（顶层和嵌套都接，数据源是工具结果的 `details.diff`，判定复用 `stepDiffOf`） | C151 §3.1 注明「v1 不做，另立一条」；Owner 2026-12-28：「我只有 write_file 的轨迹」 | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
