@@ -126,4 +126,6 @@
   - `app/lib/trace-steps/index.test.ts`：C151 的两条「v1 边界」用例改为 C153 的期望（嵌套 write_file 覆盖 / delete_file / write_note 出 diff），另补顶层 write_file 覆盖、write_file 新建（create 分支）、超预算/老数据（details 没 diff）、以及给两条 edit_file 反例补上 end 事件（不然测不到 close 时的判定）。
 - **实测**：拿 12-28 探针跑出来的真实轨迹 `workspace/c151-probe-nested-trace.jsonl` 过 `foldTrace` → 嵌套 `edit_file` / `write_file` / `delete_file` 三条都有 `diff`（write edit +2−2，delete −1）；顶层 codemode 没有。
 - **机械闸门**：`tsc --noEmit`、ESLint、全量 vitest 1937 passed / 2 skipped、`check-plan` 一致 ✅。
-- **终态**：§4.3 的人眼验收留 Owner 真机点（用他那条已有 write_file 覆盖记录的老会话就能看，不用重跑）。
+- **终态**：全部完成（验收 §4.1 八条 + §4.2 组件用例 + §4.3 人眼 + §4.4 机械闸门）。
+  - 人眼验收：Owner 2026-12-28 15:10「目前来看应该没啥问题」（PM 理解为 C153 真机已确认、C150 原型亦可）；此前已并入 `7.3.7`（`49ea157`，合并 `aa90ccc`）。
+  - §4.3 第 4 条（新建文件走 create 绿块）与第 5 条（行摘要无 `+A −R`）由既有用例与 C151 的「不加小标」决议兜底，未另行真机目验。
