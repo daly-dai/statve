@@ -135,6 +135,15 @@ export type TraceRecord = {
 
 ### 4.3 人眼（Owner 真机）
 
+> ⚠️ **前置检查（2026-12-28 加，Owner 真机验收前先跑）**：先 `netstat -ano | findstr :3000` 拿到占用 3000 端口的 PID（进程号），再沿它的「父亲链」往上找，看是 `next dev` 还是 `next start` —— 监听 3000 的进程本身只显示 `start-server.js`，看不出 dev / start，所以必须往上找：
+>
+> ```powershell
+> powershell -NoProfile -Command '$p=(Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object -First 1).OwningProcess; while($p){$q=Get-CimInstance Win32_Process -Filter "ProcessId=$p"; "$p  $($q.CommandLine)"; if($q.CommandLine -match "next\s+(dev|start)"){break}; $p=$q.ParentProcessId}'
+> ```
+>
+> 输出里出现 `next dev` 才算过；出现 `next start`（跑的是 `.next` 里旧的构建产物，不热更新）⇒ **先停掉它、在 3000 上起 `next dev`，再验收**。
+> 为什么写进验收：2026-12-28 实测踩过——分支上的代码是对的，但 3000 上跑着 12-24 起的 `next start`、服务 12-22 的构建产物，Owner 看到的还是旧界面。
+
 1. 跑一个 codemode 会话，脚本里 `tools.edit_file(…)` 改一处 → 打开轨迹 tab → 点开那条嵌套子行 → 默认落在「改动」tab，看到红绿 diff。
 2. 一条没有 diff 的工具记录（`bash` / 嵌套 `write_file`）→ tab 条和今天一致，没有「改动」。
 3. 顶层 `edit_file` 在轨迹里看到的 diff 和转录里一模一样。

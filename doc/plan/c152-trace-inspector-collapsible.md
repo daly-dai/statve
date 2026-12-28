@@ -114,6 +114,15 @@
 
 ### 4.2 人眼（Owner 真机）
 
+> ⚠️ **前置检查（2026-12-28 加，Owner 真机验收前先跑）**：先 `netstat -ano | findstr :3000` 拿到占用 3000 端口的 PID（进程号），再沿它的「父亲链」往上找，看是 `next dev` 还是 `next start` —— 监听 3000 的进程本身只显示 `start-server.js`，看不出 dev / start，所以必须往上找：
+>
+> ```powershell
+> powershell -NoProfile -Command '$p=(Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object -First 1).OwningProcess; while($p){$q=Get-CimInstance Win32_Process -Filter "ProcessId=$p"; "$p  $($q.CommandLine)"; if($q.CommandLine -match "next\s+(dev|start)"){break}; $p=$q.ParentProcessId}'
+> ```
+>
+> 输出里出现 `next dev` 才算过；出现 `next start`（跑的是 `.next` 里旧的构建产物，不热更新）⇒ **先停掉它、在 3000 上起 `next dev`，再验收**。
+> 为什么写进验收：2026-12-28 实测踩过——分支上的代码是对的，但 3000 上跑着 12-24 起的 `next start`、服务 12-22 的构建产物，Owner 看到的还是旧界面。
+
 1. 打开轨迹 tab → 右侧没有详情面板，列表占满；顶部泳道总览还在。
 2. 点任意一条记录 → 面板出现；点 × → 消失；再点任意一条 → 又出现。
 2b. 面板开着时按 Esc → 收起。
