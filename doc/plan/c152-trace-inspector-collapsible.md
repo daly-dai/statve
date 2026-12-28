@@ -132,7 +132,7 @@
 ### 4.4 开工前
 
 - 原型已看过并点头（Owner 2026-12-28 14:38「ui没问题 相关功能 一起做掉吧」）—— 原型在 [prototype-c151-trace-diff.html](alma://file/my2lrnhasm1fo70duiq/workspace/prototype-c151-trace-diff.html)（3.7）。
-- 从 `main` 拉分支 `feat/c151-c152-trace-diff-inspector` —— **C151 + C152 同批、一条分支**（Owner 2026-12-28 定「两个 plan 一起做」）。
+- 从 `main` 拉分支 `feat/c151-c152-trace-diff` —— **C151 + C152 同批、一条分支**（Owner 2026-12-28 定「两个 plan 一起做」）。
 
 ---
 
