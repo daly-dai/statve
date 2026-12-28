@@ -9,6 +9,7 @@ import {
   escapeRegExp,
   listFiles,
   listFilesForSearch,
+  readOldTextForDiff,
   truncate,
 } from ".";
 import {
@@ -101,5 +102,42 @@ describe("listFilesForSearch —— grep/find 的搜索起点可以是文件", (
     await expect(
       listFilesForSearch(join(root, "missing.txt"), root),
     ).rejects.toThrow(/ENOENT/);
+  });
+});
+
+// ---------- B24（§14.1 第 20 条）：readOldTextForDiff ----------
+
+describe("readOldTextForDiff —— 读旧文给 diff 用", () => {
+  let root: string;
+
+  beforeAll(async () => {
+    root = await createFixtureWorkspace();
+  });
+
+  afterAll(async () => {
+    await destroyFixtureWorkspace(root);
+  });
+
+  it("正常文件 ⇒ 返回文件内容", async () => {
+    await expect(readOldTextForDiff(join(root, "a.txt"))).resolves.toBe(
+      "hello world",
+    );
+  });
+
+  it("缺文件 ⇒ null（不抛）", async () => {
+    await expect(
+      readOldTextForDiff(join(root, "b24-no-such.txt")),
+    ).resolves.toBeNull();
+  });
+
+  it("目录 ⇒ null", async () => {
+    await expect(readOldTextForDiff(join(root, "sub"))).resolves.toBeNull();
+  });
+
+  it("超字节上限 ⇒ null（不读）", async () => {
+    // a.txt 是 11 字节；把上限压到 4 字节即可触发
+    await expect(
+      readOldTextForDiff(join(root, "a.txt"), 4),
+    ).resolves.toBeNull();
   });
 });

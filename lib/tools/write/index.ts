@@ -7,8 +7,9 @@ import { dirname, relative } from "node:path";
 import type { RegisteredTool } from "../types";
 import type { EscapePermits } from "../../permission/tool-escape";
 import { resolveInsideWorkspace, stringArg } from "../path-utils";
-import { isDirectory } from "../shared";
+import { isDirectory, readOldTextForDiff } from "../shared";
 import { text } from "../../message";
+import { buildLineDiff, clipDiffForDetails } from "../../line-diff";
 
 export function createWriteTool(
   workspaceRoot: string,
@@ -56,14 +57,26 @@ export function createWriteTool(
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         created = true;
       }
+      // B24：覆盖已有文件时，旧文不在参数里 —— 写盘前读一次盘，把算好的 hunk
+      // 放进 details.diff（不存旧文全文）。新建不走这里（前端走 v1 的 created 绿块）。
+      const content = stringArg(args.content, "");
+      const oldText = created ? null : await readOldTextForDiff(filePath);
+      const diff =
+        oldText === null
+          ? null
+          : clipDiffForDetails(buildLineDiff(oldText, content));
       // 创建目录
       await mkdir(dirname(filePath), { recursive: true });
       // 写文件
-      await writeFile(filePath, stringArg(args.content, ""), "utf8");
+      await writeFile(filePath, content, "utf8");
       // 返回结果
       return {
         content: [text(relative(workspaceRoot, filePath))],
-        details: { path: relative(workspaceRoot, filePath), created },
+        details: {
+          path: relative(workspaceRoot, filePath),
+          created,
+          ...(diff === null ? {} : { diff }),
+        },
       };
     },
   };

@@ -3,7 +3,7 @@
 // ============================================================
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import type * as fsPromises from "node:fs/promises";
 import { join } from "node:path";
 import { createWriteTool } from "../write";
@@ -120,5 +120,73 @@ describe("write_file：details.created", () => {
     ).rejects.toMatchObject({ code: "EACCES" });
     // 文件没被写出来（readFile 没被 mock，报的就是真缺文件）
     await expect(readFile(join(root, "denied.txt"), "utf8")).rejects.toThrow();
+  });
+});
+
+// ---------- B24（§14.1 第 9–13 条）：覆盖已有文件 → details.diff ----------
+
+describe("write_file：details.diff（B24）", () => {
+  it("⑨ 覆盖已有文件 ⇒ created:false，且 details.diff 的计数对得上", async () => {
+    await writeFile(join(root, "b24-overwrite.txt"), "a\nb", "utf8");
+    const result = await tool.execute({
+      path: "b24-overwrite.txt",
+      content: "a\nB",
+    });
+    expect(result.details).toMatchObject({ created: false });
+    const details = result.details as {
+      diff?: { added: number; removed: number; rows: unknown[] };
+    };
+    expect(details.diff?.added).toBe(1);
+    expect(details.diff?.removed).toBe(1);
+    expect(details.diff?.rows.length).toBeGreaterThan(0);
+  });
+
+  it("⑩ 覆盖但内容没变 ⇒ details.diff 是 undefined（不画空 diff）", async () => {
+    await writeFile(join(root, "b24-same.txt"), "same\n", "utf8");
+    const result = await tool.execute({
+      path: "b24-same.txt",
+      content: "same\n",
+    });
+    expect(result.details).toMatchObject({ created: false });
+    expect((result.details as { diff?: unknown }).diff).toBeUndefined();
+  });
+
+  it("⑪ 新建 ⇒ created:true、details.diff 是 undefined（走 v1 的绿块）", async () => {
+    const result = await tool.execute({
+      path: "b24-brand-new.txt",
+      content: "fresh\nline",
+    });
+    expect(result.details).toMatchObject({ created: true });
+    expect((result.details as { diff?: unknown }).diff).toBeUndefined();
+  });
+
+  it("⑫ 旧文超过 256KB ⇒ 没有 details.diff，写盘照常成功", async () => {
+    const big = "x".repeat(300 * 1024);
+    await writeFile(join(root, "b24-big.txt"), big, "utf8");
+    const result = await tool.execute({
+      path: "b24-big.txt",
+      content: "shorter",
+    });
+    expect(result.details).toMatchObject({ created: false });
+    expect((result.details as { diff?: unknown }).diff).toBeUndefined();
+    expect(await readFile(join(root, "b24-big.txt"), "utf8")).toBe("shorter");
+  });
+
+  it("⑬ 旧文 200 行 × 100 字符 ⇒ diff 文本超 16,000 字符 ⇒ 没有 details.diff", async () => {
+    const line = (tag: string, k: number) =>
+      `${tag}${String(k).padStart(3, "0")}${"x".repeat(96)}`;
+    const oldText = Array.from({ length: 200 }, (_, k) => line("o", k)).join(
+      "\n",
+    );
+    const newText = Array.from({ length: 200 }, (_, k) => line("n", k)).join(
+      "\n",
+    );
+    await writeFile(join(root, "b24-wide.txt"), oldText, "utf8");
+    const result = await tool.execute({
+      path: "b24-wide.txt",
+      content: newText,
+    });
+    expect(result.details).toMatchObject({ created: false });
+    expect((result.details as { diff?: unknown }).diff).toBeUndefined();
   });
 });
