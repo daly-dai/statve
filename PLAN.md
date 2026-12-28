@@ -161,6 +161,7 @@
 
 
 #### 7.3.1 当前在做（进行中）
+| B24 | **B4b-2 · 工具 diff 补全**：`write_file` 覆盖 / `delete_file`（整块红）/ `write_note` 覆盖 —— 服务端在写盘 / 删除前读一次旧文，算好的 hunk 存 `details.diff`（不存旧文全文；行数 400 / 旧文 256KB / 文本 16,000 字符三道上限，超了退老样式）；`line-diff` 挪到 `lib/` 共用 | B4b v1 的后续切片（§十二 PM 切法）+ Developer 四条核对；DSH DiffBlock（一手） | `doc/plan/b4-diff-preview.md`（**详细设计 §十三 + 验收 §十四 · 定案**；先补 delete 原型再动 app） |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
@@ -190,7 +191,6 @@
 | C129 | **扩展每轮改上下文 / 消息**：每轮调模型前让扩展改历史 / 系统提示词（pi 的 `context` / `message_end` 改写） | C117「后续规划」；⚠️ **动红线 `lib/agent/index.ts`** → 先精读 pi → 对比 → 展示 → 用户拍板 → 独立 commit | — |
 | C130 | **扩展自定义渲染 / 主题 / 工具卡**：控制消息 / 工具结果怎么显示 | C117「后续规划」；前端大工程，先静态 demo | — |
 | B23 | **run 内上下文自保**：解除轮次上限后，引擎每轮之间不检查上下文长度，`maybeCompact` 只在 `runAgentLoop` 返回后跑（`app/api/chat/_pipeline/index.ts:241`）—— 超长 run 会一路累积到模型端报错才退出。补一个「每轮结束时询问调用方」的钩子（pi 的 `shouldStopAfterTurn`）让 run 内能压缩 / 收尾 ⚠️ 动红线 `lib/agent/index.ts`（须先精读 pi → 对比 → 展示 → 用户拍板） | 2026-12-25 Developer 在验证「轮次上限 36 → 无上限」时发现 | — |
-| B24 | **B4b-2 · 工具 diff 补全**：`write_file` 覆盖 / `delete_file`（整块红）/ `write_note` 覆盖 —— 服务端在写盘 / 删除前读一次旧文，算好的 hunk 存 `details.diff`（不存旧文全文；行数 400 / 旧文 256KB / 文本 16,000 字符三道上限，超了退老样式）；`line-diff` 挪到 `lib/` 共用 | B4b v1 的后续切片（§十二 PM 切法）+ Developer 四条核对；DSH DiffBlock（一手） | `doc/plan/b4-diff-preview.md`（**详细设计 §十三 + 验收 §十四 · 定案**；先补 delete 原型再动 app） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
 
