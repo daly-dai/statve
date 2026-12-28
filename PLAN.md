@@ -161,6 +161,7 @@
 
 
 #### 7.3.1 当前在做（进行中）
+| C151 | **codemode 嵌套调用里的 `edit_file` 也出 diff**：嵌套调用在转录里没有工具行（只在轨迹里按 `parentToolCallId` 折叠可见）——在轨迹视图的检查器里给它画 diff（v1 只接 `edit_file`，从 args 当场算；新 tab「改动」复用 `DiffBlock`；转录不动；嵌套 write/delete 另立一条） | B24 终态表的「明确不做」那一格：§13.9 划出去、另立一条；前置已交付：C75（嵌套调用带 `parentToolCallId`，轨迹里能折叠）+ C69（codemode） | `doc/plan/c151-nested-diff.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
