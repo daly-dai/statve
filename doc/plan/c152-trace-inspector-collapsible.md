@@ -114,6 +114,15 @@
 
 ### 4.2 人眼（Owner 真机）
 
+> ⚠️ **前置检查（2026-12-28 加，Owner 真机验收前先跑）**：先 `netstat -ano | findstr :3000` 拿到占用 3000 端口的 PID（进程号），再沿它的「父亲链」往上找，看是 `next dev` 还是 `next start` —— 监听 3000 的进程本身只显示 `start-server.js`，看不出 dev / start，所以必须往上找：
+>
+> ```powershell
+> powershell -NoProfile -Command '$p=(Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object -First 1).OwningProcess; while($p){$q=Get-CimInstance Win32_Process -Filter "ProcessId=$p"; "$p  $($q.CommandLine)"; if($q.CommandLine -match "next\s+(dev|start)"){break}; $p=$q.ParentProcessId}'
+> ```
+>
+> 输出里出现 `next dev` 才算过；出现 `next start`（跑的是 `.next` 里旧的构建产物，不热更新）⇒ **先停掉它、在 3000 上起 `next dev`，再验收**。
+> 为什么写进验收：2026-12-28 实测踩过——分支上的代码是对的，但 3000 上跑着 12-24 起的 `next start`、服务 12-22 的构建产物，Owner 看到的还是旧界面。
+
 1. 打开轨迹 tab → 右侧没有详情面板，列表占满；顶部泳道总览还在。
 2. 点任意一条记录 → 面板出现；点 × → 消失；再点任意一条 → 又出现。
 2b. 面板开着时按 Esc → 收起。
@@ -131,8 +140,8 @@
 
 ### 4.4 开工前
 
-- 先画 `workspace/prototype-c152-inspector-collapsible.html` → Owner 点头 → 才动 `app/`。
-- 从 `main` 拉分支（一批一分支；可以和 C151 同批，也可以单独一批，由 Owner 定）。
+- 原型已看过并点头（Owner 2026-12-28 14:38「ui没问题 相关功能 一起做掉吧」）—— 原型在 [prototype-c151-trace-diff.html](alma://file/my2lrnhasm1fo70duiq/workspace/prototype-c151-trace-diff.html)（3.7）。
+- 从 `main` 拉分支 `feat/c151-c152-trace-diff` —— **C151 + C152 同批、一条分支**（Owner 2026-12-28 定「两个 plan 一起做」）。
 
 ---
 
@@ -141,3 +150,20 @@
 - 没有阻塞项：状态（`selectedId`）、选中入口（`selectRecord`）、泳道总览的 props（`selectedId?`）都在。
 - 唯一的事：**原型形态**（3.7）要 Owner 看过才动代码（AGENTS 11.8）。
 - 一句话待 Owner 确认（我在这里先拍）：**泳道总览保留、只是不画虚线**（不是把总览一起藏掉）—— 见 3.2。
+
+
+---
+
+## 六、实施记录（2026-12-28）
+
+- **分支**：`feat/c151-c152-trace-diff`（与 C151 同批）。
+- **改了哪几处**（对齐 §3.6）：
+  - `app/components/trace-viewer/index.tsx`：`selected` 去掉 `?? latest`（`selectedId === null` ⇔ 面板关）；`activeRun = selected?.runIndex ?? latest?.runIndex`（泳道总览照旧在，只是没选中就不画 needle）；列表行 `onSelect` 做 toggle（再点已选中行 → 收起），`selectRecord` 本身不动（「下一个错误」/ 泳道 `onPick` / 检查器 `onGoto` 仍总是打开）；Esc 用 `document` 的 `keydown` 监听（面板开着才挂，`@/app/lib/keys` 的 `isEditableTarget` 让输入框里的 Esc 不被抢）；检查器改为 `{selected ? <TraceInspector … onClose={() => setSelectedId(null)} /> : null}`；`.body` 挂 `data-inspector` 属性。
+  - `app/components/trace-viewer/index.module.css`：`data-inspector="closed"` → 单列栅格、列表右边框去掉；≤800px 的栅格同步。
+  - `app/components/trace-inspector/index.tsx` + `index.module.css`：新 `onClose` prop + 头部 × 按钮（`aria-label="关闭详情"`，24px，hover 底色用 `--feed-hover`）。
+  - `app/components/trace-viewer/index.test.tsx`：文件头 `// @vitest-environment jsdom`；原「检查器默认跟着最后一条」的断言反转为「默认不渲染」；新增 8 条真挂载用例（§4.1 的 1–8b）。
+  - `package.json` / `pnpm-lock.yaml`：新增 devDependency **`jsdom`**——§4.1 的点击 / Esc 用例要 DOM；vitest 配置未动，按文件头 pragma 切环境。
+- **单测**：§4.1 的 1–8b 全部落地（`TraceViewer —— C152 详情面板开 / 关`）。jsdom 缺的 `HTMLElement.prototype.scrollTo` / `Element.prototype.scrollIntoView` 在 `beforeEach` 里补空实现；底部 `ServiceActivity` 的 `fetch` stub 成永不返回（它的 async setState 会冒 act 警告，本文件不测它）。
+- **机械闸门**：`tsc --noEmit`、ESLint 全仓、全量 vitest 1933 passed / 2 skipped、`check-plan` 一致 ✅。
+- **终态**：§4.2 的人眼验收留 Owner 真机点；§4.4 的「原型点头」已满足（Owner 2026-12-28 14:38「ui没问题 相关功能 一起做掉吧」）。
+

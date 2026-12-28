@@ -103,6 +103,15 @@
   min-height: 0;
 }
 
+/* C152：详情关着 → 列表占满整宽，不留空占位、不留分隔线 */
+.body[data-inspector="closed"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.body[data-inspector="closed"] .list {
+  border-right: 0;
+}
+
 .list {
   min-height: 0;
   overflow-y: auto;
@@ -152,5 +161,13 @@
   .list {
     border-right: 0;
     border-bottom: 1px solid var(--line-soft);
+  }
+
+  .body[data-inspector="closed"] {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .body[data-inspector="closed"] .list {
+    border-bottom: 0;
   }
 }
