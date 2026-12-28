@@ -176,7 +176,6 @@
 | C32 | **项目级 agent 配置目录 `.statve/`**（含项目级技能 **+ `mcp.json`**），与用户级合并。用户 2026-09-17 定「下个版本要加上」；**2026-12-07 定「肯定要支持项目级和全局两种级别的 mcp」，但「当前只做全局的，工作空间级别加到 plan 里就好」** ⇒ 本项现在**不排期**；⚠️ 技能的**读取**已支持两级（C50 的四层根，缺的是"面板能管 + 同名可见诊断"） | **待侦察**（Claude Code `.claude/` / codex / DSH / opencode —— 尚未读过） | `doc/plan/c32-project-config.md`（材料已归位 · 未定案） |
 | C37 | **技能清单的规模策略**：可见技能上百时，提示词里那份清单怎么办（用户定性：**优化，不是缺陷**） | 用户 2026-09-17 提出 + 本机实测（21 条 / 4,390 字符）+ 各家一手对照；**触发条件：可见技能 > 40 条，或清单 > 8,000 字符** | `doc/plan/c37-skill-catalog-scale.md`（材料已归位 · 未定案） |
 | C12 | **多模态输入通道**：人贴图（粘贴 / 拖拽 / 选择文件）+ 模型读图（`read_image`）+ 共用附件存储、能力门（按模型声明判断收不收图）、请求降级、每请求图片预算。**原行的 `move_file` 判不做**（bash 够灵活；pi / codex / DSH 都没有独立 move 工具，移动是补丁里的一个动词） | **DSH 一手**：`read_image`（`tool-fs/src/read-image.ts`）+ 输入框附件（`ui-attachment`、`file-intake.ts`）+ 能力门（`inputModalities`）+ 纯文本占位（`content.ts`）；**2026-12-14 实测**：`deepseek-v4-flash` 收 `image_url`（HTTP 200，prompt_tokens 219）；用户 2026-12-14 定「move_file 不必要 / read_image 有道理 / 输入框要能贴图」 | `doc/plan/c12-multimodal-input.md`（材料已归位 · ⛔ 未定案） |
-| B4 | **文件 diff 预览**：edit/write 前生成 diff（红绿视图） | Cline / DSH DiffBlock | — |
 | C4 | 定时任务 | DSH schedule | — |
 | C7 | 设置页 | DSH settings / pi .pi/；← **依赖 C6（工作区）** | `doc/plan/c7-config.md` |
 | C9 | 代码执行器（python） | smolagents local_python_executor；← **依赖 C2（沙箱）** | — |
@@ -190,6 +189,8 @@
 | C128 | **自定义压缩**：扩展决定摘要方式（pi 的 `session_before_compact` 一类） | C117「后续规划」；要动压缩 / 摘要链 | — |
 | C129 | **扩展每轮改上下文 / 消息**：每轮调模型前让扩展改历史 / 系统提示词（pi 的 `context` / `message_end` 改写） | C117「后续规划」；⚠️ **动红线 `lib/agent/index.ts`** → 先精读 pi → 对比 → 展示 → 用户拍板 → 独立 commit | — |
 | C130 | **扩展自定义渲染 / 主题 / 工具卡**：控制消息 / 工具结果怎么显示 | C117「后续规划」；前端大工程，先静态 demo | — |
+| B23 | **run 内上下文自保**：解除轮次上限后，引擎每轮之间不检查上下文长度，`maybeCompact` 只在 `runAgentLoop` 返回后跑（`app/api/chat/_pipeline/index.ts:241`）—— 超长 run 会一路累积到模型端报错才退出。补一个「每轮结束时询问调用方」的钩子（pi 的 `shouldStopAfterTurn`）让 run 内能压缩 / 收尾 ⚠️ 动红线 `lib/agent/index.ts`（须先精读 pi → 对比 → 展示 → 用户拍板） | 2026-12-25 Developer 在验证「轮次上限 36 → 无上限」时发现 | — |
+| B24 | **B4b-2 · 工具 diff 补全**：`write_file` 覆盖 / `delete_file`（整块红）/ `write_note` 覆盖 —— 服务端在写盘 / 删除前读一次旧文，算好的 hunk 存 `details.diff`（不存旧文全文；行数 400 / 旧文 256KB / 文本 16,000 字符三道上限，超了退老样式）；`line-diff` 挪到 `lib/` 共用 | B4b v1 的后续切片（§十二 PM 切法）+ Developer 四条核对；DSH DiffBlock（一手） | `doc/plan/b4-diff-preview.md`（**详细设计 §十三 + 验收 §十四 · 定案**；先补 delete 原型再动 app） |
 
 #### 7.3.3 功能待办 · 小功能（**必选**，按成本）
 
@@ -203,6 +204,7 @@
 | C125 | **扩展设置**：`getSettings` / 每扩展配置的读取与保存（启用开关 / 信任清单与管理页 C137 一起） | C117「后续规划」；管理页归 C137（已入池） | — |
 | C127 | **扩展注册 MCP server**：`registerMcpServer` 在运行时加一台 MCP | C117「后续规划」；参考 pi。接现有进程级 MCP host + 配置文件 | — |
 | C131 | **扩展间事件总线 `api.events`**：扩展 A 发事件，扩展 B 收 | C117「后续规划」；2026-12-23 没选进 v1 | — |
+| C142 | **会话列表支持拖拽排序与会话固定**：侧栏里可以拖拽调整会话顺序；可以把某个会话固定（置顶，不随最近活跃被顶下去） | 用户 2026-12-24 提出「拖拽排序和会话固定」；现状：侧栏按工作空间分组、组内按 `updatedAt` 倒序（`app/lib/session-groups/index.ts:112-114`），`SessionSummary` 只有 id / title / updatedAt / preview / cwd（`app/services/sessions/types.ts:9-18`），没有固定或手动顺序字段；参考项目待侦察 | — |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
@@ -252,6 +254,8 @@
 | C113 | **MCP 工具检索覆盖参数名 / 参数描述（含 `$ref`）**：`tool_search` / `searchTools` 除了工具名和描述，也能按参数名、参数描述命中（解析本地 `$ref` 并设遍历深度上限） | pi 在 1.1→1.7 修过 `$ref` 属性名搜不到（c69 详案 4.10 第 8 条 / 「缺什么才能定案」第 20 条）；用户 2026-12-16 拍 v1 只搜名字+描述，参数级搜索入池；触发：模型用参数名/参数描述搜不到需要的工具，或按 server 列举不够用时 | — |
 | C132 | **扩展隔离（worker / 子进程）**：把扩展放进独立执行环境，带超时 / 资源上限 / 权限，兜住游离异步异常与同步死循环 | C117「后续规划」+ 详案第 9 节：v1 同进程无法隔离这两类；与 C2 沙箱方向一致，较重、可选 | — |
 | C140 | **全站开关统一用 `ui/switch`**：把其余所有「开 / 关」控件都换成 C114 的新组件（后续新增的开关也只用它，不再各写一套）；真正的复选框（多选、风险确认）不算开关，不硬改。先盘点剩余落点；`directory-browser` 的「显示隐藏项」是原生复选框，是否也按开关处理待拍板 | 用户 2026-12-24：「然后新增一个plan 所有的开关都改成这个」；2026-12-24 盘点（搜 `role="switch"` / `type="checkbox"` / `aria-pressed`）：目前真正的开关只有配置弹框的 MCP / 技能两处，已随 C114 改完；其余是原生复选框、多选或筛选按钮 | — |
+| C143 | **轨迹文件积例会无限增长**：每 run 一个 `trace.<runId>.jsonl`，给轨迹设计保留上限与清理（按会话的文件数 / 字节数 / 天数，或全局上限；只清 `trace.*.jsonl`，永不碰 `session.jsonl` 与目录卡；先定默认值与是否需要清理入口） | 2026-12-24 用户：「除了原始的 session 的还有很多衍生的 json 文件，会不会越来越多、该如何管控或者限制」。本机开发数据根实测：55 个会话 / 96 个轨迹文件；`session.jsonl` 合计 4.25MB，trace 合计 71.4MB（最大单文件 4.1MB vs session 0.49MB）⇒ 轨迹才是「好多 json 文件」的主来源（C134 的目录卡每会话只新增 1 个小文件，不按次增长） | —（待定案：先定保留策略） |
+
 
 #### 7.3.5 项目级事项（不属于任何功能/优化）
 
@@ -382,6 +386,7 @@
 | C138 | **请求观察页显示扩展工具来源**：工具清单的来源徽章从 builtin / mcp 增加 extension（带扩展 id），不再把扩展工具显示成「内置」 | C117 已知显示瑕疵（`RequestToolView.origin` 今天没有 extension 档；当时写「留给 C80」，而 C80 已交付没做）；用户 2026-12-24 要求把两个登记缺口都补进池子 | `doc/plan/extensions-admin.md`（详细设计 + 验收） |
 | B15 | **自动会话命名**（外部评估 B 级顺手件）：首轮 assistant 回复完成后用首条用户消息（或小模型一句话）生成 title 更新会话（title 字段 + 改名接口都有） | Claude Code / DSH；**成本：顺手，半小时** | `doc/plan/b15-auto-session-title.md`（详细设计 + 验收 · 2026-12-24 定案）｜交付证据：✅ 发出第一句立刻显示首句标题（乐观更新），首轮成功后模型起短名（同模型 / 思考 off / 2s 等待），失败保留首句兜底、手动改名优先、后续轮不改；34 条新单测，全量 1804 passed；详案第六节 |
 | C144 | **侧边栏视觉打磨（只动样子）**：侧栏的字体层级 / 留白 / 选中态 / 品牌行 / 底部配置入口；不改数据、不改交互语义 | 用户 2026-12-24 原话「顺便帮我优化一下侧边栏样式 目前的有点丑丑的」 | `doc/plan/c144-sidebar-polish.md`（详细设计 + 验收 · 2026-12-24 定案；含用户追加：相对时间 / 时间-⋯ 同格互换）｜交付证据：✅ `formatSessionAge`（刚刚 / N小时 / N天）+ 60s 心跳 + `.sessionTail` 同格互换 + 视觉提案；14 条新用例，全量 1804 passed；详案第六节 |
+| B4 | **文件 diff 预览**（拆 B4a / B4b）：**B4b v1 = 工具行展开出红绿单栏 diff**（顶层 `edit_file` + `write_file` 新建），数据源 `toolCall.arguments`、不落盘；B4a 审批前 diff 与 B4b-2（write_file 覆盖、嵌套调用）不做 | DSH DiffBlock（一手）· pi TUI diff（一手） | 交付证据：B4b v1 已交付（提交 `0e394b4`；16 条单测 + 4 闸门全过；用户 2026-12-25 22:06 看过认可，sdesign 最新会话实测）｜ B4a ⛔ 另评 ｜ B4b-2 → **B24** ｜ `doc/plan/b4-diff-preview.md`（§七 详细设计 · §八 验收 · §十一 终态） |
 | C145 | **`bash` 的 30 秒超时太短，且超时与「用户取消」共用同一句话**：① 默认超时 `config.bash.timeoutMs = 30_000`（`lib/config/index.ts:198`）—— 真实检查（`npx tsc` / `vitest` / `eslint`）跑不完就被杀；`bash` 的参数表只有 `command`，模型没法要更长的时限（`BashRunner.run` 本身已支持 `timeoutMs` 选项，只是工具没暴露）。② 超时定时器与 `signal.abort` 调的是同一个 `killProcess` ⇒ 结果只有 `cancelled: true`，回给模型的都是「[命令被终止：超时或用户取消]」（`lib/tools/bash/index.ts:71`）—— 模型分不清该不该重试 | 2026-12-25 实测（sdesign 会话 `s_2026-12-25T13-34-39-664Z_1bwycw`）：30 次 `bash` 里 4 次 `details.cancelled === true`，正好是 `npx tsc --noEmit` / `npx vitest run` / `esbuild … ; node smoke.cjs` / `npx eslint` 四条检查命令；整单的验证因此只能靠临时脚本 | `doc/plan/session-friction.md`（已定案：实施 + 验证方案）｜交付证据：✅ 默认 30 秒不变；新增可选 `timeoutMs`（上限 10 分钟）；超时 / 取消分开；详案 4.5 / 4.6 |
 | C146 | **审批减负（审批改造）**：一次 run 里对同一工具的重复调用不再逐次弹框 —— 例如审批框加一档「本次 run 允许该工具」（只对当前 run、当前工具，不跨会话；`bash` 这类危险工具是否纳入另议） | 用户 2026-12-25：「运行期间我点审批 点了无数次 感觉都快点成弱智了」；实测 sdesign 会话 `s_2026-12-25T13-34-39-664Z_1bwycw`：55 轮、82 次工具，其中 18 次 `write_file` + 5 次 `edit_file` 在 suggest 模式下逐次弹框。相关：C65（`bash`「本会话允许」曾实现又撤回，因 `bash` 放行＝越界也不问）、C76（弹窗重做）、C120（full 模式） | `doc/plan/session-friction.md`（已定案：实施 + 验证方案）｜交付证据：✅ 审批卡 A「本次会话允许」+ 会话 settings 名单 + 可撤销 chip；真机 A 后同 run 6 次 bash 免问、撤销写盘成功；详案 4.5 / 4.6 |
 | C147 | **运行中切换审批模式**：一次 run 正在跑的时候也允许改审批模式（如 suggest → bypass / full），改动对下一次工具调用立即生效；切到 full 走已有的风险确认框 | 用户 2026-12-25：「还不能中间改权限模式」；C116 已把审批模式存进会话 settings、C120 已加 full 模式；本条是「run 内可切」的增量 | `doc/plan/session-friction.md`（已定案：实施 + 验证方案）｜交付证据：✅ 运行中切模式生效（现读最新 settings）；真机 suggest→bypass 后写类工具直接执行；详案 4.5 / 4.6 |
