@@ -131,8 +131,8 @@
 
 ### 4.4 开工前
 
-- 先画 `workspace/prototype-c152-inspector-collapsible.html` → Owner 点头 → 才动 `app/`。
-- 从 `main` 拉分支（一批一分支；可以和 C151 同批，也可以单独一批，由 Owner 定）。
+- 原型已看过并点头（Owner 2026-12-28 14:38「ui没问题 相关功能 一起做掉吧」）—— 原型在 [prototype-c151-trace-diff.html](alma://file/my2lrnhasm1fo70duiq/workspace/prototype-c151-trace-diff.html)（3.7）。
+- 从 `main` 拉分支 `feat/c151-c152-trace-diff-inspector` —— **C151 + C152 同批、一条分支**（Owner 2026-12-28 定「两个 plan 一起做」）。
 
 ---
 

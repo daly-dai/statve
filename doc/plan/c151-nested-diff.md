@@ -151,7 +151,8 @@ export type TraceRecord = {
 ### 4.5 开工前
 
 - 先画 `workspace/prototype-c151-trace-diff.html` → 用户看一眼点头 → 才动 `app/`。
-- 从 `main` 拉分支 `feat/c151-trace-nested-diff`（一批一分支）。
+- 从 `main` 拉分支 `feat/c151-c152-trace-diff-inspector`（一批一分支）。
+- **一批**：C151 + C152 同批开工、一条分支（Owner 2026-12-28「虽然是不在一个plan里面 但是我们很多plan是可以一起做的」）
 
 ---
 
