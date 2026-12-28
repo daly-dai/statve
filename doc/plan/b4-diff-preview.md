@@ -666,3 +666,25 @@ details: { path: rel, ...(diff ? { diff } : {}) },
 - 先画 `workspace/prototype-b24-diff.html`（delete 头部「删除」+ 整块红、write_file 覆盖、write_note 覆盖）→ 用户看一眼点头 → 才动 `app/`（AGENTS 11.8）。v1 的旧原型已删，不能在上面补。
 - 新开分支（`feat/b24-b4b2-diff`，不叠在 `feat/b4b-transcript-diff` 上——那条已并入无界 while 的提交）。
 
+---
+
+## 十五、终态 · B24 / B4b-2（2026-12-28 交付）
+
+> 代码提交：`31bb5f9`（feat(diff): write_file 覆盖 / delete_file / write_note 也出 diff（B24）），分支 `feat/b24-b4b2-diff`（从合完 v1 的 `main` 拉出，前置合并提交 `7ef48a1`）。
+> 每条都有终态 —— 完成 / 明确不做 + 理由，不留 `—`。
+
+| 条目 | 终态 | 说明 / 位置 |
+|---|---|---|
+| 13.3 `line-diff` 挪到 `lib/` | ✅ 完成 | `git mv app/lib/line-diff → lib/line-diff`；`diff-block.tsx` / `tool-row.tsx` 的 import 改 `@/lib/line-diff` |
+| 13.4 `clipDiffForDetails` / `isLineDiff` | ✅ 完成 | `lib/line-diff/index.ts`；16,000 字符上限（超了整份不存）；`isLineDiff` 拆出 `isDiffRow` 过 complexity |
+| 13.5 `readOldTextForDiff` | ✅ 完成 | `lib/tools/shared/index.ts`：缺文件 / 目录 / 读失败 / 超 256KB → null，从不抛 |
+| 13.6 三个工具出 `details.diff` | ✅ 完成 | `write`（覆盖时）、`delete`（新文本为空，整块红）、`write-note`（对比 `content + "\n"`）；新建 / 无改动 / 超守卫都不带 diff |
+| 13.7 `stepDiffOf` 判定表 | ✅ 完成 | v1 两条（edit_file / write_file 新建）不变；新增 write_file 覆盖、delete_file、write_note 三条只认 `details.diff`（验形状）；其余 null |
+| 13.8 界面 | ✅ 完成 | `diff-block` 头部：delete → 「删除」标 + 只画 `−R`；`tool-row` 行上：delete 不画 `+A`、create 不画 `−R`（edit 两个都画） |
+| 14.1 单测 20 条 | ✅ 20/20 | line-diff 8 条（`clipDiffForDetails` / `isLineDiff` / `stepDiffOf` 新判定）+ write 5 条 + delete 3 条 + write-note 3 条 + shared 4 条（`readOldTextForDiff`） |
+| 14.2 人眼 8 条 | ⏳ 未验收 | **没跑**，留给用户点；原型看过（2026-12-28 用户「ui没问题」） |
+| 14.3 机械闸门 | ✅ 4/4 | tsc / ESLint / vitest 136 文件通过 1913 passed / check-plan 一致 |
+| 14.4 原型 + 分支 | ✅ | `workspace/prototype-b24-diff.html` 已画且用户确认；分支 `feat/b24-b4b2-diff` |
+| codemode 嵌套调用 / bash / MCP / 扩展工具 | ⛔ 未定案 · 明确不做 | §13.9：转录里没有工具行，另立一条 |
+| write_note 新建绿块、write_file 覆盖 tag | ⛔ 未定案 · 明确不做 | §13.9：v2 不做，宁可不画不画半份 |
+
