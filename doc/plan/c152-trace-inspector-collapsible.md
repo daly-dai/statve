@@ -141,3 +141,20 @@
 - 没有阻塞项：状态（`selectedId`）、选中入口（`selectRecord`）、泳道总览的 props（`selectedId?`）都在。
 - 唯一的事：**原型形态**（3.7）要 Owner 看过才动代码（AGENTS 11.8）。
 - 一句话待 Owner 确认（我在这里先拍）：**泳道总览保留、只是不画虚线**（不是把总览一起藏掉）—— 见 3.2。
+
+
+---
+
+## 六、实施记录（2026-12-28）
+
+- **分支**：`feat/c151-c152-trace-diff`（与 C151 同批）。
+- **改了哪几处**（对齐 §3.6）：
+  - `app/components/trace-viewer/index.tsx`：`selected` 去掉 `?? latest`（`selectedId === null` ⇔ 面板关）；`activeRun = selected?.runIndex ?? latest?.runIndex`（泳道总览照旧在，只是没选中就不画 needle）；列表行 `onSelect` 做 toggle（再点已选中行 → 收起），`selectRecord` 本身不动（「下一个错误」/ 泳道 `onPick` / 检查器 `onGoto` 仍总是打开）；Esc 用 `document` 的 `keydown` 监听（面板开着才挂，`@/app/lib/keys` 的 `isEditableTarget` 让输入框里的 Esc 不被抢）；检查器改为 `{selected ? <TraceInspector … onClose={() => setSelectedId(null)} /> : null}`；`.body` 挂 `data-inspector` 属性。
+  - `app/components/trace-viewer/index.module.css`：`data-inspector="closed"` → 单列栅格、列表右边框去掉；≤800px 的栅格同步。
+  - `app/components/trace-inspector/index.tsx` + `index.module.css`：新 `onClose` prop + 头部 × 按钮（`aria-label="关闭详情"`，24px，hover 底色用 `--feed-hover`）。
+  - `app/components/trace-viewer/index.test.tsx`：文件头 `// @vitest-environment jsdom`；原「检查器默认跟着最后一条」的断言反转为「默认不渲染」；新增 8 条真挂载用例（§4.1 的 1–8b）。
+  - `package.json` / `pnpm-lock.yaml`：新增 devDependency **`jsdom`**——§4.1 的点击 / Esc 用例要 DOM；vitest 配置未动，按文件头 pragma 切环境。
+- **单测**：§4.1 的 1–8b 全部落地（`TraceViewer —— C152 详情面板开 / 关`）。jsdom 缺的 `HTMLElement.prototype.scrollTo` / `Element.prototype.scrollIntoView` 在 `beforeEach` 里补空实现；底部 `ServiceActivity` 的 `fetch` stub 成永不返回（它的 async setState 会冒 act 警告，本文件不测它）。
+- **机械闸门**：`tsc --noEmit`、ESLint 全仓、全量 vitest 1933 passed / 2 skipped、`check-plan` 一致 ✅。
+- **终态**：§4.2 的人眼验收留 Owner 真机点；§4.4 的「原型点头」已满足（Owner 2026-12-28 14:38「ui没问题 相关功能 一起做掉吧」）。
+

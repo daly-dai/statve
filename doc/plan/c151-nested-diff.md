@@ -160,3 +160,17 @@ export type TraceRecord = {
 
 - 没有阻塞项：数据（`tool_execution_start.args`）、判定（`stepDiffOf`）、画（`DiffBlock`）、挂载点（轨迹检查器 tab）都已就位。
 - 唯一的事：**原型形态**（3.6）要 Owner 看过才动代码（AGENTS 11.8）。
+
+
+---
+
+## 六、实施记录（2026-12-28）
+
+- **分支**：`feat/c151-c152-trace-diff`（与 C152 同批、一条分支；Owner 2026-12-28「两个 plan 一起做」）。
+- **改了哪两处**（对齐 §3.3 / §3.4）：
+  - `app/lib/trace-steps/index.ts`：`TraceRecord` 加 `diff?: StepDiff`；`openTool` 里 `event.toolName === "edit_file"` 时调 `stepDiffOf({ name: "edit_file", args: event.args })`，非 null 才带这个字段（先判工具名，嵌套 write/delete 的 details.diff 不会漏出来）。
+  - `app/components/trace-inspector/index.tsx`：`InspectorTab` 增 `"diff"`；`tabsFor(record)` 有 diff 时把「改动」排在「参数」前；`defaultInspectorTab` 有 diff → `"diff"`；`DiffTab` 直接渲染 `<DiffBlock {...record.diff} />`（复用同一套红绿）。
+- **单测**：§4.1 的 8 条在 `app/lib/trace-steps/index.test.ts`（`foldTrace：工具记录的 diff`）；§4.2 的 3 条在 `app/components/trace-inspector/index.test.tsx`（`TraceInspector —— 改动 tab`）。夹具用真 `foldTrace` 的输入形状；`details.diff` 夹具由 `buildLineDiff` 产出，diff 用例由 `stepDiffOf` 产出。
+- **机械闸门**：`tsc --noEmit`、ESLint 全仓、全量 vitest 1933 passed / 2 skipped、`check-plan` 一致 ✅。
+- **终态**：§4.3 的人眼验收留 Owner 真机点；§3.1 的 v1 边界（嵌套 write/delete、轨迹列表 `+A −R` 小标、转录里的 codemode 行）照旧不做。
+
