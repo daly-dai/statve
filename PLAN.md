@@ -206,6 +206,7 @@
 | C131 | **扩展间事件总线 `api.events`**：扩展 A 发事件，扩展 B 收 | C117「后续规划」；2026-12-23 没选进 v1 | — |
 | C142 | **会话列表支持拖拽排序与会话固定**：侧栏里可以拖拽调整会话顺序；可以把某个会话固定（置顶，不随最近活跃被顶下去） | 用户 2026-12-24 提出「拖拽排序和会话固定」；现状：侧栏按工作空间分组、组内按 `updatedAt` 倒序（`app/lib/session-groups/index.ts:112-114`），`SessionSummary` 只有 id / title / updatedAt / preview / cwd（`app/services/sessions/types.ts:9-18`），没有固定或手动顺序字段；参考项目待侦察 | — |
 | C150 | **工作空间可起别名**：给工作空间加一个自定义别名，用来区分同名的工作空间（本机现在就有两条都叫 `sdesign`） | 用户 2026-12-28 提出「工作空间可以起别名 目前就有两个名称重复的工作空间」；现状：`Workspace.title` 默认取文件夹末段、可通过 C51 重命名，但**允许重名**（`app/services/workspaces/types.ts`：「重名允许」）；本机 `~/.statve/workspaces.json` 里 `E:\\work-space\\sdesign` 与 `E:\\npm\\sdesign` 的 title 都是 `sdesign`。⚠️ 没定：别名跟现有「重命名」（侧栏组头 ⋯ →「重命名工作空间」，`app/components/workspace-group/index.tsx:78`）差在哪 —— 另存一个字段，还是重名时界面补路径 | — |
+| C152 | **轨迹详情面板默认收起**：现在面板常驻右侧（没选也显示最后一条，`?? latest` 兜底）；改成默认关、选中某条记录才开、头部 × 可手动关（再点已选中行也收起）；开/关 = `selectedId` 是否 null；泳道总览保留（不与 `selected` 绑定，只是不画虚线） | Owner 2026-12-28「目前轨迹详情是一直在右侧打开的…我想做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」；从 C151 拆出（PM/Developer/Alma 同意）；现状 `app/components/trace-viewer/index.tsx:71-73`（`?? latest`）· `:83-87`（`activeWindow` 由 `selected` 派生 ⇒ 直接删会把泳道总览一起弄没） | `doc/plan/c152-trace-inspector-collapsible.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 

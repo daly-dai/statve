@@ -1,0 +1,135 @@
+# C152 · 轨迹详情面板：默认收起、选中才开、可手动关
+
+> **状态在 `PLAN.md` 那四格 —— 本文件不写状态。**
+> 依据：Owner 2026-12-28「目前轨迹详情是一直在右侧打开的 然后点击切换 我现在先搞做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」+ 代码实读（每条带 file:line）。
+> 从 C151 的追加需求里拆出来（PM / Developer / Alma 2026-12-28 一致同意）：C151 只管「嵌套 edit_file 的 diff」，本项只管「面板开 / 关」——**两件事互不依赖**。
+
+---
+
+## 一、需求（池子行原文）
+
+| ID | 一句话 |
+|---|---|
+| **C152** | **轨迹详情面板默认收起**：现在面板常驻右侧（没选也显示最后一条）；改成默认关、选中某条记录才开、能手动关 |
+
+---
+
+## 二、依据
+
+### 2.1 Owner 原话（2026-12-28）
+
+「ui没问题 就是我想改一下 目前轨迹详情是一直在右侧打开的 然后点击切换 我现在先搞做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」
+
+### 2.2 现状（2026-12-28 代码实读）
+
+| 事实 | 位置 |
+|---|---|
+| 面板**常驻**：`selected = (selectedId ? recordsById.get(selectedId) : undefined) ?? latest` —— 没选也落到「最后一条记录」 | `app/components/trace-viewer/index.tsx:71-73` |
+| 面板**总是渲染**（没有条件、没有关闭入口） | `app/components/trace-viewer/index.tsx:221-231` |
+| **`activeRun` / `activeWindow` 从 `selected` 派生**（`:83-87`），而 **`TraceOverview`（顶部「指令 / 输出 / 工具」三条时间泳道）只在 `activeWindow` 有值时渲染**（`:184-192`）——**不能只把 `?? latest` 删掉**：那样一进轨迹 tab 泳道总览会一起消失 | `:83-87` · `:184-192` |
+| `TraceOverview` 的 `selectedId` 本来就是可选的（`selectedId?: string`）—— 没选中就不画「当前位置」那根虚线 | `app/components/trace-overview/index.tsx:26-30`（props）· `:45-49`（`needleLeft`） |
+| `selectedId` 已经是组件状态（`useState<string \| null>(null)`） | `app/components/trace-viewer/index.tsx:46` |
+| `selectRecord(id, opts)` 已经在每次选中时设 id、设默认 tab（`defaultInspectorTab`）、展开祖先、可选滚动 | `app/components/trace-viewer/index.tsx:103-128` |
+| 跳转入口都走 `selectRecord`：错误跳转（`jumpToNextError` `:130-136`）、泳道点色块 `onPick`（`:188-190`）、检查器 `onGoto`（`:228-230`）、列表行 `onSelect`（`:203`） | 同左 |
+| 检查器头部没有关闭按钮；`TraceInspector` 的 props 只有 `record / runWindow / childRecords / activeTab / onTabChange / onGoto` | `app/components/trace-inspector/index.tsx:41-47` |
+| 现有单测**写了「检查器默认跟着最后一条记录」**（会因本项而失败，要跟着改） | `app/components/trace-viewer/index.test.tsx:3` · `:94` · `:124-127` |
+
+---
+
+## 三、详细设计
+
+> 一句话：**开 / 关 = `selectedId` 是不是 `null`**（已有状态，不加布尔）；`?? latest` 兜底去掉；`activeWindow` 改成不与 `selected` 绑定，让泳道总览照常显示。
+
+### 3.1 开 / 关只有一处真相
+
+- **不加第二个 `open` 布尔**：`selectedId === null` ⇔ 面板关着；`selectedId !== null` ⇔ 面板开着。
+  - 两个状态会不同步（关了但还记着「上一条」= 再开时冒出旧记录）。
+- `const selected = selectedId ? recordsById.get(selectedId) : undefined` —— **去掉 `?? latest`**（`:71-73`）。
+- 面板：`{selected ? <TraceInspector … onClose={…} /> : null}`（`:221` 的那一处加条件；关着时不渲染，列表区自然占满宽度）。
+
+### 3.2 泳道总览 / 高亮（**决定**：总览保留，只在高亮上跟选中）
+
+- `activeRun` 改成 **`selected?.runIndex ?? latest?.runIndex`**（选中优先，没选中就是最后一次运行）——`activeWindow` 仍由它派生，所以**泳道总览一进来就在**（和今天一样，不会因为面板收起而消失）。
+- 传给 `TraceOverview` 的 `selectedId` 照旧是 `selected?.id`：**没选中 → `undefined` → 不画那根「当前位置」虚线**；选中某条 → 虚线出现（`trace-overview` 的 `selectedId` 本来就是可选的）。
+- 结论：**泳道总览不依赖面板开不开**；高亮 = 选中才有（今天默认会有一条「最后一条」的虚线，改完就是没有）。
+
+### 3.3 三个动作
+
+| 动作 | 怎么做 | 结果 |
+|---|---|---|
+| **默认关** | 挂载时 `selectedId = null`（`:46` 已经如此，去掉兜底即可） | 进轨迹 tab：只有列表 + 泳道总览，右边没有面板 |
+| **选中才开** | `selectRecord(id)`（已有，`:103`） | 面板出现、显示那条；默认 tab 照旧按 `defaultInspectorTab` |
+| **手动关** | ① 检查器头部加 × 按钮 → `onClose()` → `setSelectedId(null)`；② **再点一次已选中的那一行 = 收起**（`onSelect` 里：`id === selectedId` → `setSelectedId(null)`，否则 `selectRecord(id)`） | 面板消失；再点任意一行 → 又出现 |
+
+- **② 只在「列表行点击」这一条路上做 toggle**（`TraceList` 的 `onSelect`，`:203`）——`selectRecord` 本身**不改**：`onGoto` / `jumpToNextError` / `onPick` 必须**总是打开面板**（它们不是「点同一行」，而是「跳过去看」）。否则「下一个错误」跳到已选中的那条会把面板关掉，那是 bug。
+- **× 按钮**：`TraceInspector` 加一个 `onClose: () => void` prop，放在头部（`kindLabel / 标题` 那一行的右侧）；`aria-label="关闭详情"`。
+- 面板关着时 **不重置** `activeTab`（下次选中会由 `selectRecord` 按记录重设，不需要清）。
+
+### 3.4 受影响的行为（要说清，不能悄悄改）
+
+1. **新记录到达不再自动弹开面板**（live 时也不弹）——因为不再有 `?? latest` 兜底而 `selectedId` 不受 `fold.records` 影响。原行为是「最后一条永远被选中」。这是本项要的结果。
+2. **泳道总览仍在**（3.2 的决定），只是「当前位置」虚线只在选中时画。
+3. **跳转入口全部照旧打开面板**（`selectRecord` 被调用 → `setSelectedId(id)`）。
+4. **现有单测要改**：`app/components/trace-viewer/index.test.tsx:3 / :94 / :124-127` 写死了「检查器默认跟着最后一条记录」——改成「默认没有面板」并补「点开 / 关闭 / 再点一行又开」的新用例（见 4.1）。
+
+### 3.5 不碰
+
+- `lib/agent/index.ts`（红线）、`lib/agent/tool-call/*`、JSONL、trace 文件格式、`app/lib/trace-steps/*`（折叠）、`app/lib/transcript/*`、`TraceList` 的内部布局。
+- 不新增状态、不改 `selectRecord` 的语义。
+
+### 3.6 改动点（文件清单）
+
+| 文件 | 改什么 |
+|---|---|
+| `app/components/trace-viewer/index.tsx` | 去 `?? latest`（`:71-73`）；`activeRun` 改 `selected?.runIndex ?? latest?.runIndex`（`:83`）；面板加条件渲染 + 传 `onClose`（`:221`）；`onSelect` 加 toggle（`:203`） |
+| `app/components/trace-inspector/index.tsx` | 加 `onClose` prop + 头部 × 按钮（`:41-47`、`:84-100` 的 head 区） |
+| `app/components/trace-viewer/index.test.tsx` | 改「默认跟着最后一条」的断言（`:3`、`:94`、`:124-127`）+ 新用例 |
+
+### 3.7 原型（AGENTS 11.8，动手前）
+
+- `workspace/prototype-c152-inspector-collapsible.html`：**改前 vs 改后并排** —— 左：进轨迹 tab 面板常驻（最后一条被选中）；右：进轨迹 tab 没有面板（泳道总览还在、没有虚线）→ 点一条 → 面板出现（有 ×）→ 点 × → 消失 → 再点一行 → 又出现 → 再点同一行 → 收起。
+- 看过点头再动代码。
+
+---
+
+## 四、验收
+
+### 4.1 组件（`app/components/trace-viewer/index.test.tsx`，改 + 新）
+
+1. 首屏（没有任何选中）→ **不渲染检查器**（没有 `aria-label="记录检查器"`），但**泳道总览仍在**（`aria-label="时间泳道总览"`）。
+2. 首屏 → 泳道里**没有**「当前位置」标记（`selectedId` 为 `undefined`）。
+3. 点列表里一条记录 → 检查器出现、显示那条；tab 是它该有的默认 tab。
+4. 检查器头部有 × 按钮（`aria-label="关闭详情"`）；点它 → 检查器消失。
+5. 面板开着时点**另一条** → 内容切换、仍开着。
+6. 再点一次**已选中的同一行** → 收起。
+7. 「下一个错误」/ `onGoto` / 泳道点色块——即使目标是当前已选中的那条，也**打开**面板（不是 toggle 掉）。（守 3.3 的例外）
+8. 新记录到达（`fold.records` 变长）而面板关着 → 仍关着（不弹开）。
+
+### 4.2 人眼（Owner 真机）
+
+1. 打开轨迹 tab → 右侧没有详情面板，列表占满；顶部泳道总览还在。
+2. 点任意一条记录 → 面板出现；点 × → 消失；再点任意一条 → 又出现。
+3. 面板开着时点另一条 → 切换内容；再点同一条 → 收起。
+4. 「下一个错误」按钮 → 面板打开到那条错误。
+5. 跑一个 live run：面板关着时新记录进来 → 不自动弹开。
+6. 切换离开轨迹 tab 再回来 → 面板是关的（重挂载的初始态）。
+
+### 4.3 机械闸门
+
+- `npm run type-check`
+- `npm test`
+- `npm run lint`
+- `node scripts/check-plan.mjs`
+
+### 4.4 开工前
+
+- 先画 `workspace/prototype-c152-inspector-collapsible.html` → Owner 点头 → 才动 `app/`。
+- 从 `main` 拉分支（一批一分支；可以和 C151 同批，也可以单独一批，由 Owner 定）。
+
+---
+
+## 五、⚠️ 缺什么才能定案
+
+- 没有阻塞项：状态（`selectedId`）、选中入口（`selectRecord`）、泳道总览的 props（`selectedId?`）都在。
+- 唯一的事：**原型形态**（3.7）要 Owner 看过才动代码（AGENTS 11.8）。
+- 一句话待 Owner 确认（我在这里先拍）：**泳道总览保留、只是不画虚线**（不是把总览一起藏掉）—— 见 3.2。
