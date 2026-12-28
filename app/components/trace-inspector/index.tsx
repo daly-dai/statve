@@ -24,7 +24,7 @@ export type InspectorTab = "diff" | "params" | "result" | "text" | "timing";
 
 type TabDef = { id: InspectorTab; label: string };
 
-/** 只有带 diff 的记录（现在只有 edit_file，C151）才有这个页签，排在工具页签最前 */
+/** 只有带 diff 的记录（edit_file / write_file 覆盖或新建 / delete_file / write_note）才有这个页签，排在工具页签最前 */
 const DIFF_TAB: TabDef = { id: "diff", label: "改动" };
 const TOOL_TABS: TabDef[] = [
   { id: "params", label: "参数" },

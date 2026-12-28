@@ -72,9 +72,9 @@ export type TraceRecord = {
    */
   parentId?: string;
   /**
-   * 这一步能画 diff 才有这个字段（C151；不能画就不带这个键）。
-   * 判定交给 B24 的 `stepDiffOf`，这里只接 `edit_file`（v1 的范围）——
-   * 嵌套 write/delete 的 details.diff 不在 v1 里，所以先判工具名再算。
+   * 这一步能画 diff 才有这个字段（C151 起；不能画就不带这个键）。
+   * 判定交给 B24 的 `stepDiffOf`：edit_file 从 args 算，write_file 覆盖 /
+   * delete_file / write_note 读工具结果里的 details.diff（C153）。
    */
   diff?: StepDiff;
 };
@@ -163,7 +163,13 @@ export function mergeFolds(folds: TraceFold[]): TraceFold {
 // 折叠状态（一次跑的中间态；用对象而不是一堆闭包变量，便于阅读）
 // ------------------------------------------------------------
 
-type OpenTool = { record: TraceRecord; startedAt: number };
+/** 打开中的工具调用：结束时要拿 toolName / args 去配 details.diff（C153） */
+type OpenTool = {
+  record: TraceRecord;
+  startedAt: number;
+  toolName: string;
+  args: Record<string, unknown>;
+};
 
 type FoldState = {
   records: TraceRecord[];
@@ -363,13 +369,8 @@ function openTool(params: {
 }): void {
   const { state, event, id, startedAt } = params;
   const parentId = parentRecordId(state, event.parentToolCallId);
-  // C151：diff 在 start 时就能算（edit_file 的 oldText/newText 都在 args 里）。
-  // 先看工具名 —— stepDiffOf 对别的名字会读 details（write/delete 走另一条路，
-  // 不在 v1 范围）；不算出来就不带这个键。
-  const diff =
-    event.toolName === "edit_file"
-      ? stepDiffOf({ name: "edit_file", args: event.args })
-      : null;
+  // diff 统一在 closeTool 时算（C153）：write/delete/note 的 details 只在 end 里，
+  // edit_file 也走同一条路 —— 不再「两种算法、两个时机」。
   const record: TraceRecord = {
     id,
     kind: "tool",
@@ -380,12 +381,13 @@ function openTool(params: {
     startedAt,
     endedAt: startedAt,
     ...(parentId ? { parentId } : {}),
-    ...(diff ? { diff } : {}),
   };
   state.records.push(record);
   state.openTools.set(`${state.runIndex}:${event.toolCallId}`, {
     record,
     startedAt,
+    toolName: event.toolName,
+    args: event.args,
   });
 }
 
@@ -402,6 +404,15 @@ function closeTool(
   open.record.resultText = toolResultText(event.result);
   open.record.durationMs = Math.max(0, at - open.startedAt);
   open.record.endedAt = open.record.startedAt + open.record.durationMs;
+
+  // C153：判定全交给 stepDiffOf（edit_file 从 args 算；write_file 覆盖 /
+  // delete_file / write_note 读 details.diff，超预算或老记录就没有这个键）。
+  const diff = stepDiffOf({
+    name: open.toolName,
+    args: open.args,
+    details: event.result.details,
+  });
+  if (diff) open.record.diff = diff;
 
   if (event.isError) {
     open.record.kind = "error";
