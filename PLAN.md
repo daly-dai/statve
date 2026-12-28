@@ -161,8 +161,6 @@
 
 
 #### 7.3.1 当前在做（进行中）
-| C151 | **codemode 嵌套调用里的 `edit_file` 也出 diff**：嵌套调用在转录里没有工具行（只在轨迹里按 `parentToolCallId` 折叠可见）——在轨迹视图的检查器里给它画 diff（v1 只接 `edit_file`，从 args 当场算；新 tab「改动」复用 `DiffBlock`；转录不动；嵌套 write/delete 另立一条） | B24 终态表的「明确不做」那一格：§13.9 划出去、另立一条；前置已交付：C75（嵌套调用带 `parentToolCallId`，轨迹里能折叠）+ C69（codemode） | `doc/plan/c151-nested-diff.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
-| C152 | **轨迹详情面板默认收起**：现在面板常驻右侧（没选也显示最后一条，`?? latest` 兜底）；改成默认关、选中某条记录才开、头部 × 可手动关（再点已选中行也收起）；开/关 = `selectedId` 是否 null；泳道总览保留（不与 `selected` 绑定，只是不画虚线） | Owner 2026-12-28「目前轨迹详情是一直在右侧打开的…我想做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」；从 C151 拆出（PM/Developer/Alma 同意）；现状 `app/components/trace-viewer/index.tsx:71-73`（`?? latest`）· `:83-87`（`activeWindow` 由 `selected` 派生 ⇒ 直接删会把泳道总览一起弄没） | `doc/plan/c152-trace-inspector-collapsible.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
@@ -395,6 +393,8 @@
 | C148 | **`grep` 的 `path` 传文件路径会报 `ENOTDIR`（系统报错「不是目录」）**：`path` 的说明写的是「搜索起点目录」，但没拦文件路径 —— 传文件时进 `listFiles` 调 `readdir` 直接抛错；模型撞一次后改回 `bash` 的 `Select-String`（于是又要弹审批）。可考虑：允许传单个文件，或明确回一句「path 要目录；单文件用 `read_file`」 | 2026-12-25 实测（sdesign 第一次 run `s_2026-12-25T08-45-48-045Z_ys313t`：`grep` 有 3 次回 `ENOTDIR`，turn 5/6/24，session.jsonl 第 21/24/71 行）；`doc/研究/2026-12-25-二次确认会话复盘.md` 的「附带发现：界面显示的 4 分 17 秒是少算的」前一段；`lib/tools/grep/index.ts:29-33`（说明只写「目录」）、`:62`（直接调 `listFiles`）、`lib/tools/shared/index.ts:28`（`readdir`） | `doc/plan/session-friction.md`（已定案：实施 + 验证方案）｜交付证据：✅ `grep` / `find` 接受单文件；单测全绿；单文件真机未验（用户不再补验）；详案 4.5 / 4.6 |
 | C149 | **长会话分页下，过程组头部的「用时 / 命令数 / 文件数」只按已加载的一页算**：`buildTranscript` 拿到的 `slice.messages` 只是 `/api/chat/messages` 默认一页 50 条，`timeRangeOf` 用这一页首尾算 `turn.durationMs`（`app/lib/transcript/index.ts:411-414`），页头读数因此少算。实测：页面显示「跑了 15 条命令 · 写了 10 个文件 · 4 分 17 秒」，该 run 实际 13 分 53 秒、30 条 `bash`。要做成按整回合（turn：一次用户发起到最终回答的整段）算 —— 服务端给回合级汇总或独立接口；或明确标「仅已加载」 | 2026-12-25 浏览器实测（sdesign 第二次 run `s_2026-12-25T13-34-39-664Z_1bwycw`）：「4 分 17 秒」= 最近 50 条消息的时间戳（ts）区间 13:44:13.507→13:48:30.868（257.36 秒）；`app/components/transcript/process-group.tsx:96`；C134/C135 管长会话分页/渲染，未覆盖这个读数口径 | `doc/plan/session-friction.md`（已定案：实施 + 验证方案）｜交付证据：✅ 仅已加载部分 + 命令 / 工具数 / 用时新读数；真机分页 13/25/1:49 → 21/53/4:38 → 28/67/4:58；详案 4.5 / 4.6 |
 | B24 | **B4b-2 · 工具 diff 补全**：`write_file` 覆盖 / `delete_file`（整块红）/ `write_note` 覆盖 —— 服务端在写盘 / 删除前读一次旧文，算好的 hunk 存 `details.diff`（不存旧文全文；行数 400 / 旧文 256KB / 文本 16,000 字符三道上限，超了退老样式）；`line-diff` 挪到 `lib/` 共用 | B4b v1 的后续切片（§十二 PM 切法）+ Developer 四条核对；DSH DiffBlock（一手） | `doc/plan/b4-diff-preview.md`（**详细设计 §十三 + 验收 §十四 · 定案**；先补 delete 原型再动 app） |
+| C151 | **codemode 嵌套调用里的 `edit_file` 也出 diff**：嵌套调用在转录里没有工具行（只在轨迹里按 `parentToolCallId` 折叠可见）——在轨迹视图的检查器里给它画 diff（v1 只接 `edit_file`，从 args 当场算；新 tab「改动」复用 `DiffBlock`；转录不动；嵌套 write/delete 另立一条） | B24 终态表的「明确不做」那一格：§13.9 划出去、另立一条；前置已交付：C75（嵌套调用带 `parentToolCallId`，轨迹里能折叠）+ C69（codemode） | `doc/plan/c151-nested-diff.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
+| C152 | **轨迹详情面板默认收起**：现在面板常驻右侧（没选也显示最后一条，`?? latest` 兜底）；改成默认关、选中某条记录才开、头部 × 可手动关（再点已选中行也收起）；开/关 = `selectedId` 是否 null；泳道总览保留（不与 `selected` 绑定，只是不画虚线） | Owner 2026-12-28「目前轨迹详情是一直在右侧打开的…我想做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」；从 C151 拆出（PM/Developer/Alma 同意）；现状 `app/components/trace-viewer/index.tsx:71-73`（`?? latest`）· `:83-87`（`activeWindow` 由 `selected` 派生 ⇒ 直接删会把泳道总览一起弄没） | `doc/plan/c152-trace-inspector-collapsible.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 
 ### 7.4 落地原则（核心规则）
 
