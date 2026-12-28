@@ -137,3 +137,12 @@
 - `npm test`
 - `npm run lint`
 - `node scripts/check-plan.mjs`
+
+---
+
+## 五、实施记录（2026-12-28）
+
+- **终态：明确不做** —— Owner 2026-12-28 15:11 原话：「150不做了吧 功能都有了 没必要加标识了」。
+- **理由**：C51 的「重命名工作空间」已经能手动把其中一条改成能区分的名字（侧栏组头 `⋯ → 重命名工作空间`），「重名时自动补一行父目录短路径」这层兜底在 Owner 看来没必要再加。
+- **没有写任何代码**：`app/lib/workspace-display-names/` 未创建、`workspace-group` / `composer` / `session-list` / `page.tsx` 未动（原型 `workspace/prototype-c150-workspace-name-fallback.html` 留在 `workspace/`，不进 git）。
+- 池子里那一行搬去 `7.3.7` 已交付（标「明确不做」）。
