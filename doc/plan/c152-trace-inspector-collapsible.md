@@ -59,9 +59,11 @@
 |---|---|---|
 | **默认关** | 挂载时 `selectedId = null`（`:46` 已经如此，去掉兜底即可） | 进轨迹 tab：只有列表 + 泳道总览，右边没有面板 |
 | **选中才开** | `selectRecord(id)`（已有，`:103`） | 面板出现、显示那条；默认 tab 照旧按 `defaultInspectorTab` |
-| **手动关** | ① 检查器头部加 × 按钮 → `onClose()` → `setSelectedId(null)`；② **再点一次已选中的那一行 = 收起**（`onSelect` 里：`id === selectedId` → `setSelectedId(null)`，否则 `selectRecord(id)`） | 面板消失；再点任意一行 → 又出现 |
+| **手动关** | ① 检查器头部加 × 按钮 → `onClose()` → `setSelectedId(null)`；② **再点一次已选中的那一行 = 收起**；③ **Esc 键 = 收起**（焦点在轨迹视图里时）（`onSelect` 里：`id === selectedId` → `setSelectedId(null)`，否则 `selectRecord(id)`） | 面板消失；再点任意一行 → 又出现 |
 
 - **② 只在「列表行点击」这一条路上做 toggle**（`TraceList` 的 `onSelect`，`:203`）——`selectRecord` 本身**不改**：`onGoto` / `jumpToNextError` / `onPick` 必须**总是打开面板**（它们不是「点同一行」，而是「跳过去看」）。否则「下一个错误」跳到已选中的那条会把面板关掉，那是 bug。
+- **Esc** 在轨迹视图容器上监听（`onKeyDown` / 文档 keydown 二选一，以原型为准）：面板开着才响应，`selectedId !== null` → 置空；不抢输入框里的 Esc（`event.target` 是 input/textarea 时不处理）。
+  - ⚠️ 原型里 Esc 是**关掉详情**，不是退出轨迹 tab。
 - **× 按钮**：`TraceInspector` 加一个 `onClose: () => void` prop，放在头部（`kindLabel / 标题` 那一行的右侧）；`aria-label="关闭详情"`。
 - 面板关着时 **不重置** `activeTab`（下次选中会由 `selectRecord` 按记录重设，不需要清）。
 
@@ -87,7 +89,7 @@
 
 ### 3.7 原型（AGENTS 11.8，动手前）
 
-- `workspace/prototype-c152-inspector-collapsible.html`：**改前 vs 改后并排** —— 左：进轨迹 tab 面板常驻（最后一条被选中）；右：进轨迹 tab 没有面板（泳道总览还在、没有虚线）→ 点一条 → 面板出现（有 ×）→ 点 × → 消失 → 再点一行 → 又出现 → 再点同一行 → 收起。
+- [prototype-c151-trace-diff.html](alma://file/my2lrnhasm1fo70duiq/workspace/prototype-c151-trace-diff.html)（Designer 在原 C151 原型上追加了开关流程，未另起文件）：**改前 vs 改后并排** —— 左：进轨迹 tab 面板常驻（最后一条被选中）；右：进轨迹 tab 没有面板（泳道总览还在、没有虚线）→ 点一条 → 面板出现（有 ×）→ 点 × / 再点同一行 / Esc → 收起 → 再点一行 → 又出现。
 - 看过点头再动代码。
 
 ---
@@ -102,6 +104,7 @@
 4. 检查器头部有 × 按钮（`aria-label="关闭详情"`）；点它 → 检查器消失。
 5. 面板开着时点**另一条** → 内容切换、仍开着。
 6. 再点一次**已选中的同一行** → 收起。
+6b. 面板开着时按 Esc → 收起（`selectedId` 置空）；在输入框里按 Esc → 不关。
 7. 「下一个错误」/ `onGoto` / 泳道点色块——即使目标是当前已选中的那条，也**打开**面板（不是 toggle 掉）。（守 3.3 的例外）
 8. 新记录到达（`fold.records` 变长）而面板关着 → 仍关着（不弹开）。
 
@@ -109,6 +112,7 @@
 
 1. 打开轨迹 tab → 右侧没有详情面板，列表占满；顶部泳道总览还在。
 2. 点任意一条记录 → 面板出现；点 × → 消失；再点任意一条 → 又出现。
+2b. 面板开着时按 Esc → 收起。
 3. 面板开着时点另一条 → 切换内容；再点同一条 → 收起。
 4. 「下一个错误」按钮 → 面板打开到那条错误。
 5. 跑一个 live run：面板关着时新记录进来 → 不自动弹开。
