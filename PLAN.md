@@ -161,6 +161,8 @@
 
 
 #### 7.3.1 当前在做（进行中）
+| C39 | **流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，残缺 JSON 可能被 parse 成不完整对象**拿去执行** | pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse） | `doc/plan/c39-truncated-toolcall-guard.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
+| B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | `doc/plan/b9-model-retry.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型；3.4 轨迹事件碰红线单独 commit） |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
@@ -217,11 +219,9 @@
 | B21 | **前端状态派生 CSS 化（落点实施）**：B20 的两个落点（command-menu hover 去 JS 化 / 布尔类名 → `data-*`） | B20 方法论 | `doc/plan/b21-css-derived-state-rollout.md`（材料已归位 · 未定案） |
 | B12 | **中断 / 崩溃会话自愈**：扫描尾部未配对 toolCall → **不改文件**，重建上下文时补合成 toolResult | Claude Code / pi resume | `doc/plan/b12-interrupted-session-heal.md`（材料已归位 · 未定案） ｜ 验收：手工构造孤儿 toolCall 会话文件 → 正常发消息不 400；合成结果进上下文且前端可见 |
 | B5 | **hooks 注册表**：`beforeToolCall` 泛化成 `onBeforeTool` / `onAfterTool`。⚠️ **含 E5**（审批策略硬编码 → per-tool 重构） | CodeWhale / DSH hooks；⚠️ **动红线文件** `lib/agent/index.ts`；⭐ **C1 的 MCP 审批补丁会把规则留在两处，靠 E5 收口**（2026-12-01 拍：先补丁、E5 后做） | `doc/plan/b5-hooks-registry.md`（材料已归位 · 未定案） |
-| B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | `doc/plan/b9-model-retry.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型；3.4 轨迹事件碰红线单独 commit） |
 | C23 | **抽取降噪：把导航 / 页脚 / 图片链接从正文里剔掉**（2026-09-14 用户真机复跑给了**真实样本**：36氪频道矩阵 17 个品牌名，粗估 2000 字符 / 40%） | 反参照：opencode `core/src/tool/webfetch.ts` 与 DSH `tool-web/fetch.ts` 都**不**按标签删导航（它们只做 §7.14.4 那层"删不可见内容"） | `doc/plan/c23-extraction-denoise.md`（**C24 复查判：无法复查 · 等真样本** —— 见该文件 六） |
 | B8 | **前端单元测试**（**非核心**）：纯函数层先行，组件 / hooks 层等「冻结信号」 | vitest + Testing Library（参考 DSH test-support） | `doc/plan/b8-frontend-tests.md`（材料已归位 · 未定案） |
 | B7 | **终端加固**：bash 输出全量落盘 + shell 危险分析（重定向/嵌套检测） | Reasonix shellsafe | — |
-| C39 | **流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，残缺 JSON 可能被 parse 成不完整对象**拿去执行** | pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse） | `doc/plan/c39-truncated-toolcall-guard.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
 | C44 | **工具输出超限「留一份 + 给定位」**（C24 ②⑧ 的一手对照产物）：我们现在是**截断即永久丢弃**（`reader.cancel()`，模型再也拿不到那部分），而**两家都做了**：opencode 的 `Materialization.settle` 带托管 `outputPaths`、DSH 有**通用 spill 栈**（`dsh-spill-local` + `dsh-spill-policy`，工具零改动、模型侧只多一句通知） | 一手对照见 `doc/plan/c24-web-review.md` 的 ⑧ 表（含 file:line）；C24 复查已确认这是**能力差距**而非美化 | — |
 | C46 | **hook 里「同步 setState / 读 ref」的 5 处重构**：C45 带理由豁免了这 5 处 —— ①「外部数据消失→关面板」「换项目→进 loading」「跑完→重拉列表」都是 effect 驱动的同步 setState ② `useStickyScroll` 在渲染期读 `ref.current`。修法要动组件/hook 的状态模型（改成派生值、或换 `useSyncExternalStore` 之类），**可能改行为、需真机验收** | React 官方「You Might Not Need an Effect」+ `eslint-plugin-react-hooks` v7（随 `eslint-config-next` 进来的 React Compiler 时代护栏）；**触发条件：删掉那 5 处 `eslint-disable` 注释即可复现**（这就是它的检查方式） | — |
 | C47 | **`bash` 子进程继承父进程全部环境变量** —— 模型一条 `echo $env:DEEPSEEK_API_KEY` 就能把你的 key 读走（**既有暴露，非 C1 引入**）：是否清洗、清洗到什么程度 | 2026-09-22 实读 `lib/tools/bash/bash-runner/index.ts:105-115`（`bashProcessEnv` 把 `...base` 原样展开，**一个都不删**，只加了 NO_COLOR / TERM / PAGER / GIT_PAGER）+ `lib/config/index.ts:119`（key 从 `process.env` 读）+ 本机实测 `.env.local` 含该键；对照 **DSH `scrubbedParentEnv`**（删掉名字含 KEY / PASSWORD / SECRET / TOKEN 的变量 —— `doc/plan/c1-mcp.md` 5.6 有 file:line） | `doc/plan/c47-bash-env-scrub.md`（材料已归位 · 未定案；**2026-10-08 补官方 MCP 客户端包的「白名单」对照**） |
