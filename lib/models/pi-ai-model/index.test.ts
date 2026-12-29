@@ -12,6 +12,11 @@ import {
 import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages";
 import { createUserMessage } from "@/lib/message";
 import type { ModelInfo } from "../types";
+import {
+  MODEL_MAX_RETRIES,
+  MODEL_RETRY_MAX_DELAY_MS,
+  MODEL_TIMEOUT_MS,
+} from "@/lib/model-retry";
 import { PiAiModel, fromPiUsage, toPiContext, toPiMessage } from ".";
 
 const info: ModelInfo = {
@@ -135,6 +140,40 @@ describe("PiAiModel 适配器", () => {
       tools: [],
     });
     expect(calls[1]).not.toHaveProperty("reasoning");
+  });
+
+  it("B9：重试与超时上限经 streamSimple 传给 pi-ai（SDK 默认 maxRetries=0）", async () => {
+    const faux = fauxProvider({ provider: "faux-retry-options" });
+    const model = faux.getModel();
+    if (!model) throw new Error("faux model missing");
+    const calls: Array<Record<string, unknown> | undefined> = [];
+    const models = {
+      streamSimple: (
+        _model: unknown,
+        _context: unknown,
+        options?: Record<string, unknown>,
+      ) => {
+        calls.push(options);
+        return (async function* () {
+          yield {
+            type: "done" as const,
+            reason: "stop" as const,
+            message: fauxAssistantMessage([fauxText("ok")]),
+          };
+        })();
+      },
+    } as unknown as Models;
+
+    await new PiAiModel({ models, model, info }).complete({
+      systemPrompt: "",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+    expect(calls[0]).toMatchObject({
+      maxRetries: MODEL_MAX_RETRIES,
+      maxRetryDelayMs: MODEL_RETRY_MAX_DELAY_MS,
+      timeoutMs: MODEL_TIMEOUT_MS,
+    });
   });
 
   it("usage：input 含缓存，未确认厂商的 0 缓存不写成 cachedInput", () => {

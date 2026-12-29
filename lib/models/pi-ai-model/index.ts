@@ -32,6 +32,11 @@ import type {
   Usage,
 } from "@/lib/types";
 import type { ModelInfo } from "../types";
+import {
+  MODEL_MAX_RETRIES,
+  MODEL_RETRY_MAX_DELAY_MS,
+  MODEL_TIMEOUT_MS,
+} from "@/lib/model-retry";
 
 const LEGACY_PROVIDER = "legacy";
 const LEGACY_API = "openai-completions";
@@ -58,6 +63,12 @@ export class PiAiModel implements TeachingModel {
         ...(input.signal ? { signal: input.signal } : {}),
         ...(this.params.sessionId ? { sessionId: this.params.sessionId } : {}),
         ...(this.params.reasoning ? { reasoning: this.params.reasoning } : {}),
+        // B9：pi-ai SDK 自带重试（retryProviderRequest），但默认 maxRetries=0
+        // —— 不传就等于一条都不重试。判据 / 退避 / Retry-After 全交给 SDK，
+        // 我们只给上限（同一份策略不写两遍）。
+        maxRetries: MODEL_MAX_RETRIES,
+        maxRetryDelayMs: MODEL_RETRY_MAX_DELAY_MS,
+        timeoutMs: MODEL_TIMEOUT_MS,
       });
       const result = await consumePiStream(stream, input);
       if (result.kind === "deferred") {
