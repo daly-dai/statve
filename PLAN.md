@@ -161,7 +161,6 @@
 
 
 #### 7.3.1 当前在做（进行中）
-| C39 | **流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，残缺 JSON 可能被 parse 成不完整对象**拿去执行** | pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse） | `doc/plan/c39-truncated-toolcall-guard.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
 | B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | `doc/plan/b9-model-retry.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型；3.4 轨迹事件碰红线单独 commit） |
 | C81 | **命令路由的前置条件改成「按需给」**：`POST /api/chat/command` 现在在执行**任何**命令之前都要求「模型可用」+「会话存在」；而今天 4 个内置命令里只有 `/compact` 两者都要（`/clear` `/export` 要会话，`/reload` 一个都不要） | 2026-12-03 验收 `/reload` 时撞出来的**既有缺陷**（`command/route.ts:56` 的 `selectModelSafe()`）：没 key 时连 `/clear`、`/reload` 都 400。推广形态是「每人装一份」，**刚装好、还没填 key** 那一刻最可能想先调配置。⚠️ 项目里已有正确范本：`repos/_lib/summarize` 缺 key 时 `degraded:true` **降级**而不是拒绝。⚠️ 与 `B5/E5`（"要不要问人"搬进工具声明）形状相似但**不是同一件事**，别合并 | `doc/plan/c81-command-preconditions.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
 
@@ -396,6 +395,7 @@
 | C152 | **轨迹详情面板默认收起**：现在面板常驻右侧（没选也显示最后一条，`?? latest` 兜底）；改成默认关、选中某条记录才开、头部 × 可手动关（再点已选中行也收起）；开/关 = `selectedId` 是否 null；泳道总览保留（不与 `selected` 绑定，只是不画虚线） | Owner 2026-12-28「目前轨迹详情是一直在右侧打开的…我想做轨迹详情可关闭 选中再展示，默认是关闭的 也可以手动关闭」；从 C151 拆出（PM/Developer/Alma 同意）；现状 `app/components/trace-viewer/index.tsx:71-73`（`?? latest`）· `:83-87`（`activeWindow` 由 `selected` 派生 ⇒ 直接删会把泳道总览一起弄没） | `doc/plan/c152-trace-inspector-collapsible.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 | C153 | **轨迹里的 `write_file` 覆盖、`delete_file`、`write_note` 也出 diff**（顶层和嵌套都接，数据源是工具结果的 `details.diff`，判定复用 `stepDiffOf`） | C151 §3.1 注明「v1 不做，另立一条」；Owner 2026-12-28：「我只有 write_file 的轨迹」 | `doc/plan/c153-write-delete-note-diff.md`（详细设计 §三 + 验收 §四 · 定案；先出原型再动 app） |
 | C150 | **工作空间可起别名**：给工作空间加一个自定义别名，用来区分同名的工作空间（本机现在就有两条都叫 `sdesign`） | 用户 2026-12-28 提出「工作空间可以起别名 目前就有两个名称重复的工作空间」；现状：`Workspace.title` 默认取文件夹末段、可通过 C51 重命名，但**允许重名**（`app/services/workspaces/types.ts`：「重名允许」）；本机 `~/.statve/workspaces.json` 里 `E:\\work-space\\sdesign` 与 `E:\\npm\\sdesign` 的 title 都是 `sdesign`。⚠️ 没定：别名跟现有「重命名」（侧栏组头 ⋯ →「重命名工作空间」，`app/components/workspace-group/index.tsx:78`）差在哪 —— 另存一个字段，还是重名时界面补路径 | `doc/plan/c150-workspace-name-fallback.md`（**明确不做** —— Owner 2026-12-28：「150不做了吧 功能都有了 没必要加标识了」；C51 重命名已够用；未写代码） |
+| C39 | **流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，残缺 JSON 可能被 parse 成不完整对象**拿去执行** | pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse） | `doc/plan/c39-truncated-toolcall-guard.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型）｜交付证据：✅ 2026-12-29 落地（`9bd5cce`；新增 `lib/tool-call-arguments/`、`runToolCall` 审批前拦截、`stopReasonFor` 保留 `length`；全量 vitest 1947 passed / 2 skipped） |
 
 ### 7.4 落地原则（核心规则）
 

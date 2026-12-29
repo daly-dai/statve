@@ -832,3 +832,96 @@ describe("思考 —— 回传规则（C58 P1）", () => {
     expect(sent?.reasoning_content).toBeUndefined();
   });
 });
+
+// ---------- C39：被长度截断的回复不再伪装成 toolUse ----------
+
+describe("C39 —— finish_reason=length 保留为 stopReason=length", () => {
+  it("流式：length + 半截 arguments → stopReason=length，参数仍是 _parseError 记号", async () => {
+    stubFetch(() =>
+      sseResponse([
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"echo","arguments":"{\\"value\\":"}}]}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n',
+        "data: [DONE]\n\n",
+      ]),
+    );
+
+    const msg = await makeModel().complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+      onDelta: () => {},
+    });
+
+    const toolCall = msg.content.find(
+      (b): b is ToolCallContent => b.type === "toolCall",
+    );
+    expect(msg.stopReason).toBe("length");
+    expect(toolCall?.arguments).toEqual({ _parseError: '{"value":' });
+  });
+
+  it("非流式：length + 坏 arguments → stopReason=length", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "c1",
+                  type: "function",
+                  function: { name: "echo", arguments: '{"value":' },
+                },
+              ],
+            },
+            finish_reason: "length",
+          },
+        ],
+      }),
+    );
+
+    const msg = await makeModel().complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+
+    expect(msg.stopReason).toBe("length");
+  });
+
+  it("length 但 arguments 完整 → 仍是可执行的 toolCall，stopReason=length", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "c1",
+                  type: "function",
+                  function: { name: "echo", arguments: '{"value":"x"}' },
+                },
+              ],
+            },
+            finish_reason: "length",
+          },
+        ],
+      }),
+    );
+
+    const msg = await makeModel().complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+
+    const toolCall = msg.content.find(
+      (b): b is ToolCallContent => b.type === "toolCall",
+    );
+    expect(msg.stopReason).toBe("length");
+    expect(toolCall?.arguments).toEqual({ value: "x" });
+  });
+});

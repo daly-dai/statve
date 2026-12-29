@@ -14,6 +14,7 @@ import { text } from "../../message";
 import type { AgentEvent, ToolCallContent, ToolResult } from "../../types";
 import type { ToolRegistry } from "../../tools";
 import type { NestedToolCall } from "../../tools/types";
+import { parseErrorOf } from "../../tool-call-arguments";
 
 // ------------------------------------------------------------
 // 审批决策：模型想调用工具时，由使用端决定「放行 / 拦截 / 改写参数」。
@@ -66,6 +67,26 @@ export type ToolCallOutcome = {
 
 const ABORTED_MESSAGE = "Tool call aborted: the run was cancelled.";
 
+// 回给模型时只带原文的开头：半截 JSON 可能很长，整段塞回去更费上下文。
+const UNPARSED_ARGS_PREVIEW_CHARS = 200;
+
+/**
+ * 参数没解析出来时给模型看的话：说清「不是合法 JSON / 这次没执行 / 请重试」，
+ * 再附上截短的原文，方便它看出自己是在哪里写断的。
+ */
+function unparsedArgsMessage(raw: string): string {
+  const preview =
+    raw.length > UNPARSED_ARGS_PREVIEW_CHARS
+      ? `${raw.slice(0, UNPARSED_ARGS_PREVIEW_CHARS)}…`
+      : raw;
+  return (
+    "Tool call not executed: the arguments are not valid JSON " +
+    "(the reply may have been cut off at the length limit). " +
+    "Please retry the call, and shorten the arguments if they are long. " +
+    `Received: ${preview}`
+  );
+}
+
 /**
  * 跑一次工具调用。工具失败、被拦截、取消、找不到工具都**不抛异常**，
  * 全部返回 isError=true 的结果——调用方据此继续生成工具结果消息或回给脚本。
@@ -74,6 +95,13 @@ export async function runToolCall(
   options: RunToolCallOptions,
 ): Promise<ToolCallOutcome> {
   const { toolCall, signal } = options;
+
+  // C39：参数没解析出来的调用（模型输出被截断时常见的半截 JSON），
+  // 在审批和执行之前直接拦下 —— 不弹审批框、不发 onStart。
+  const unparsedArgs = parseErrorOf(toolCall.arguments);
+  if (unparsedArgs !== null) {
+    return errorOutcome(toolCall, unparsedArgsMessage(unparsedArgs));
+  }
 
   const rejected = rejectBeforeApproval(options);
   if (rejected) return rejected;

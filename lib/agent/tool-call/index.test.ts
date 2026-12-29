@@ -246,3 +246,56 @@ describe("runToolCall —— 按调用方给的 tools 名单执行", () => {
     expect(outcomeText(toolOutcome)).toBe("磁盘炸了");
   });
 });
+
+describe("runToolCall —— C39 参数没解析出来（截断的 toolCall）不执行", () => {
+  const truncatedArgs = { _parseError: '{"command": "ls' };
+
+  it("返回 isError，不审批、不执行、不发 onStart", async () => {
+    const executed = vi.fn();
+    const registry = makeRegistry("echo", executed);
+    const beforeToolCall = vi.fn();
+    const started = vi.fn();
+    const permissions = vi.fn();
+
+    const outcome = await runToolCall({
+      toolCall: makeCall("echo", truncatedArgs),
+      tools: [{ name: "echo" }],
+      toolRegistry: registry,
+      beforeToolCall,
+      onStart: started,
+      onPermission: permissions,
+    });
+
+    expect(outcome.isError).toBe(true);
+    expect(executed).not.toHaveBeenCalled();
+    expect(beforeToolCall).not.toHaveBeenCalled();
+    expect(started).not.toHaveBeenCalled();
+    expect(permissions).not.toHaveBeenCalled();
+  });
+
+  it("文案说清三件事：参数不是合法 JSON / 这次没执行 / 让模型重试", async () => {
+    const outcome = await runToolCall({
+      toolCall: makeCall("echo", truncatedArgs),
+      tools: [{ name: "echo" }],
+      toolRegistry: makeRegistry(),
+    });
+
+    const message = outcomeText(outcome);
+    expect(message).toContain("not valid JSON");
+    expect(message).toContain("not executed");
+    expect(message).toContain("retry");
+  });
+
+  it("原文太长时只附开头 200 字符，不把整段半截 JSON 塞回上下文", async () => {
+    const raw = `{"command":"${"x".repeat(500)}`;
+    const outcome = await runToolCall({
+      toolCall: makeCall("echo", { _parseError: raw }),
+      tools: [{ name: "echo" }],
+      toolRegistry: makeRegistry(),
+    });
+
+    const message = outcomeText(outcome);
+    expect(message).toContain(`Received: ${raw.slice(0, 200)}…`);
+    expect(message).not.toContain("x".repeat(201));
+  });
+});

@@ -35,6 +35,7 @@ import type {
 import type { CompleteInput, TeachingModel } from "../model";
 import { messageText, text } from "../message";
 import { config } from "../config";
+import { parseToolArguments } from "../tool-call-arguments";
 
 // 模型/地址/调试开关全部来自 lib/config.ts（唯一配置入口）：
 // DEFAULT 只是"config 兜底"，正式使用在 .env.local 用环境变量覆盖
@@ -418,7 +419,7 @@ function buildStreamMessage(params: {
         acc.id ??
         `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: acc.name ?? "",
-      arguments: safeJsonParse(acc.args || "{}"),
+      arguments: parseToolArguments(acc.args || "{}"),
     }));
   content.push(...toolCalls);
 
@@ -609,7 +610,7 @@ function toTeachingAssistantMessage(
       type: "toolCall",
       id: call.id,
       name: call.function.name,
-      arguments: safeJsonParse(call.function.arguments),
+      arguments: parseToolArguments(call.function.arguments),
     }),
   );
 
@@ -646,6 +647,9 @@ function stopReasonFor(
   finishReason: string | undefined,
   toolCallCount: number,
 ): AssistantMessage["stopReason"] {
+  // C39：先认「被长度截断」—— 截断时同样可能带 tool call，但不能再伪装成
+  // toolUse，否则引擎和前端都看不出这一轮是写不完被掐断的。
+  if (finishReason === "length") return "length";
   return finishReason === "tool_calls" || toolCallCount > 0
     ? "toolUse"
     : "stop";
@@ -726,18 +730,6 @@ function parseSseData(payload: string): OpenAiChunk | null {
     return JSON.parse(payload) as OpenAiChunk;
   } catch {
     return null;
-  }
-}
-
-function safeJsonParse(raw: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null
-      ? (parsed as Record<string, unknown>)
-      : { value: parsed };
-  } catch {
-    // 保留原始串，方便在轨迹快照里看到"模型吐了什么坏 JSON"
-    return { _parseError: raw };
   }
 }
 
