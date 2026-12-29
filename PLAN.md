@@ -217,7 +217,7 @@
 | B21 | **前端状态派生 CSS 化（落点实施）**：B20 的两个落点（command-menu hover 去 JS 化 / 布尔类名 → `data-*`） | B20 方法论 | `doc/plan/b21-css-derived-state-rollout.md`（材料已归位 · 未定案） |
 | B12 | **中断 / 崩溃会话自愈**：扫描尾部未配对 toolCall → **不改文件**，重建上下文时补合成 toolResult | Claude Code / pi resume | `doc/plan/b12-interrupted-session-heal.md`（材料已归位 · 未定案） ｜ 验收：手工构造孤儿 toolCall 会话文件 → 正常发消息不 400；合成结果进上下文且前端可见 |
 | B5 | **hooks 注册表**：`beforeToolCall` 泛化成 `onBeforeTool` / `onAfterTool`。⚠️ **含 E5**（审批策略硬编码 → per-tool 重构） | CodeWhale / DSH hooks；⚠️ **动红线文件** `lib/agent/index.ts`；⭐ **C1 的 MCP 审批补丁会把规则留在两处，靠 E5 收口**（2026-12-01 拍：先补丁、E5 后做） | `doc/plan/b5-hooks-registry.md`（材料已归位 · 未定案） |
-| B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | 验收：stub fetch 前两次 429 第三次成功 → complete 正常返回 + 轨迹 2 条 retry；401 不重试 |
+| B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | `doc/plan/b9-model-retry.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型；3.4 轨迹事件碰红线单独 commit） |
 | C23 | **抽取降噪：把导航 / 页脚 / 图片链接从正文里剔掉**（2026-09-14 用户真机复跑给了**真实样本**：36氪频道矩阵 17 个品牌名，粗估 2000 字符 / 40%） | 反参照：opencode `core/src/tool/webfetch.ts` 与 DSH `tool-web/fetch.ts` 都**不**按标签删导航（它们只做 §7.14.4 那层"删不可见内容"） | `doc/plan/c23-extraction-denoise.md`（**C24 复查判：无法复查 · 等真样本** —— 见该文件 六） |
 | B8 | **前端单元测试**（**非核心**）：纯函数层先行，组件 / hooks 层等「冻结信号」 | vitest + Testing Library（参考 DSH test-support） | `doc/plan/b8-frontend-tests.md`（材料已归位 · 未定案） |
 | B7 | **终端加固**：bash 输出全量落盘 + shell 危险分析（重定向/嵌套检测） | Reasonix shellsafe | — |
