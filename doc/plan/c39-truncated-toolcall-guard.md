@@ -41,7 +41,9 @@ pi 引擎的 `failToolCallsFromTruncatedMessage`：模型回复因长度被截�
   if (raw !== null) return errorOutcome(toolCall, UNPARSED_ARGS_MESSAGE);
   ```
 - 结果：`isError: true` 的工具结果回给模型（"这次调用**没有执行**，请重试 / 把参数写短一点"）；`onStart` 没被调用 ⇒ 轨迹里不会出现一次假的 `tool_execution_start`。
-- **不进 `lib/agent/index.ts`**（红线）—— 拦截点在引擎调用的 `runToolCall` 里，引擎一行不动。pi 的做法是引擎里的 `failToolCallsFromTruncatedMessage`，我们是「在引擎门外拦」；行为等价（都是「不执行 + 给模型一条失败结果」），位置差一层。若以后要对齐 pi 的位置，那是另开一轮的红线对比，不在本项。
+- **不进 `lib/agent/index.ts`**（红线）—— 拦截点在引擎调用的 `runToolCall` 里，引擎一行不动。pi 的做法是引擎里的 `failToolCallsFromTruncatedMessage`，我们是「在引擎门外拦」，位置差一层。
+  - ⚠️ **与 pi 有一处有意的分歧（别当抄漏）**：pi 的判据是「**消息被截断 ⇒ 里面所有工具调用全判失败**」；我们只看**参数本身**——参数坏的那条拦下，同一条消息里参数完整的照常执行。选我们的做法是因为「坏的是参数，不是那条调用」；但**这是我们自己的决定，不是 pi 的行为**。
+  - **拦一处就够**：`registry.execute` 全仓只有一个调用方（`lib/agent/tool-call/index.ts:155`），嵌套 codemode 也走同一个 `runToolCall` ⇒ 没有第二条执行路径会漏。
 
 ### 3.2 让截断信号可见
 
@@ -55,9 +57,15 @@ pi 引擎的 `failToolCallsFromTruncatedMessage`：模型回复因长度被截�
 
 - `lib/agent/index.ts`（红线）与 `lib/agent/tool-call` 的其余流程（审批 / 改写 / 嵌套 codemode 的 `runNestedToolCall`——它自己调 `runToolCall`，自动受益）。
 - `lib/deepseekModel` 的 `safeJsonParse` 结论不变（仍返回 `{_parseError}` —— 轨迹里还能看到模型吐了什么坏 JSON）。
-- `pi-ai-model` 那条路（若 pi 本身已经处理截断，那边不需要）。
+- **`pi-ai-model` 那条路——已核实，不用动**：pi-ai SDK 自己把不合法参数变成 `argumentsError`（`dist/utils/json-parse.js:91-107`），`PiAiModel` 看到它就把整条消息 `stopReason` 置成 `"error"`（`lib/models/pi-ai-model/index.ts:247, 258-270`），引擎见 `error` 直接收尾、不执行；`toOurStopReason` 也正确保留 `length`（`:352-364`）。⇒ **缺口只在 legacy 的 `DeepSeekModel`**。
 
-### 3.4 改动点
+### 3.4 约定与「明确不做」
+
+- **约定（给以后新接的 provider）**：**谁解析工具参数、解析失败就造同一个记号**（用 `lib/tool-call-arguments` 导出的 `PARSE_ERROR_KEY`，不另起字面量）—— 这条保护靠的就是「记号形状统一」，新解析路径不遵守就等于没保护。
+- **明确不做：界面不提示「这一轮被截断了」**。Designer 2026-12-29：`statusOf` 只认 error / aborted，`"length"` ⇒ `ok`，回合上看不出被截断过；v1 接受（拦完多半能自愈），若以后要提示是另一条显示规则、不要塞进 C39。
+- **明确不做：被拦的调用行不加新状态**。界面上它仍是 `✗`（含义 =「没执行」）；工具行的第四个状态留给 B12 的「已中断」一起定（Designer 2026-12-29）。
+
+### 3.5 改动点
 
 | 文件 | 改什么 |
 |---|---|
