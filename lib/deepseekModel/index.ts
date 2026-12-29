@@ -23,6 +23,8 @@
 //   网络错误 / HTTP 错误 / 用户中止都不抛异常，统一在
 //   postChatCompletion 里转成受控的 AssistantMessage（stopReason
 //   为 error / aborted），调用方（runAgentLoop）不需要 try-catch。
+//   B9 之后：瞬时错（429 / 5xx / 超时 / 网络错误）先退避重试（判据与退避
+//   在 lib/model-retry），永久错（400 / 401 / 403）与次数用尽才转 error。
 // ============================================================
 
 import type {
@@ -36,6 +38,11 @@ import type { CompleteInput, TeachingModel } from "../model";
 import { messageText, text } from "../message";
 import { config } from "../config";
 import { parseToolArguments } from "../tool-call-arguments";
+import {
+  retryAfterFromHeaders,
+  retryDelayMs,
+  shouldRetry,
+} from "../model-retry";
 
 // 模型/地址/调试开关全部来自 lib/config.ts（唯一配置入口）：
 // DEFAULT 只是"config 兜底"，正式使用在 .env.local 用环境变量覆盖
@@ -50,7 +57,24 @@ export type DeepSeekModelOptions = {
   apiKey: string;
   baseUrl?: string;
   model?: string;
+  /**
+   * 重试之间的等待（B9）。注入是为了单测不真的等（默认真睡，且可被 signal 中止）。
+   */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
+
+/** 一次不上重试的请求结果（见 attemptChatCompletion） */
+type AttemptResult =
+  | { kind: "ok"; response: Response }
+  | { kind: "aborted" }
+  | {
+      kind: "failed";
+      /** HTTP 状态码；网络错误时没有（视作可重试） */
+      status?: number;
+      /** 服务端通过响应头要求的等待时长（毫秒），没给 → null */
+      retryAfterMs: number | null;
+      message: AssistantMessage;
+    };
 
 export class DeepSeekModel implements TeachingModel {
   constructor(private readonly options: DeepSeekModelOptions) {}
@@ -96,9 +120,10 @@ export class DeepSeekModel implements TeachingModel {
   }
 
   // ----------------------------------------------------------
-  // 两条路径共用的请求入口
+  // 两条路径共用的请求入口（带 B9 重试循环）
   // 网络错误 / HTTP 错误 / 用户中止在这里统一转成受控消息，
   // 流式与非流式不再各写一份错误处理。
+  // 一次请求由 attemptChatCompletion 发；失败要不要再试由 lib/model-retry 判。
   // ----------------------------------------------------------
   private async postChatCompletion(params: {
     url: string;
@@ -107,6 +132,51 @@ export class DeepSeekModel implements TeachingModel {
     tools: OpenAiTool[] | undefined;
     stream: boolean;
   }): Promise<ChatResult> {
+    const { input } = params;
+    for (let attempt = 0; ; attempt++) {
+      const result = await this.attemptChatCompletion(params);
+      if (result.kind === "ok") return result;
+      if (result.kind === "aborted") {
+        return { kind: "error", message: abortedMessage() };
+      }
+
+      // B9：瞬时错（429 / 5xx / 超时 / 网络错误）等一会儿再试；永久错
+      // （400 / 401 / 403）和次数用尽直接失败 —— 判据在 lib/model-retry。
+      const retryable = shouldRetry({
+        ...(result.status !== undefined ? { status: result.status } : {}),
+        attempt,
+        retryAfterMs: result.retryAfterMs,
+      });
+      if (!retryable) {
+        return { kind: "error", message: result.message };
+      }
+
+      const delayMs = retryDelayMs({
+        attempt,
+        retryAfter: result.retryAfterMs,
+      });
+      try {
+        await this.sleep(delayMs, input.signal);
+      } catch {
+        // 退避中途用户点了「停止」：立刻收尾，不再发下一次请求
+        return { kind: "error", message: abortedMessage() };
+      }
+    }
+  }
+
+  /**
+   * 发一次请求（不重试）。失败分成三种结果：
+   *   ok      —— 拿到 2xx 响应
+   *   aborted —— 用户中止（不该重试）
+   *   failed  —— 网络错误或非 2xx（带状态码 / retry-after，交给外层判要不要重试）
+   */
+  private async attemptChatCompletion(params: {
+    url: string;
+    input: CompleteInput;
+    messages: OpenAiMessage[];
+    tools: OpenAiTool[] | undefined;
+    stream: boolean;
+  }): Promise<AttemptResult> {
     const { url, input, messages, tools, stream } = params;
     let response: Response;
     try {
@@ -127,10 +197,10 @@ export class DeepSeekModel implements TeachingModel {
       });
     } catch (error) {
       // 网络错误 / 用户中止：不抛异常，转成受控的 AssistantMessage
-      if (input.signal?.aborted)
-        return { kind: "error", message: abortedMessage() };
+      if (input.signal?.aborted) return { kind: "aborted" };
       return {
-        kind: "error",
+        kind: "failed",
+        retryAfterMs: null,
         message: errorAssistant(
           "network",
           `网络请求失败：${error instanceof Error ? error.message : String(error)}`,
@@ -140,12 +210,19 @@ export class DeepSeekModel implements TeachingModel {
 
     if (!response.ok) {
       return {
-        kind: "error",
+        kind: "failed",
+        status: response.status,
+        retryAfterMs: retryAfterFromHeaders(response.headers),
         message: errorAssistant("http", await httpErrorText(response)),
       };
     }
 
     return { kind: "ok", response };
+  }
+
+  /** 重试之间的等待（默认真睡、可被 signal 中止）；单测可注入 sleep 不真等 */
+  private sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return (this.options.sleep ?? abortableSleep)(ms, signal);
   }
 
   // ----------------------------------------------------------
@@ -771,6 +848,34 @@ function debugLog(params: {
 type ChatResult =
   | { kind: "ok"; response: Response }
   | { kind: "error"; message: AssistantMessage };
+
+/**
+ * 可被 signal 中止的等待（B9 退避用）。
+ * 为什么不用裸 setTimeout：退避期间用户点「停止」，不应该还干等几秒才收尾。
+ */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("aborted"));
+      return;
+    }
+    // 定时器放进状态对象：onAbort 要清它、setTimeout 回调要注册 onAbort，
+    // 直接写两个 const 会互相「用在了定义之前」（lint no-use-before-define）。
+    const state: { timer?: ReturnType<typeof setTimeout> } = {};
+    const onAbort = () => {
+      if (state.timer) clearTimeout(state.timer);
+      reject(new Error("aborted"));
+    };
+    state.timer = setTimeout(
+      () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      Math.max(0, ms),
+    );
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 type OpenAiMessage =
   | { role: "system" | "user"; content: string }

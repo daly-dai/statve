@@ -79,7 +79,15 @@ for (let attempt = 0; ; attempt++) {
 | `MODEL_RETRY_MAX_DELAY_MS` | `30_000` | 服务端要等更久就干脆失败（不挂死） |
 | `MODEL_TIMEOUT_MS` | `300_000` | 请求级超时兜底（pi-ai SDK 默认 10 分钟级别）；超时算网络错误 → 走重试 |
 
-### 3.4 轨迹事件（需要碰红线 —— 单独一步）
+### 3.4 轨迹事件（**另开 plan = C154**，本轮不做）
+
+> **2026-12-29 定（Owner 问「为什么要改核心」后，PM / Designer / Alma 一致选 C）**：B9 这一轮**只交付 §3.1–3.3**（重试本身生效），这一节**另开一项 C154**、等 Owner 想看时再单独走红线评审。
+>
+> **2026-12-29 读 pi 后的改口**：pi 把重试分两层——provider 层在适配器内（默认不重试、无事件），**会话层**在 core 循环之外自己发 `auto_retry_start/end`（`agent-session.ts`，`AgentSessionEvent extends AgentEvent` 自扩），core 一行不动。照此，C154 应改由包在 `runAgentLoop` 外的 `app/api/chat/_pipeline` 发事件，**大概不用碰红线**（前提待验证：适配器怎么把「重试了」传出来）。见 `PLAN.md` 的 C154 行。
+>
+> 为什么不走旁路：重试发生在适配器 `complete()` 里，适配器拿不到引擎的 `emit`；工厂（`lib/models/runtime/index.ts:245`、`lib/selectModel.ts:34`）按会话构造实例、拿不到每次 run 现做的 recorder ⇒ 想绕开引擎就得自己造一条并行的上报通道（事件进不了 `AgentEvent` 流，前端 SSE 也收不到），两条通道迟早会漂。
+>
+> **2026-12-29 之后（Owner 定「session 是唯一信息源」）**：C154 的最终形状改为**把重试记录写进 session** —— 挂在返回的那条 `AssistantMessage.retry` 上（适配器写、`appendMessage` 原样落盘、模型投影天然不带），**不碰红线 `lib/agent/index.ts`、不发 `model_retry` 事件**。下面这套 `onRetry` 回调 + `AgentEvent` 已被取代，留作出处。详案见 `doc/plan/c154-retry-observability.md`。
 
 需求里的「重试过程发轨迹事件」要引擎 emit ⇒ 改 `lib/agent/index.ts`（**红线**）：
 
@@ -135,3 +143,23 @@ for (let attempt = 0; ; attempt++) {
 `tsc --noEmit` · `npm test` · `npm run lint` · `check-plan`
 
 > 无界面改动，不需要原型。
+
+---
+
+## 六、实施记录（2026-12-29）
+
+- **分支**：`feat/b9-model-retry`（从 `main` 拉出）。**未动红线** `lib/agent/index.ts`（§3.4 待 Owner 拍板，见下）。
+- **§3.1 pi-ai 主路径**：`lib/models/pi-ai-model/index.ts` 的 `streamSimple` 选项加 `maxRetries: MODEL_MAX_RETRIES` / `maxRetryDelayMs: MODEL_RETRY_MAX_DELAY_MS` / `timeoutMs: MODEL_TIMEOUT_MS`。策略（哪些错能重试、`Retry-After` 优先、指数退避）全由 pi-ai 的 `retryProviderRequest` 负责，没自己写第二套。
+- **§3.2 legacy `DeepSeekModel`**：
+  - 新模块 `lib/model-retry/index.ts`（纯函数 + 常数）：`isRetryableStatus` / `retryAfterMs` / `retryAfterFromHeaders` / `shouldRetry` / `retryDelayMs` / `MODEL_MAX_RETRIES` / `MODEL_RETRY_MAX_DELAY_MS` / `MODEL_TIMEOUT_MS`。
+  - `postChatCompletion` 拆成「重试循环 + `attemptChatCompletion`（发一次）」：`ok` / `aborted` / `failed`（带 `status` 与 `retryAfterMs`）；失败要不要再试由 `shouldRetry` 判，等待用可被 `signal` 中止的 `abortableSleep`（`DeepSeekModelOptions.sleep` 可注入，单测不真等）。
+  - 补记（设计落地时多出的一处）：`retryAfterFromHeaders` 先看 `retry-after-ms`、再看 `retry-after`（对照 pi-ai 的 `getRetryDelayMs`），单独解析毫秒头；`retryAfterMs` 只认秒数 / HTTP-date（与 §4.1 第 2 条一致）。
+- **§3.3 常数**：集中 `lib/model-retry/index.ts` 导出 —— `MODEL_MAX_RETRIES=2` · `MODEL_RETRY_MAX_DELAY_MS=30_000` · `MODEL_TIMEOUT_MS=300_000` · 退避基 500ms / 封顶 8s。
+- **测试**（新增 19 条）：
+  - `lib/model-retry/index.test.ts`（14 条）：可重试状态、`retryAfterMs`（秒 / HTTP-date / 解析不了）、`retryAfterFromHeaders` 优先级、`shouldRetry`（次数用尽 / 永久错 / 网络错误 / 等待超上界）、`retryDelayMs`（500→1000 封顶 8000、听 `retryAfter`）。
+  - `lib/deepseekModel/index.test.ts`（+4 条）：两次 429 后 200 → fetch 3 次；`Retry-After: 2` → sleep 收到 2000；401 → 只调 1 次；退避中途 abort → `aborted` 且不再请求。
+  - `lib/models/pi-ai-model/index.test.ts`（+1 条）：`streamSimple` 收到的 options 带 `maxRetries` / `maxRetryDelayMs` / `timeoutMs`。
+- **机械闸门**：`tsc --noEmit` ✅ · ESLint ✅ · 全量 vitest **1970 passed / 2 skipped** ✅ · `check-plan` 一致 ✅。
+- **终态**：
+  - §3.1 / §3.2 / §3.3 / §4.1–4.3、§4.5：**完成**（2026-12-29）。
+  - §3.4 轨迹事件（`model_retry`，红线 `lib/agent/index.ts`）：**不做，已并入 C154**（2026-12-29 Owner 定：改写成 `AssistantMessage.retry` 进 session，不碰红线；形状见 `doc/plan/c154-retry-observability.md`）。

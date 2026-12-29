@@ -87,7 +87,8 @@ function capturedBody(capture: { init: RequestInit }): {
 }
 
 function makeModel(): DeepSeekModel {
-  return new DeepSeekModel({ apiKey: "test-key" });
+  // B9 之后失败会退避重试：默认让等待变成空操作，免得既有错误用例真的等
+  return new DeepSeekModel({ apiKey: "test-key", sleep: async () => {} });
 }
 
 // ---------- 协议转换（进模型前） ----------
@@ -488,6 +489,111 @@ describe("缓存命中 → Usage.cachedInput", () => {
 // ---------- 错误策略（两条路径共用） ----------
 
 describe("错误策略 —— 不抛异常，转受控消息", () => {
+  it("B9：前两次 429、第三次 200 → 照常返回，fetch 调 3 次", async () => {
+    let calls = 0;
+    const capture = stubFetch(() => {
+      calls += 1;
+      if (calls <= 2) {
+        return new Response("slow down", {
+          status: 429,
+          statusText: "Too Many Requests",
+          headers: { "retry-after": "0" },
+        });
+      }
+      return jsonResponse({
+        choices: [{ message: { role: "assistant", content: "好了" } }],
+      });
+    });
+
+    const msg = await makeModel().complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+
+    expect(msg.stopReason).not.toBe("error");
+    expect(messageText(msg)).toContain("好了");
+    expect(capture.called).toBe(3);
+  });
+
+  it("B9：429 带 Retry-After → 按响应头要求的值等待", async () => {
+    let calls = 0;
+    stubFetch(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response("slow down", {
+          status: 429,
+          headers: { "retry-after": "2" },
+        });
+      }
+      return jsonResponse({
+        choices: [{ message: { role: "assistant", content: "ok" } }],
+      });
+    });
+    const sleeps: number[] = [];
+    const model = new DeepSeekModel({
+      apiKey: "test-key",
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    await model.complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it("B9：401 是永久错 → 只调 1 次，立即失败（不重试）", async () => {
+    const capture = stubFetch(
+      () =>
+        new Response("bad key", { status: 401, statusText: "Unauthorized" }),
+    );
+
+    const msg = await makeModel().complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+    });
+
+    expect(msg.stopReason).toBe("error");
+    expect(msg.errorMessage).toContain("401");
+    expect(capture.called).toBe(1);
+  });
+
+  it("B9：退避中途 abort → stopReason=aborted，不再重试", async () => {
+    const controller = new AbortController();
+    const capture = stubFetch(
+      () =>
+        new Response("slow down", {
+          status: 429,
+          headers: { "retry-after": "0" },
+        }),
+    );
+    const model = new DeepSeekModel({
+      apiKey: "test-key",
+      sleep: (_ms, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          // 模拟「退避等待时用户点了停止」
+          controller.abort();
+        }),
+    });
+
+    const msg = await model.complete({
+      systemPrompt: "sp",
+      messages: [createUserMessage("hi")],
+      tools: [],
+      signal: controller.signal,
+    });
+
+    expect(msg.stopReason).toBe("aborted");
+    expect(capture.called).toBe(1);
+  });
+
   it("HTTP 500 → stopReason=error，errorMessage 含状态码", async () => {
     stubFetch(
       () =>
