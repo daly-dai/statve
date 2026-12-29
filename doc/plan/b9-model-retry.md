@@ -104,6 +104,12 @@ for (let attempt = 0; ; attempt++) {
 | `lib/model.ts` | `CompleteInput.onRetry?`（3.4） |
 | `lib/types.ts` · `lib/agent/index.ts` | `model_retry` 事件 + 引擎 emit（3.4，独立 commit） |
 
+### 3.7 明确不做（v1，2026-12-29 Designer + PM 定）
+
+- **界面不显示「正在重试第 2/3 次」**——不弹提示、不弹窗、不占一条工具行。B9 没有界面改动，用户能感到的只有**等待时间变长**（最多几秒）。
+- 如果以后真要显示，那是**另一条显示规则**（要原型、要状态位），不要塞进 B9。
+- 重试过程只走轨迹事件（3.4，红线那一步）；3.4 不做时，重试照样生效，只是轨迹里看不到。
+
 ## 四、验收
 
 ### 4.1 纯函数（`lib/model-retry/index.test.ts`）
