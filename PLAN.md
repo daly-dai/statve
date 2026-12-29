@@ -161,7 +161,6 @@
 
 
 #### 7.3.1 当前在做（进行中）
-| C81 | **命令路由的前置条件改成「按需给」**：`POST /api/chat/command` 现在在执行**任何**命令之前都要求「模型可用」+「会话存在」；而今天 4 个内置命令里只有 `/compact` 两者都要（`/clear` `/export` 要会话，`/reload` 一个都不要） | 2026-12-03 验收 `/reload` 时撞出来的**既有缺陷**（`command/route.ts:56` 的 `selectModelSafe()`）：没 key 时连 `/clear`、`/reload` 都 400。推广形态是「每人装一份」，**刚装好、还没填 key** 那一刻最可能想先调配置。⚠️ 项目里已有正确范本：`repos/_lib/summarize` 缺 key 时 `degraded:true` **降级**而不是拒绝。⚠️ 与 `B5/E5`（"要不要问人"搬进工具声明）形状相似但**不是同一件事**，别合并 | `doc/plan/c81-command-preconditions.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
 
 > **这一节就是「现在在做什么」的全部答案** —— 空着 = 没有在做的东西。收工时把行搬去 `7.3.7`。
 
@@ -205,6 +204,7 @@
 | C127 | **扩展注册 MCP server**：`registerMcpServer` 在运行时加一台 MCP | C117「后续规划」；参考 pi。接现有进程级 MCP host + 配置文件 | — |
 | C131 | **扩展间事件总线 `api.events`**：扩展 A 发事件，扩展 B 收 | C117「后续规划」；2026-12-23 没选进 v1 | — |
 | C142 | **会话列表支持拖拽排序与会话固定**：侧栏里可以拖拽调整会话顺序；可以把某个会话固定（置顶，不随最近活跃被顶下去） | 用户 2026-12-24 提出「拖拽排序和会话固定」；现状：侧栏按工作空间分组、组内按 `updatedAt` 倒序（`app/lib/session-groups/index.ts:112-114`），`SessionSummary` 只有 id / title / updatedAt / preview / cwd（`app/services/sessions/types.ts:9-18`），没有固定或手动顺序字段；参考项目待侦察 | — |
+| C155 | **技能注入卡片（SkillCard，「上下文注入」那张卡）视觉风格与工具调用行不统一**：同一条过程里，工具行是一种样式、技能注入卡是另一种（虚线边 + 独立的 tag 色 + 自带展开/收起按钮），并排看像两套 UI。要么卡片改成与工具行同族的过程项，要么反过来统一样式 token | 2026-12-29 Owner 自测（`E:\agents-read\deepseek-harness` 新会话 `/apple-design`）：「使用 skill 的时候 skill 上下文注入整体的 ui 风格与样式和其他工具调用不统一」。⚠️ 界面改动 → 按 AGENTS 11.8 必须先出 HTML 原型再动代码 | `doc/plan/c155-skill-injection-row.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；原型 `workspace/prototype-skill-injection-row.html` 已定稿并经 Owner 认可） |
 
 #### 7.3.4 工程优化待办（**可选** —— 想做就挑，按成本）
 
@@ -397,6 +397,8 @@
 | C150 | **工作空间可起别名**：给工作空间加一个自定义别名，用来区分同名的工作空间（本机现在就有两条都叫 `sdesign`） | 用户 2026-12-28 提出「工作空间可以起别名 目前就有两个名称重复的工作空间」；现状：`Workspace.title` 默认取文件夹末段、可通过 C51 重命名，但**允许重名**（`app/services/workspaces/types.ts`：「重名允许」）；本机 `~/.statve/workspaces.json` 里 `E:\\work-space\\sdesign` 与 `E:\\npm\\sdesign` 的 title 都是 `sdesign`。⚠️ 没定：别名跟现有「重命名」（侧栏组头 ⋯ →「重命名工作空间」，`app/components/workspace-group/index.tsx:78`）差在哪 —— 另存一个字段，还是重名时界面补路径 | `doc/plan/c150-workspace-name-fallback.md`（**明确不做** —— Owner 2026-12-28：「150不做了吧 功能都有了 没必要加标识了」；C51 重命名已够用；未写代码） |
 | C39 | **流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，残缺 JSON 可能被 parse 成不完整对象**拿去执行** | pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse） | `doc/plan/c39-truncated-toolcall-guard.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型）｜交付证据：✅ 2026-12-29 落地（`9bd5cce`；新增 `lib/tool-call-arguments/`、`runToolCall` 审批前拦截、`stopReasonFor` 保留 `length`；全量 vitest 1947 passed / 2 skipped） |
 | B9 | **模型请求重试与退避**（外部评估 S1）：瞬时错误（429/5xx/超时）指数退避重试 2~3 次（`Retry-After` 头优先）、永久错误（401/400）fail-fast、请求加空闲超时兜底；重试过程发轨迹事件 | Claude Code / pi / DSH | `doc/plan/b9-model-retry.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型；3.4 轨迹事件碰红线单独 commit） |
+| C81 | **命令路由的前置条件改成「按需给」**：`POST /api/chat/command` 现在在执行**任何**命令之前都要求「模型可用」+「会话存在」；而今天 4 个内置命令里只有 `/compact` 两者都要（`/clear` `/export` 要会话，`/reload` 一个都不要） | 2026-12-03 验收 `/reload` 时撞出来的**既有缺陷**（`command/route.ts:56` 的 `selectModelSafe()`）：没 key 时连 `/clear`、`/reload` 都 400。推广形态是「每人装一份」，**刚装好、还没填 key** 那一刻最可能想先调配置。⚠️ 项目里已有正确范本：`repos/_lib/summarize` 缺 key 时 `degraded:true` **降级**而不是拒绝。⚠️ 与 `B5/E5`（"要不要问人"搬进工具声明）形状相似但**不是同一件事**，别合并 | `doc/plan/c81-command-preconditions.md`（详细设计 §三 + 验收 §四 · 定案 2026-12-29；无界面改动，不需原型） |
+| C156 | **首字前长时间静默（186 秒无任何输出，界面看着像卡死）**：新会话首轮 `/apple-design` 注入技能正文（22,973 字符 / input 18,439 token）后，turn_start → 第一个 reasoning token 隔了 186.2 秒，之后 4.3 秒全部吐完。要查清是上游慢还是我们这边（B9 重试静默、无记录，现在分不出「重试在等」还是「上游排队」），以及等待期间要不要有「还在等模型」的反馈 | 2026-12-29 Owner 自测原话：「回复超级的慢 已经回复了 两分多种了 除了上下文注入没看到其他的回答」。一手数据：会话 `s_2026-12-29T07-24-59-417Z_a6lekl`（`E:\agents-read\deepseek-harness`），trace `turn_start` ts 1798529101172 → 首个 `reasoning_update` ts 1798529287390（186.2s）；消息 `replay.message.durationMs` 190565；`usage` input 18439 / output 1427 / cachedInput 0；模型 deepseek-flash、reasoning=high、api openai-completions。⚠️ 与 C154 相关：有了重试记录才回答得了「这 186 秒里有没有重试」 | 明确不做（Owner 2026-12-29 15:59 定：「卡顿感觉像是模型卡顿导致的 和我们的项目没啥关系」）· 一手数据留档：会话 s_2026-12-29T07-24-59-417Z_a6lekl（`E:\agents-read\deepseek-harness`），turn_start → 首个 reasoning_update 186.2s，整轮 190.8s，input 18439 / output 1427 / cachedInput 0，deepseek-flash · reasoning=high；首字节到达后 4.6s 吐完、stopReason=stop、无 error |
 
 ### 7.4 落地原则（核心规则）
 
