@@ -96,3 +96,19 @@ pi 引擎的 `failToolCallsFromTruncatedMessage`：模型回复因长度被截�
 `tsc --noEmit` · `npm test` · `npm run lint` · `check-plan`
 
 > 无界面改动（不加新 UI），不需要原型。
+
+---
+
+## 六、实施记录（2026-12-29）
+
+- **分支**：`feat/c39-truncated-toolcall-guard`（从 `main` 拉出）。
+- **改了哪几处**（对齐 §3.1 / §3.2 / §3.5）：
+  - `lib/tool-call-arguments/index.ts`（新）+ `index.test.ts`（新）：`PARSE_ERROR_KEY` 与 `parseErrorOf(args)`；只有「唯一键是 `_parseError` 且值是字符串」才算坏参数。
+  - `lib/deepseekModel/index.ts`：`safeJsonParse` 的 catch 改用 `PARSE_ERROR_KEY`（不再写字面量）；`stopReasonFor` 最优先 `finishReason === "length"` → `"length"`。
+  - `lib/agent/tool-call/index.ts`：`runToolCall` 开头（在 `rejectBeforeApproval` / 审批之前）调 `parseErrorOf`，命中就返回 `errorOutcome`，文案 `unparsedArgsMessage`：说清「不是合法 JSON / 这次没执行 / 请重试」，并附原文**开头 200 字符**（超长截断，理由：整段半截 JSON 回灌更费上下文）。
+  - `lib/agent/tool-call/index.test.ts`：3 条（返回 isError 且不审批/不执行/不发 onStart/不发 onPermission；文案三件事；原文超 200 字符只附开头）。
+  - `lib/deepseekModel/index.test.ts`：3 条（流式 length + 半截参数；非流式 length + 坏参数；length 但参数完整 → 仍可执行、`stopReason === "length"`）。
+- **边界确认**：`lib/session-title/index.ts:144` 只接受 `stopReason === "stop"`，改后截断的标题会返回 `null` —— 该行为**已有既有用例钉着**（`lib/session-title/index.test.ts:109-112`，`stopReason=length → null`），本次不用新增。
+- **机械闸门**：`tsc --noEmit`、ESLint（改动 6 个文件无 issue）、全量 vitest **1947 passed / 2 skipped**（首轮冷启动有 1 条失败、之后连跑 4 次全绿，未能复现，未留失败用例名）、`check-plan` 一致 ✅；**未动 `lib/agent/index.ts`**。
+- **终态：完成**（2026-12-29）。Owner 10:18「commit 然后合并」→ 代码提交 `9bd5cce`，搬进 `7.3.7` 已交付，`--no-ff` 合入 `main`。§4 验收项全部由单测与闸门覆盖；无界面改动，无人眼验收项。
+- **补充（10:08，PM 决定）**：参数解析收成共享函数 `parseToolArguments(raw)`（在同一个 `lib/tool-call-arguments/` 里，成功返回对象、失败返回 `_parseError` 记号），`DeepSeekModel` 的两处调用点与本地 `safeJsonParse` 删掉改用它；补 4 条单测。**故意不做 JSON「修复」**（jsonrepair 一类）——修成合法对象就不产生记号，拦截随之失效。以后新适配器一律调这一个函数。
