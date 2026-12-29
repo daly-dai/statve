@@ -48,6 +48,8 @@ export function createMcpCommand(options?: {
     name: "mcp",
     description: "看 MCP server 状态",
     source: "builtin",
+    // C81：谁都不用 —— 宿主自己拿 MCP host，没 key / 没会话也能看状态
+    requires: { session: false },
     // 不带参数：写参数就是用法错（下面 handler 直接判）
     supportsInlineArgs: false,
     handler(invocation) {

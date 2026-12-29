@@ -13,6 +13,7 @@
 // ============================================================
 
 import type { SlashCommand } from "../types";
+import { requireStore } from "../index";
 
 /** /clear 命令定义（注册进 lib/commands 注册表） */
 export function createClearCommand(): SlashCommand {
@@ -20,11 +21,13 @@ export function createClearCommand(): SlashCommand {
     name: "clear",
     description: "清空当前会话的历史消息",
     source: "builtin",
+    // C81：要会话（store.reset），不要模型
+    requires: { session: true },
     handler: async (inv) => {
       if (inv.rawInput.trim().length > 0) {
         return { kind: "error", text: "用法: /clear（不接受参数）" };
       }
-      await inv.api.store.reset();
+      await requireStore(inv.api).reset();
       return { kind: "success", text: "会话已清空。" };
     },
   };

@@ -13,9 +13,10 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { isValidSessionId, type CommandResult } from "@/lib";
-import { createCommands } from "../_pipeline/commands";
+import { commandNeeds, createCommands } from "../_pipeline/commands";
 import { createSessionStore } from "../_pipeline/context";
 import { resolveSessionModel } from "@/lib/models/runtime";
+import type { TeachingModel } from "@/lib/model";
 import { parseSlashName } from "@/lib/commands/parse";
 import { createNoticeMessage } from "@/lib/message";
 import { runHub } from "../_lib/run-hub";
@@ -25,52 +26,25 @@ import { getOrCreateExtensionHost } from "@/lib/extensions";
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
-  let sessionId = "default";
-  let line: unknown;
-  try {
-    const body = await req.json();
-
-    line = body?.line;
-
-    if (typeof body?.sessionId === "string" && body.sessionId.trim()) {
-      sessionId = body.sessionId.trim();
-      // 安全：sessionId 会拼进文件路径，必须过白名单校验（同 route.ts）
-      if (!isValidSessionId(sessionId)) {
-        return NextResponse.json({ error: "非法 sessionId" }, { status: 400 });
-      }
-    }
-  } catch {
-    return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
-  }
-
-  if (typeof line !== "string" || line.trim().length === 0) {
-    return NextResponse.json({ error: "缺少 line 字段" }, { status: 400 });
-  }
+  const request = await readCommandRequest(req);
+  if (request instanceof NextResponse) return request;
+  const { sessionId, line } = request;
 
   // N7：目标会话有活跃 run 时 /clear、/compact → 409（不替你自动停；别的会话在跑不影响）
   const blocked = busyCommandResponse(sessionId, line);
   if (blocked) return blocked;
 
-  // 命令执行需要 store（/compact 落盘）+ model（生成摘要）——每请求组装。
-  // 会话必须已经存在：命令作用在某个会话上，"顺手建一个空的"没有意义。
-  const commandContext = await findCommandSession(sessionId);
-  if (!commandContext) {
-    return NextResponse.json(
-      { error: `会话不存在：${sessionId}` },
-      { status: 404 },
-    );
-  }
-  const { store, location } = commandContext;
+  // C81：照命令自己的声明取前置条件（要会话才查会话、要模型才选模型）
+  const prepared = await prepareCommand(sessionId, line);
+  if (prepared instanceof NextResponse) return prepared;
+  const { store, location, model } = prepared;
 
-  const selected = await resolveSessionModel({ store });
-  if (!selected.ok) {
-    return NextResponse.json({ error: selected.error }, { status: 400 });
-  }
-
-  const extensionHost = await getOrCreateExtensionHost({
-    sessionId,
-    cwd: location.cwd,
-  });
+  // 扩展宿主需要 cwd（来自会话）—— 没有会话就不造它
+  // （needs.session:false 的都是内置命令，不传宿主不影响）。
+  const extensionHost =
+    location !== undefined
+      ? await getOrCreateExtensionHost({ sessionId, cwd: location.cwd })
+      : undefined;
   const registry = createCommands(extensionHost);
   // 生命周期日志（DSH command/run ↔ command/done 配对的 console 版，
   // 详案补记 2/3：不引入事件系统，先用日志保可观测性）
@@ -78,7 +52,10 @@ export async function POST(req: NextRequest) {
 
   const result = await registry.execute(
     line,
-    { store, model: selected.model },
+    {
+      ...(store !== undefined ? { store } : {}),
+      ...(model !== undefined ? { model } : {}),
+    },
     req.signal, // 客户端断开 → 中止命令（/compact 的摘要生成响应取消）
   );
 
@@ -101,12 +78,95 @@ export async function POST(req: NextRequest) {
   }
   // notice 类结果要**落进会话**（C85）：它是"给人看的一条消息"，不是横幅文案。
   // ⚠️ 落盘之后前端会重新拉历史（和 /compact 同一条路），所以顺序必须是先写再返回。
-  if (result.kind === "notice") {
+  // 没有会话（needs.session:false，例如空白状态下的 /mcp）就没有地方落盘 —— 跳过写，
+  // 结果照常返回给前端（C81：以前这种情况在 404 就断了）。
+  if (result.kind === "notice" && store !== undefined) {
     await store.appendMessage(noticeMessageFor(result));
   }
 
   console.log(`[command/done] ${line} → ${result.kind}`);
   return NextResponse.json({ result });
+}
+
+/** 读请求体：`{ sessionId?, line }`。坏请求 → 400（文案同 C13 起的老行为） */
+async function readCommandRequest(
+  req: NextRequest,
+): Promise<{ sessionId: string; line: string } | NextResponse> {
+  let sessionId = "default";
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+  }
+
+  const record = body as { line?: unknown; sessionId?: unknown } | null;
+  const line = record?.line;
+  if (typeof line !== "string" || line.trim().length === 0) {
+    return NextResponse.json({ error: "缺少 line 字段" }, { status: 400 });
+  }
+
+  if (typeof record?.sessionId === "string" && record.sessionId.trim()) {
+    sessionId = record.sessionId.trim();
+    // 安全：sessionId 会拼进文件路径，必须过白名单校验（同 route.ts）
+    if (!isValidSessionId(sessionId)) {
+      return NextResponse.json({ error: "非法 sessionId" }, { status: 400 });
+    }
+  }
+  return { sessionId, line };
+}
+
+type SessionContext = NonNullable<
+  Awaited<ReturnType<typeof findCommandSession>>
+>;
+
+/** 路由照声明取到的前置条件：没有的字段就是「这条命令用不着」 */
+type PreparedCommand = Partial<SessionContext> & { model?: TeachingModel };
+
+/**
+ * C81：**照命令自己的声明取前置条件**，不再「全都得有」。
+ * 原来一律要会话（404）+ 要模型（400）—— 于是没配 key 时 /reload /mcp /clear
+ * /export 全 400，没有会话时 /reload /mcp 也 404（详案 c81 §2.1）。
+ * 未知名字（拼错 / 扩展 / 技能）→ 缺省 { session: true, model: false }（老行为）。
+ *
+ * 返回 NextResponse 时 POST 直接把它发出去（404 / 400 / 500，文案与老行为一致）。
+ */
+async function prepareCommand(
+  sessionId: string,
+  line: string,
+): Promise<PreparedCommand | NextResponse> {
+  const name = parseSlashName(line)?.name ?? "";
+  const needs = commandNeeds(name);
+
+  // 会话必须已经存在：命令作用在某个会话上，"顺手建一个空的"没有意义。
+  // 只有声明了 `requires.session` 的命令才查（否则连 404 都不该发生）。
+  const commandContext = needs.session
+    ? await findCommandSession(sessionId)
+    : null;
+  if (needs.session && !commandContext) {
+    return NextResponse.json(
+      { error: `会话不存在：${sessionId}` },
+      { status: 404 },
+    );
+  }
+
+  // 模型也是按需：只有 /compact 这种声明了 `requires.model` 的才选模型。
+  // 声明 model:true 却没有会话 = 声明 bug（选哪个模型是基于会话的，
+  // resolveSessionModel 要 store）—— 说清原因，别静默当成"没 key"。
+  if (!needs.model) {
+    return commandContext ? { ...commandContext } : {};
+  }
+  if (!commandContext) {
+    return NextResponse.json(
+      { error: `命令 /${name} 声明了需要模型，但路由没有拿到会话` },
+      { status: 500 },
+    );
+  }
+  const selected = await resolveSessionModel({ store: commandContext.store });
+  if (!selected.ok) {
+    return NextResponse.json({ error: selected.error }, { status: 400 });
+  }
+  return { ...commandContext, model: selected.model };
 }
 
 /** N7：会改写会话文件的两条命令在目标会话有活跃 run 时拒绝（别的命令不受影响） */

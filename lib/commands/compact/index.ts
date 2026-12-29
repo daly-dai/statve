@@ -26,6 +26,7 @@ import {
 import { generateSummary } from "@/lib/summarize";
 import type { TeachingModel } from "@/lib/model";
 import type { SlashCommand } from "../types";
+import { requireModel, requireStore } from "../index";
 
 /**
  * 共享：生成摘要（MOCK/失败降级拼贴）+ 落盘 compaction entry。
@@ -94,13 +95,15 @@ export function createCompactCommand(): SlashCommand {
     name: "compact",
     description: "手动压缩当前会话的历史消息",
     source: "builtin",
+    // C81：五条内置命令里**唯一**模型和会话都要的 —— 摘要要模型 + 落盘要 store
+    requires: { session: true, model: true },
     handler: async (inv) => {
       if (inv.rawInput.trim().length > 0) {
         return { kind: "error", text: "用法: /compact（不接受参数）" };
       }
       const outcome = await compactNow(
-        inv.api.store,
-        inv.api.model,
+        requireStore(inv.api),
+        requireModel(inv.api),
         inv.signal,
       );
       if (outcome === null) {

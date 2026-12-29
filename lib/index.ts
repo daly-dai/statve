@@ -119,11 +119,19 @@ export { toolApprovals } from "./toolApproval";
 export { userAnswers, makeAskKey, clearRun } from "./userAnswers";
 
 // 命令面板（C13：lib/commands 子模块，命令=工具家族第二成员）
-export { createCommandRegistry, toDescriptor, sortByName } from "./commands";
+export {
+  createCommandRegistry,
+  toDescriptor,
+  sortByName,
+  needsOf,
+  requireStore,
+  requireModel,
+} from "./commands";
 export type {
   CommandApi,
   CommandDescriptor,
   CommandInvocation,
+  CommandNeeds,
   CommandRegistry,
   CommandResult,
   CommandSource,

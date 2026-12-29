@@ -21,9 +21,12 @@
 // ============================================================
 
 import { parseSlashName } from "./parse";
+import type { JsonlSessionStore } from "@/lib/session";
+import type { TeachingModel } from "@/lib/model";
 import type {
   CommandApi,
   CommandDescriptor,
+  CommandNeeds,
   CommandResult,
   CommandSource,
   SlashCommand,
@@ -35,6 +38,7 @@ export type {
   CommandApi,
   CommandDescriptor,
   CommandInvocation,
+  CommandNeeds,
   CommandResult,
   CommandSource,
   SlashCommand,
@@ -166,14 +170,61 @@ export function createCommandRegistry(): CommandRegistry {
 }
 
 /**
+ * 一条命令执行前「要什么」的完整答案（C81）。
+ * 缺省值只写在这一处：没声明 `requires` ⇒ 要会话、不要模型（保持 C81 之前的老行为）。
+ */
+export function needsOf(command: {
+  requires?: CommandNeeds;
+}): Required<CommandNeeds> {
+  return {
+    session: command.requires?.session ?? true,
+    model: command.requires?.model ?? false,
+  };
+}
+
+/**
+ * 取本次调用必需的能力。缺了 = 声明与路由不同步（命令声明了要会话 / 要模型，
+ * 路由却没给）—— 这是实现 bug，说清是哪条命令、缺什么，由 API 层转 500。
+ */
+export function requireStore(api: CommandApi): JsonlSessionStore {
+  if (api.store === undefined) {
+    throw new Error("命令声明了需要会话（requires.session），但没有拿到 store");
+  }
+  return api.store;
+}
+
+/** 同 `requireStore`，取模型（只有声明 `requires.model` 的命令会用到）。 */
+export function requireModel(api: CommandApi): TeachingModel {
+  if (api.model === undefined) {
+    throw new Error("命令声明了需要模型（requires.model），但没有拿到 model");
+  }
+  return api.model;
+}
+
+/**
  * 命令定义 → 前端安全的元数据视图（去掉 handler/available）。
  * list() 与 _pipeline/commands 的 commandDescriptors() 共用——
  * 查询命令列表不需要注册表实例，从工厂拿元数据即可。
  */
 export function toDescriptor(spec: SlashCommand): CommandDescriptor {
-  const { name, description, source, aliases, supportsInlineArgs, inputHint } =
-    spec;
-  return { name, description, source, aliases, supportsInlineArgs, inputHint };
+  const {
+    name,
+    description,
+    source,
+    aliases,
+    supportsInlineArgs,
+    inputHint,
+    requires,
+  } = spec;
+  return {
+    name,
+    description,
+    source,
+    aliases,
+    supportsInlineArgs,
+    inputHint,
+    ...(requires !== undefined ? { requires } : {}),
+  };
 }
 
 /** 按名排序（list 与 commandDescriptors 共用，保持发现 UI 顺序稳定） */
