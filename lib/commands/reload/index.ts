@@ -23,6 +23,8 @@ export function createReloadCommand(options?: {
     name: "reload",
     description: "重读静态配置（MCP 等）—— 改完配置文件不用重启进程",
     source: "builtin",
+    // C81：谁都不用 —— 只调 runReload，没 key / 没会话也能重读配置
+    requires: { session: false },
     // ⚠️ 这个字段的实际含义是「**选中后要不要补一个空格**」，判据只有一条：
     // **这个条目必须有参数吗？** 技能必须有（`/名字 你的要求`）⇒ true；
     // 命令的参数都是可选的（`/reload` 的 `force` 只在"有对话在跑"时才有用）⇒ false，

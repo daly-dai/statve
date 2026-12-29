@@ -13,6 +13,7 @@ import {
   createCommandRegistry,
   toDescriptor,
   sortByName,
+  needsOf,
   loadSkills,
   createCompactCommand,
   createClearCommand,
@@ -22,6 +23,7 @@ import {
 } from "@/lib";
 import type {
   CommandDescriptor,
+  CommandNeeds,
   CommandResult,
   CommandRegistry,
   Skill,
@@ -45,6 +47,22 @@ export const COMMAND_FACTORIES: readonly (() => SlashCommand)[] = [
   // 将来加子系统只改那张表，这个工厂不动。
   createReloadCommand,
 ];
+
+/**
+ * 一条命令执行前「要什么」（C81）：按 COMMAND_FACTORIES 里那条命令自己的声明查。
+ *
+ * 未知名字（拼错了 / 扩展命令 / 技能）→ 缺省 `{ session: true, model: false }`：
+ * 声明不上来时按老行为要会话，免得「拼错命令」和「没会话」两条错混在一起（详案 §3.4）。
+ */
+export function commandNeeds(name: string): Required<CommandNeeds> {
+  for (const factory of COMMAND_FACTORIES) {
+    const command = factory();
+    if (command.name === name || command.aliases?.includes(name)) {
+      return needsOf(command);
+    }
+  }
+  return needsOf({});
+}
 
 /** 查询用：命令列表元数据（不注册、不建注册表，只从工厂取定义） */
 export function commandDescriptors(): CommandDescriptor[] {

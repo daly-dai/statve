@@ -10,7 +10,14 @@
 import { describe, expect, it } from "vitest";
 import type { JsonlSessionStore } from "@/lib/session";
 import type { TeachingModel } from "@/lib/model";
-import { createCommandRegistry, sortByName, toDescriptor } from "./index";
+import {
+  createCommandRegistry,
+  needsOf,
+  requireModel,
+  requireStore,
+  sortByName,
+  toDescriptor,
+} from "./index";
 import type { CommandApi, SlashCommand } from "./types";
 
 /** 假 api：骨架测试不碰 store/model 的真实实现 */
@@ -271,5 +278,36 @@ describe("toDescriptor / sortByName —— 查询侧元数据纯函数", () => {
     const specs = [command({ name: "zeta" }), command({ name: "alpha" })];
     const sorted = sortByName(specs.map((s) => toDescriptor(s)));
     expect(sorted.map((d) => d.name)).toEqual(["alpha", "zeta"]);
+  });
+});
+
+describe("needsOf / requireStore / requireModel —— C81 前置条件按需给", () => {
+  it("没声明 requires → 缺省 { session: true, model: false }（保持老行为）", () => {
+    expect(needsOf(command({ name: "x" }))).toEqual({
+      session: true,
+      model: false,
+    });
+  });
+
+  it("声明的部分覆盖缺省，没声明的部分照旧", () => {
+    expect(needsOf(command({ requires: { session: false } }))).toEqual({
+      session: false,
+      model: false,
+    });
+    expect(needsOf(command({ requires: { model: true } }))).toEqual({
+      session: true,
+      model: true,
+    });
+  });
+
+  it("requireStore / requireModel：缺了就抛一个说清原因的错误", () => {
+    expect(() => requireStore({})).toThrow(/需要会话/);
+    expect(() => requireModel({})).toThrow(/需要模型/);
+  });
+
+  it("requireStore / requireModel：给了就原样返回", () => {
+    const api = fakeApi();
+    expect(requireStore(api)).toBe(api.store);
+    expect(requireModel(api)).toBe(api.model);
   });
 });

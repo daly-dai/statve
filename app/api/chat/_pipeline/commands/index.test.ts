@@ -13,6 +13,7 @@ import { join } from "node:path";
 import {
   commandCatalog,
   commandDescriptors,
+  commandNeeds,
   createCommands,
   COMMAND_FACTORIES,
 } from ".";
@@ -492,5 +493,66 @@ describe("commandCatalog —— 面板清单（内置命令 + 技能）", () => 
     expect(diagnostics.map((d) => d.name)).not.toContain("aaa-closed");
 
     await rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("commandNeeds —— 路由照命令自己的声明取前置条件（C81）", () => {
+  it("五条内置命令的 requires 与详案 §3.2 表一致", () => {
+    const byName = new Map(COMMAND_FACTORIES.map((f) => [f().name, f()]));
+    expect(byName.get("compact")?.requires).toEqual({
+      session: true,
+      model: true,
+    });
+    expect(byName.get("clear")?.requires).toEqual({ session: true });
+    expect(byName.get("export")?.requires).toEqual({ session: true });
+    expect(byName.get("mcp")?.requires).toEqual({ session: false });
+    expect(byName.get("reload")?.requires).toEqual({ session: false });
+  });
+
+  it("commandNeeds 按名字查到展开后的需求（含别名）", () => {
+    expect(commandNeeds("reload")).toEqual({ session: false, model: false });
+    expect(commandNeeds("mcp")).toEqual({ session: false, model: false });
+    expect(commandNeeds("clear")).toEqual({ session: true, model: false });
+    expect(commandNeeds("compact")).toEqual({ session: true, model: true });
+  });
+
+  it("不存在的名字（拼错 / 扩展 / 技能）→ 缺省仍要会话", () => {
+    expect(commandNeeds("不存在的名字")).toEqual({
+      session: true,
+      model: false,
+    });
+    // 扩展命令没有 requires 字段：查表拿不到它的声明 ⇒ 走缺省，仍要会话（老行为）
+    expect(commandNeeds("some-extension-command")).toEqual({
+      session: true,
+      model: false,
+    });
+  });
+
+  it("真实扩展宿主的命令名同样走缺省（它不带 requires）", async () => {
+    const root = await mkdtemp(join(tmpdir(), "statve-c81-ext-"));
+    try {
+      await writeFile(
+        join(root, "a-commands.ts"),
+        `export default function (api) {
+          api.registerCommand({
+            name: "hello", description: "向某人问好",
+            handler: () => ({ kind: "success", text: "hi" }),
+          });
+        }`,
+        "utf8",
+      );
+      const host = await createExtensionHost({
+        root,
+        sessionId: "c81-test",
+        cwd: "E:/work-space/statve-test",
+      });
+      const names = host.extensionCommands().map((entry) => entry.command.name);
+      expect(names).toContain("hello");
+      for (const name of names) {
+        expect(commandNeeds(name)).toEqual({ session: true, model: false });
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

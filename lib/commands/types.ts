@@ -37,12 +37,30 @@ export type CommandResult =
       extensionId?: string;
     };
 
+/**
+ * 这条命令执行前必须先有什么（C81：路由照它取，不照「全都得有」）。
+ *
+ * 没声明 `requires` 的命令按缺省走：要会话、不要模型 —— 保持 C81 之前的老行为。
+ */
+export type CommandNeeds = {
+  /** 需要会话存在（拿 store / cwd）。缺省 true —— 不声明的命令按老行为 */
+  session?: boolean;
+  /** 需要可用模型（只有 /compact 这种要调模型的才 true）。缺省 false */
+  model?: boolean;
+};
+
 /** 命令执行时可用到的服务端能力（app 层组装时注入；前端命令不用即可） */
 export interface CommandApi {
-  /** 当前会话存储（/compact 的准备/落盘） */
-  readonly store: JsonlSessionStore;
-  /** 模型（/compact 生成摘要） */
-  readonly model: TeachingModel;
+  /**
+   * 当前会话存储（/compact 的准备/落盘）。
+   * ⚠️ C81 起是**可选**：路由只给声明了 `requires.session` 的命令传。
+   * handler 里不要直接点它，用 `requireStore(inv.api)`（缺了会说清原因地抛）。
+   */
+  readonly store?: JsonlSessionStore;
+  /**
+   * 模型（/compact 生成摘要）。可选，同上 —— 用 `requireModel(inv.api)` 取。
+   */
+  readonly model?: TeachingModel;
 }
 
 /** 传给命令 handler 的调用上下文（Q3：统一 async handler + api 通道） */
@@ -76,6 +94,11 @@ export interface SlashCommand {
   supportsInlineArgs?: boolean;
   /** 参数占位提示（DSH input.hint 同款） */
   inputHint?: string;
+  /**
+   * 这条命令执行前必须先有什么（C81）。路由照它取 store / model，
+   * 不照「全都得有」—— 没声明时缺省 `{ session: true, model: false }`（`needsOf`）。
+   */
+  requires?: CommandNeeds;
   /** 条件显示门控（codex flags；默认全可用） */
   available?(api: CommandApi): boolean;
   /** 执行动作，不走模型（DSH：without sending the command to the model） */

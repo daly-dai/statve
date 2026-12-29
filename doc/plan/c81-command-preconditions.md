@@ -64,6 +64,12 @@ export type CommandNeeds = {
 | `reload` | `{ session: false }` | 只调 `runReload` |
 | 扩展命令 | 不声明 → 缺省 `{ session: true, model: false }` | 要 `host.sessionId` / `host.cwd` |
 
+### 3.2.1 新增/改动命令的 checklist（Developer 2026-12-29 提，开工时照它走）
+
+1. **声明写在命令定义里**：`lib/commands/<名>/index.ts` 的 `SlashCommand.requires`；**没有配置文件**。内置命令的登记清单只有一处：`app/api/chat/_pipeline/commands/index.ts:38` 的 `COMMAND_FACTORIES`（查询与执行都从它来）。
+2. **handler 要 store / model 就用取值器**：`requireStore(inv.api)` / `requireModel(inv.api)`，不要直接写 `inv.api.store` / `inv.api.model` —— 声明与路由不同步时抛一个说清原因的错，不会到后面才 `undefined`。
+3. **两处一起补，少一处测试就红**：`COMMAND_FACTORIES` 里登记一行 + §4.2 第 4 条的 `requires` 断言里加一行（新命令的声明与 §3.2 表同源）。
+
 ### 3.3 `CommandApi` 改成部分可用 + 帮助函数
 
 `store` / `model` 都改可选（`store?: JsonlSessionStore` / `model?: TeachingModel`），并在 `lib/commands/index.ts` 加两个取值器（缺了就是「声明与路由不同步」的实现 bug —— 抛一个说清楚的异常，路由那边 500）：
@@ -135,3 +141,42 @@ export function requireModel(api: CommandApi): TeachingModel       // 缺 → th
 4. 没有会话（新开一片空白、还没建会话）时 `/reload`、`/mcp` 能执行（不再 404）。
 
 > 无界面改动（不加新 UI），不需要原型。
+
+## 五、实施记录（2026-12-29）
+
+### 5.1 落地内容
+
+- `lib/commands/types.ts`：新增 `CommandNeeds`；`SlashCommand.requires?`；`CommandApi.store` / `model` 改可选。
+- `lib/commands/index.ts`：`needsOf`（缺省 `{ session: true, model: false }` 唯一一处）、`requireStore` / `requireModel`（缺了说清原因地抛）；`toDescriptor` 把 `requires` 带进描述符。
+- 五条内置命令各自声明：`compact { session: true, model: true }`、`clear` / `export { session: true }`、`mcp` / `reload { session: false }`；`compact` / `clear` / `export` 的 handler 改走取值器。
+- `app/api/chat/_pipeline/commands/index.ts`：新增 `commandNeeds(name)`（按 `COMMAND_FACTORIES` 查，含别名；未知 / 扩展 / 技能 → 缺省）。
+- `app/api/chat/command/route.ts`：抽出 `readCommandRequest`（请求体解析）与 `prepareCommand`（按声明取 store / model）；`needs.session` 才查会话（404）、`needs.model` 才选模型（400）；扩展宿主只在有会话时创建；`notice` 落盘在没有会话时跳过（`/mcp` 在空白状态下返回 200 但无盘可落）。
+- `lib/index.ts` 门面导出 `needsOf` / `requireStore` / `requireModel` 与 `CommandNeeds`。
+
+### 5.2 单测
+
+新增 8 条：`needsOf` 缺省 / 覆盖（2）、`requireStore` / `requireModel` 抛与放行（2）、`requires` 与 §3.2 表一致（1）、`commandNeeds` 展开（1）、未知名字走缺省（1）、真实扩展宿主命令走缺省（1）。
+
+### 5.3 真机（next dev + curl，2026-12-29；临时 `STATVE_HOME` 复制数据根，没动真实会话）
+
+| 场景 | 命令 | 结果 |
+|---|---|---|
+| 模型不可用（`models.json` 的 defaultModel 指向不存在的模型） | `/reload` `/mcp` `/export` `/clear` | 200 ✅ |
+| 同上 | `/compact` | **400** 「默认模型指向不存在的模型：deepseek/no-such-model」✅ |
+| 没有会话（`sessionId = s_c81_no_such_session`） | `/reload` `/mcp` | 200 ✅ |
+| 同上 | `/clear` `/export` | 404 「会话不存在」（仍要会话，正确）✅ |
+| 有 key、有会话（回归） | `/reload` `/mcp` `/compact` `/export` `/clear` | 全部 200/正常结果 ✅ |
+| 未知命令 | `/nosuchcmd` | 400 「未知命令或技能」✅ |
+
+> 说明：单测没覆盖路由（NextRequest 入口），以上表是这一项的硬证据。
+
+### 5.4 终态（逐条）
+
+- §3.1 声明 + 缺省：完成
+- §3.2 五条内置声明：完成
+- §3.3 `CommandApi` 可选 + 取值器：完成
+- §3.4 路由照声明取：完成（另抽出 `readCommandRequest` / `prepareCommand` 以满足 ESLint `complexity ≤ 15`）
+- §3.5 不碰、§3.6 改动点：完成（`lib/agent/index.ts` diff 0 命中）
+- §4.1、§4.2 单测：完成（8 条）
+- §4.3 机械闸门：type-check ✅ · lint ✅ · vitest 1978 passed / 2 skipped · check-plan 一致 ✅
+- §4.4 真机：完成（上表；用 curl + 临时数据根做，没动 Owner 的真实会话）
