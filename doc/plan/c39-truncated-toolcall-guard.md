@@ -1,21 +1,90 @@
 # C39 · 流式 tool_call 的截断保护
 
-> **这是「攒材料」阶段的需求文件**（`AGENTS.md` 第 10 条 ②）。**状态在 `PLAN.md` 需求池那一格 —— 本文件不写状态。**
-> **素材来源**：`PLAN.md` 需求池 C39 行（2026-09-18 搬入）—— **下面全是原文照搬，未加工、未发明方案**。
-> ⚠️ **「详细设计」与「验收」现在是空的 —— 没定案就不许开工。**
+> **状态在 `PLAN.md` 那四格 —— 本文件不写状态。**
+> 依据：`PLAN.md` 需求池 C39 行（2026-09-18 收编）+ 2026-12-29 代码实读（每条带 file:line）。
 
 ## 一、需求（池子行原文）
 
-**流式 tool_call 的截断保护**（2026-09-18 从退役的 `会话检查点.md` 收编）：模型输出被截断时（`stopReason="length"`），流式累积的 arguments 是**残缺 JSON**，可能被 parse 成不完整对象**拿去执行**。pi 有 `failToolCallsFromTruncatedMessage`，我们没有（`todo` 只靠 `validateTodos` 兜底）。⚠️ **它原先躺在检查点的「关键决策（别再翻案）」一节里 —— 缺口被当成决策封存，所以永远排不上期**
+**流式 tool_call 的截断保护**：模型输出被截断（`stopReason="length"`）时，流式累积的 arguments 是**残缺 JSON**，可能被 parse 成不完整对象**拿去执行**。pi 有 `failToolCallsFromTruncatedMessage`，我们没有（`todo` 只靠 `validateTodos` 兜底）。
 
-## 二、依据（跟谁学 / 触发条件）
+## 二、依据
 
-pi 引擎的 `failToolCallsFromTruncatedMessage`；我们 `lib/deepseekModel/`（流式累积 + 一次 parse）
+### 2.1 跟谁学
+
+pi 引擎的 `failToolCallsFromTruncatedMessage`：模型回复因长度被截断时，不再把这些工具调用当正常调用执行，而是给每条**失败的工具结果**回给模型（让它重试）。
+
+### 2.2 现状（2026-12-29 代码实读）
+
+| 事实 | 位置 |
+|---|---|
+| 坏 JSON 的 arguments **不会丢**：`safeJsonParse` 解析失败返回 `{ _parseError: "<原文>" }` | `lib/deepseekModel/index.ts:732-742` |
+| 这个对象被**原样**当成 toolCall 的 `arguments` 塞进 assistant 消息（流式与非流式两条路都走 `safeJsonParse`） | `:407-421`（`buildStreamMessage`） · `:609-616`（非流式） |
+| **`_parseError` 全仓没有任何人读**（grep 只有定义 + 一条测试钉着它） | `lib/deepseekModel/index.test.ts:291-322` |
+| ⇒ 这条 toolCall 照常进引擎的工具循环、照常执行 —— 参数是 `{ _parseError }`，没有 `command` / `path` 这些真参数。大多数工具会因缺参抛错（例：`bash: command 不能为空。`），但**调用本身还是发出去了**，模型拿到的是一条莫名其妙的报错 | `lib/agent/index.ts:174-200`（逐个执行） · `lib/tools/bash/index.ts:176-183` |
+| ⚠️ **截断信号丢了**：`stopReasonFor` 只看 `finishReason === "tool_calls"` 或「有没有 tool call」；`finishReason === "length"` 时只要带了 tool call 就返回 `"toolUse"` —— `"length"` 这个值在 union 里有，但**永远不返回** | `lib/deepseekModel/index.ts:645-651` · `lib/types.ts:70` |
+| ⇒ 引擎与前端都无从知道「这次是被截断的」 | `lib/agent/index.ts:152-158` 只判 `error` / `aborted` |
+| 两个生产者：`runToolCall` 在 `onStart` 之后才执行工具 | `lib/agent/tool-call/index.ts:73-108` |
 
 ## 三、详细设计
 
-> ⛔ **未定案。** 补齐本节 +「验收」才能进迭代（`PLAN.md` 的开工门禁）。
+> 一句话：**参数没解析出来的 toolCall，绝不执行**（拦在 `runToolCall`，引擎之前）；同时让 `finish_reason=length` 不再被 `toolUse` 吃掉。
 
-## 四、验收（怎么算做完）
+### 3.1 拦在哪：`runToolCall`（非红线）
 
-> ⛔ **未定案。**
+- 新模块 **`lib/tool-call-arguments/index.ts`**（纯函数，node 可测）：
+  - `const PARSE_ERROR_KEY = "_parseError"`
+  - `parseErrorOf(args): string | null` —— 参数对象**只有**一个键且叫 `_parseError`、值是字符串 ⇒ 返回那段原文；否则 `null`。
+  - 适配层 `safeJsonParse` 用同一个常量造这个对象（不再各写一个字面量）。
+- `runToolCall` 开头（**在 `askBeforeToolCall` 之前**：不许为一个参数根本是垃圾的调用弹审批框）：
+  ```ts
+  const raw = parseErrorOf(toolCall.arguments);
+  if (raw !== null) return errorOutcome(toolCall, UNPARSED_ARGS_MESSAGE);
+  ```
+- 结果：`isError: true` 的工具结果回给模型（"这次调用**没有执行**，请重试 / 把参数写短一点"）；`onStart` 没被调用 ⇒ 轨迹里不会出现一次假的 `tool_execution_start`。
+- **不进 `lib/agent/index.ts`**（红线）—— 拦截点在引擎调用的 `runToolCall` 里，引擎一行不动。pi 的做法是引擎里的 `failToolCallsFromTruncatedMessage`，我们是「在引擎门外拦」；行为等价（都是「不执行 + 给模型一条失败结果」），位置差一层。若以后要对齐 pi 的位置，那是另开一轮的红线对比，不在本项。
+
+### 3.2 让截断信号可见
+
+- `stopReasonFor` 加一条最优先的分支：`if (finishReason === "length") return "length";`
+  - 后果：被截断的回复 `stopReason` 不再伪装成 `toolUse`。
+  - 引擎只对 `error` / `aborted` 提前收尾（`lib/agent/index.ts:152-158`），`"length"` 仍进工具循环 —— 这是**要的**：参数合法的那些调用照常执行，参数烂的被 3.1 拦下。
+  - 前端 `statusOf`（`app/lib/transcript/index.ts:262-268`）只判 error / aborted，`"length"` ⇒ `ok`，界面不变。
+- 现有测试里断言 stopReason 的地方要跟着改（`lib/deepseekModel/index.test.ts`）。
+
+### 3.3 不碰
+
+- `lib/agent/index.ts`（红线）与 `lib/agent/tool-call` 的其余流程（审批 / 改写 / 嵌套 codemode 的 `runNestedToolCall`——它自己调 `runToolCall`，自动受益）。
+- `lib/deepseekModel` 的 `safeJsonParse` 结论不变（仍返回 `{_parseError}` —— 轨迹里还能看到模型吐了什么坏 JSON）。
+- `pi-ai-model` 那条路（若 pi 本身已经处理截断，那边不需要）。
+
+### 3.4 改动点
+
+| 文件 | 改什么 |
+|---|---|
+| `lib/tool-call-arguments/index.ts`（新）+ `index.test.ts`（新） | `PARSE_ERROR_KEY` / `parseErrorOf` |
+| `lib/deepseekModel/index.ts` | `safeJsonParse` 用常量；`stopReasonFor` 保留 `length` |
+| `lib/agent/tool-call/index.ts` | `runToolCall` 开头拦 `_parseError` → `errorOutcome` |
+| `lib/deepseekModel/index.test.ts` | stopReason 断言跟着改 + 截断用例 |
+| `lib/agent/tool-call/index.test.ts` | 3.1 的用例 |
+
+## 四、验收
+
+### 4.1 纯函数（`lib/tool-call-arguments/index.test.ts`）
+1. `{ _parseError: "{\"command\": \"ls" }` → 返回原文。
+2. 正常参数 `{ command: "ls" }` → `null`。
+3. 对象里同时有正常键和 `_parseError` → `null`（只认「唯一键」这个形状，不误伤真参数里恰好叫这个名字的工具）。
+4. 值不是字符串 → `null`。
+
+### 4.2 模型适配（`lib/deepseekModel/index.test.ts`）
+5. 流式：`finish_reason: "length"` + 截断的 arguments → 消息 `stopReason === "length"`（不再是 `toolUse`），arguments 仍是 `{ _parseError }`。
+6. 非流式同理。
+7. `finish_reason: "length"` 但 arguments 完整 → 照常是 toolCall，`stopReason` 是 `"length"`。
+
+### 4.3 工具调用（`lib/agent/tool-call/index.test.ts`）
+8. `arguments` 是 `{ _parseError }` → 返回 `isError: true`、**registry.execute 一次都没被调用**、`onStart` 没被调用、`beforeToolCall`（审批）没被调用。
+9. 文案里说清三件事：参数不是合法 JSON / 这次调用没有执行 / 让模型重试。
+
+### 4.4 机械闸门
+`tsc --noEmit` · `npm test` · `npm run lint` · `check-plan`
+
+> 无界面改动（不加新 UI），不需要原型。
