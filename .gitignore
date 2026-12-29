@@ -61,5 +61,8 @@ next-env.d.ts
 # 本地冒烟测试日志（E2 步骤3 起 dev server 时产生）
 dev-server.log
 .scratch
+.scratch*/
+# 本项目用 pnpm；bun.lock 是跑 bun 时顺手生成的副产物（2026-12-29 加）
+bun.lock
 # AgentTeams 的本地状态（DSH 会话工具生成的，不是项目文件；2026-11-19 加）
 .agent-teams/

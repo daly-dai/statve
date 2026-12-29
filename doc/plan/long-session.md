@@ -2,7 +2,7 @@
 
 > **核心目标（一句话）**：会话仍然完整可拿，但**每次只读需要的那一段**——不用整份读，也不漏内容。目录卡 / 活区 / settings 都是实现这一个目标的手段，不是几件独立的事。**核心 plan = C134；C135 / C136 是它的外围配套。**
 >
-> **状态：材料 + 设计草案，⛔ 未定案（2026-12-24）**。只写进 plan，**没有改产品代码**。
+> **状态：对照 pi / DSH / codex / opencode 后的最终方案（2026-12-24，见 2.9），⛔ 待用户拍板开工**。只写进 plan，**没有改产品代码**。
 > 关联池子行：**C134（按需读取，核心）· C135（前端虚拟滚动）· C136（整文件读写收尾）**。
 > 前情：C115 已交付（见 `doc/plan/c27-run-reconnect.md` 五、第二版）——它只覆盖了**展示层**的尾页分页和独立轻读数；下面列的其它全量读路径仍在。
 
@@ -100,6 +100,121 @@
 - 用户 2026-12-24 问的是「不用 SQLite 能否解决」，并让写进 plan。本详案按 **JSONL + 自维护目录卡** 设计；不排除以后为跨会话搜索/统计/分叉另开 SQLite 迁移的独立 plan。
 - SQLite 仍需改读取契约（只取活区/按索引查询），否则只是把 O(文件) 变成 O(表)；还要迁移、同步主线程阻塞、锁、备份等成本（详见 2.4 的 DSH README 限制）。**它解决的是「由引擎代管一致性」，不是「读得少」。**
 
+### 2.6 目标运行环境（2026-12-24 用户补充，很关键）
+
+> 用户原话：「问题是咱们内部的电脑是 2G的cpu 16G的内存 还需要打开 vscode chrome浏览器等等」
+
+- 目标机是 **2 核 / 16GB**，且同时开着 VSCode、Chrome 等——可用内存和 CPU 都紧张。
+- 本详案 2.3 的基准是在**开发机**上跑的：i7-1360P（12 核 / 16 线程）、31.7GB 内存（2026-12-24 `Win32_Processor` / `Win32_OperatingSystem` 实测）——**不能把 311ms / 508ms / 958ms 直接当目标机的数字**。目标机按 **2–4 倍更慢**保守估计；内存更容易先成为瓶颈（Chrome + VSCode + Node 同时占，一旦换页/swap 整个系统都会卡）。
+- 但也要注意：Node 读文件/解析主要在**单线程**上跑，2 核并不会让单次重建变快，也不会让它更慢得离谱；真正的差别是单核速度和可用内存。
+- 因此对方案的要求提高：
+  1. 正常启动 / 切会话 / 发消息 / 读读数，**内存里只装活区 + 小目录卡**，不能出现「同时几份整会话 entries」的峰值（现在 48MB 合成会话的启动并发测试 RSS 就到过 ~439MB；真实 90MB+ 会话在 16GB 目标机上很容易换页）。
+  2. 索引重建必须是**流式低内存**（不能先 `open()` 建整份 entries 再建卡），并且**尽量不放在首屏/发消息的关键路径**：读数可以先占位后补；必要时后台建卡。
+  3. 验收必须在**受限条件**下量（至少同时开 Chrome + VSCode，或对 Node 限制 CPU/内存模拟）：记录「操作前后 RSS 峰值」与「首次建卡/重建耗时」；不能只交开发机的毫秒数。
+
+### 2.7 自检：这套方案能省什么、不能保证什么（2026-12-24）
+
+一句话：**能确定省掉的是「重复整份解析 / 扫描」；不能保证的是「同事那台机器卡死就是它造成的」——那要先用真实数据验证根因。**
+
+在本机做了一次最小验证（合成 46.7MB 会话 = 30,000 条消息 + 末尾一条 compaction，保留区起点 `entry_28701` 之后的活区 2.0MB / 1,301 条；独立进程各跑两次）：
+
+| 读法 | 耗时 | heapUsed | RSS |
+|---|---|---|---|
+| 整份读 + 解析（现在的 `open()` 做的事） | 130ms | 104MB | 169MB |
+| 只读活区（保留区起点的字节偏移 → 文件尾） | 4.4–5.7ms | 8.7MB | 52MB |
+
+同一条数据、同一台开发机（i7-1360P，**不是目标机**），只是「读 46.7MB」换成「读 2.0MB」，耗时与内存都降了一个数量级以上。这证明了「少读」本身有效；**不能**拿来当目标机上的时延承诺。
+
+方案成立依赖三个前提（也是它不能解决的边界）：
+
+1. **卡死的主因是服务端全量读。** 如果主因是浏览器 DOM 或流式时整棵转录稿重渲染（归 C135），那么 C134 做完服务端会变轻，页面仍可能卡。要在真实会话 + 目标机上先分清：是 Node 慢、是内存换页，还是浏览器卡。
+2. **活区显著小于全文件。** 从未压缩过的会话活区 = 全量（模型确实需要全部上下文，这一次读省不掉）；单条超大的工具输出仍会被整条解析。你们「超上限就压缩」的用法满足前提，但要用真实样本核对压缩次数、保留区的字节数。
+3. **全量调用点全部改完。** 漏一个就仍有 O(文件) 路径（见 2.2）；并且没卡的老会话第一次要全量扫一遍建卡、卡坏了 / 被外部改动要重建——这一次成本省不掉，只能流式低内存、不挡首屏。
+   - 注意区分：**「重建」是目录卡缺失或失效时的例外，不是每次打开都要做的事**。正常追加一条会话条目时会同步更新目录卡里变动的字段（settings / stats / todo / compaction 偏移）；只要卡还在、文件没有被外部改写，日常打开 / 切换 / 发送 / 压缩都**不**重建，也不全量扫描（见 4.2）。
+
+因此定案前建议先做一个最小验证（约 0.5–1 天，不写产品代码）：拿一份真实会话（或至少统计：文件字节数、条目数、compaction 次数、保留区字节数、单条最大字节数），在受限环境量现状——各接口耗时、Node CPU / RSS 峰值、浏览器 DOM 与渲染耗时。确认主因在全量读，再投 C134 的完整工作量。
+
+### 2.8 四家参考：长会话各家实际怎么做（2026-12-24 读源码）
+
+> 读的版本：pi `a6f957f279`、codex `254fb6369c`、opencode `e6f714d2cc`（均 2026-12-23）；DSH `9e7a095561`（2026-12-17，v0.3.0-rc.4）。以下路径相对各自仓库根；只读代码与包内 README。
+
+**先给结论：不是「大家都遇到了，所以大家都解决了」。四家分两档：**
+
+- **pi、DSH（默认 JSONL 路径）没有解决「打开长会话要全量读」**——它们主要靠压缩把**模型看到的历史**变短，日志仍整份进内存。DSH 的 `stat`/`list` 与投影缓存是局部优化，但 open/resume 仍 `read(0, undefined)`。
+- **codex、opencode 解决了读路径，但都上了 SQLite**。codex 最接近我们的设计：JSONL 是真源，另建 SQLite 历史投影（projection：从日志算出、可丢可重建的派生视图），按字节偏移增量追赶、UI 走游标分页；opencode 是整库 SQLite，按 `seq`（每会话单调递增的事件序号）做键集分页（keyset：用上一页最后一条的序号当下一页起点，不用 `OFFSET` 数行）。
+- 四家**无一例外**：compaction（压缩）都是「追加一条检查点 + 读时把更早历史排除出模型上下文」，**没有一家删旧行**。→ 「文件继续变大、但读路径不再跟总长走」是行业现状；若想让文件本身变小，是另一件事。
+
+#### pi —— 反面参照：压缩只缩模型上下文
+- 每会话一个 append-only JSONL（`packages/coding-agent/src/core/session-manager.ts:41-104,1101-1102`）。
+- `SessionManager.open` → `loadEntriesFromFile`：**整文件**逐行 `JSON.parse` 进 `entries[]`，`_loadEntries` 全部留内存、`_buildIndex` 建 `byId` Map（:630-675,1051-1070,1107-1146）。
+- `list()`：每个会话文件全量流式读完，还把所有 user/assistant 文本拼成 `allMessagesText`（:804-894,953-986）；没分页、没持久化索引。
+- compaction 追加 `compaction{summary, firstKeptEntryId}`（:1304-1330），`buildContextEntries` 只从保留区起读（:476-514）；但 `fileEntries` 仍含全部旧消息（:1111）。
+- 唯一可借：**改名就是追加一条 `session_info`**（`appendSessionInfo` :1347-1360，最新一条生效），不重写文件——正是我们 `title` 条目的先例。
+- 结论：**别拿「pi 也这么做」当理由**——它没有长会话读路径优化。
+
+#### DSH —— 头/列表可轻读，但打开日志仍全量
+- 默认 JSONL，可选 SQLite provider（`packages/bundle/base/cordis.patch.yml:142-145`）；SQLite 要显式替换 profile。
+- `stat`/`list` **只读 header**：`stat` 只读第一行 / 首个 zstd 帧；`list` 扫目录，header 按 revision（物理版本：dev/ino/size/mtimeNs/ctimeNs）在内存里复用，不读事件行（`packages/session/session-persistence-jsonl/src/index.ts:222-230,637-706`；README.zh:89）。
+- **投影缓存**（`session-projection-cache`）：每会话持久化已注册的「投影值」（列表用的名称、统计、goal 快照等）；冷列表**零 I/O 读缓存**（`packages/session/session-projection-cache/README.zh.md:12,55-67`；`packages/api/session-controller/src/list.ts:270-301`）。写点 = create / turn-end / dispose，加上节流「每 200 事件或 5000ms」（`packages/bundle/base/cordis.patch.yml:210-214`）。
+- 但 **open/resume 仍 `handle.read(0, undefined)`**（`packages/session/session-data-persisted/src/index.ts:73,93`）；JSONL 的 `read(offset,length)` 是**整份解码后 slice**（`.../session-persistence-jsonl/src/storage.ts:122-183`）。→ 有偏移 API ≠ 真的按偏移读。
+- 可选 SQLite provider：一事件一行（`seq/type/time` 列 + 派生表 llm_calls/tools/compactions），真范围读 `WHERE seq >= ? AND seq < ?`（`packages/session/session-persistence-sqlite/src/sqlite.ts:1133-1184`）；但产品路径仍全读，FTS（全文检索）是独立搜索库。
+- UI 历史有真正的窗口分页：Web `session/events` 默认 `maxMessages=50`，接受 `throughSeq/beforeSeq/maxMessages/turnWindow`、返回 `hasMore`（`packages/api/session-controller/src/history.ts:25-27,132-167`）；客户端 `PAGE_MESSAGES=50`，`loadOlder` 向上 prepend（`.../client/sessions/session.ts:52-63`）。**但** `paginate` 是在完整 `events` 数组上从尾切，observation 仍是全量读 → **分页只省传输/渲染，不省服务端读**。
+- compaction：追加 `surfaceOp:{op:'replace',startSeq,endSeq}` 的 checkpoint，把旧节点移出可见 surface（模型可见的那份投影），旧事件永留（`packages/compaction/compaction/README.zh.md:12`；`packages/compaction/compaction-basic/src/region.ts:497-515`）。prune（裁剪超长工具输出）同样只追加替换事件。
+- 结论：**可借「日志是唯一真源、可见面是可重建投影、列表字段走零 I/O 缓存」**；但 DSH 自己并没有把 JSONL 的打开读变成 O(活区)，别把它的现状当目标。
+
+#### codex —— 最接近：JSONL 真源 + 字节偏移增量投影 + 游标分页
+- 真源：每 thread 的 rollout JSONL（`codex-rs/rollout/src/recorder.rs:1864-1886`）；DB 是派生：`state_5.sqlite`（线程索引）+ `thread_history_1.sqlite`（`thread_turns` / `thread_items` 展示行）。
+- **增量追赶**：`thread-store/src/local/thread_history_materialization.rs:31-32,41-74,146-197,234-257`——从 `next_rollout_byte_offset` 起 seek，按 1MiB 或 256 步一批物化并提交检查点；`next_rollout_byte_offset == file.len()` 直接跳过。
+- **分页**：`thread/turns/list` 与 `thread/items/list`，游标双向翻页；turns 默认 25、上限 100（`app-server/src/request_processors/thread_processor.rs:6555-6558`；协议 `app-server-protocol/src/protocol/v2/thread.rs:2026-2048,2105-2147`）。`thread/resume` 可 `excludeTurns:true` + `initialTurnsPage` 只带最近一页（`thread.rs:490-501,547-568`）。
+- **模型上下文不从文件头读**：paginated（新分页模式）恢复用 `ReverseJsonlScanner`（64KiB 块从尾倒读），遇最新一条带 `replacement_history` + `window_number` 的 `Compacted` 就停（`rollout/src/model_context.rs:26-57`；`thread-store/src/local/model_context.rs:31-56,76-89`；`core/src/session/rollout_reconstruction.rs:66-92,563-578`）。compaction 追加 `Compacted{message, replacement_history}`，旧行不删（`core/src/compact.rs:765-882`；`core/src/session/mod.rs:5810-5824`）。
+- 双模债：`legacy` 线程仍是整份 `load_rollout_items` 进 `Vec`（`rollout/src/recorder.rs:1195-1200,1223-1288`），`thread/turns/list` 对 legacy 仍每次重放整文件（`thread_processor.rs:3710-3714`）；新线程默认 `paginated`（`app-server-protocol/src/protocol/v2/thread_data.rs:79-89`）。冷归档 zstd 会让 seek 退化为整份解压到临时文件（`rollout/src/seekable_reader.rs:86-113`）。
+- 结论：**我们的「目录卡 + 活区 + 尾页」在结构上就是 codex 的轻量版**。值得吸收两点：① 卡里记 **已处理到的字节偏移 + 条目数**，新数据只补读尾部，revision 不符不必一律重建；② 首次投影仍 O(n)，行业现状，不必回避（见 2.7）。
+
+#### opencode —— SQLite + seq 键集分页
+- 整库 SQLite（WAL）：`session_message`（session_id, type, **seq**, data JSON）+ `session_part`，唯一索引 `(session_id, seq)`（`packages/core/src/database/schema.gen.ts:344-369,480-490`）。
+- 消息 API 默认 **50 条**、`limit` 1–200、cursor=`{id, order, direction}`：id 查 seq → `> / < seq ORDER BY seq LIMIT`（`packages/server/src/handlers/message.ts:12,44-62`；`packages/core/src/session/store.ts:141-174`）。客户端首屏默认 **20 条**，向上 `loadMore` 前插（`packages/client/solid/data.ts:93,2359-2377,2490-2559`）。
+- 模型上下文：查最新 completed compaction 的 `seq`，只读 `seq >= compaction.seq` 的行（`packages/core/src/session/history.ts:240-293`）；每个 step 都重读（`.../session/runner/llm.ts:282-305`），没有跨 step 缓存——是 O(活区)，不是 O(总长)。
+- compaction 默认保留 15k token，追加一条 compaction 行，旧消息不删（`.../session/compaction.ts:272`；`.../session/projector.ts:1185-1189`）。
+- UI：TUI 自做「尾部 40 行挂载 + 每次回填 60 行」的窗口（`packages/tui/src/routes/session/index.tsx:169-172,490-546`），不是虚拟滚动库；查找/时间线仍可全量加载。改名是发一条事件再更新 SQL 行（`packages/core/src/session/session.ts:81-84`），O(1)。
+- 结论：**换 SQLite 也得改读法**——opencode 靠 `seq` 索引 + 游标分页 + compaction 边界一起成立；它的客户端首屏 20、API 默认 50，可作为我们分页默认值的参照。
+
+**对当前方案的四条校验 / 修订**：
+1. **不是拍脑袋**：JSONL 真源 + 可重建投影 + 只读活区/尾页，codex 的 paginated 模式就是这么做的；opencode 是 SQLite 版的同一思路。我们方案成立。
+2. **写入侧要会增量追赶**（已写进 4.1 / 4.2）：卡里除 `revision` 外记 `nextByteOffset` + `entryCount`；若卡落后于文件（崩溃窗口），先尝试从 `nextByteOffset` 起只补读新增行；只有前缀不可信/文件变短/新增行不合法才全量重建。这是 codex 的 `projection_state` 做法，能减少「停卡 → 重建」的代价。
+3. **别把「压过」当「读得少」**：四家都靠 compaction 边界让模型上下文只看活区，但 pi/DSH 的打开读仍是全量。我们的 C134 必须真按偏移只读（tail / 活区），不能只在内存里过滤——否则只是又一个「DSH JSONL 现状」。
+4. **分页默认值**：opencode 客户端首屏 20 / API 50，codex turns 默认 25 / 上限 100；我们 C115 尾页 50 条 / 1MB 在合理区间，不必改。若将来要跨会话搜索/多维查询，再考虑 SQLite（opencode 方案）；当前线性日志 + 一张目录卡够用。
+
+### 2.9 最终方案（2026-12-24；对照四家后收敛，⛔ 待用户拍板开工）
+
+**一句话**：`session.jsonl` 仍是唯一事实源；每个会话加一张很小、可重建的目录卡；日常操作只读「卡 + 活区（最新压缩保留区 → 文件尾）或尾页」，不再全量打开；改名追加 `title` 条目；前端只渲染视口附近。**不换 SQLite、不删旧历史、不压缩活跃会话日志**（压了就不能按偏移 seek——codex 的 zstd 冷文件也退化为整份解压）。
+
+**定下的设计**
+- 目录卡 `session.index.json`（v1、原子写）：`revision {size, mtimeNs, ino}` + `nextByteOffset` + `entryCount` + `lastEntryNo` + `title` + `settings` + `stats` + `todos` + 最新 `compaction {id, offset, firstKeptEntryId, firstKeptOffset, tokensBefore}` + **边界指纹**（首行与 `nextByteOffset` 处上一行的哈希，只读几百字节即可校验前缀没被动过）。不存消息正文与摘要正文。
+- 写入：所有 append 成功后就地更新卡（字段增量）；标题 = 追加 `title` 条目（最新生效、空串清除、旧 header 兜底）。
+- 容错与追赶：**卡落后但文件只是变长、inode 与边界指纹对得上** → 从 `nextByteOffset` 起只补读新增行（对齐 codex 的增量追赶）；否则（无卡 / 卡坏 / 版本不符 / 文件变短 / inode 变 / 边界不符 / 新增行不合法）→ **流式单遍全量重建**（不在内存里留全部 entries）。
+- 读取：日常只 `active` 打开——有最新 compaction 就从 `firstKeptOffset` 读到文件尾（含摘要行）；没有就从文件头读到尾（这种会话省不掉）。`buildContext` / `prepareCompaction` 只吃活区；`stats/settings/todos/title` 读卡；`readouts` = 卡 + 活区估 token；旧历史按页读（C115 已做，保留）。
+- 调用点：全部按 4.4 表改完；`POST /api/chat` 一次请求只打开一次 store；旧全量 `GET /api/chat` 与 `runCommand` 全量回填去掉；`rename` / `adoptFirstMessageAsTitle` 追加 title；`export` 流式。
+- 前端（C135）：转录稿只渲染视口附近回合（虚拟滚动 / 渲染窗口）；按 11.8 先给静态 demo 再动 `app/`。
+- **不算完成**：漏一个全量调用点，或只在内存里过滤而没有真的按偏移少读，都不算达到目标。
+
+**顺序（一批一分支）**
+0. 真实样本 + 目标机 / 受限环境的归因测（0.5–1 天，不改产品代码）：确认卡死主因在服务端全量读、量出现状；若主因是浏览器 DOM 或别的 → 回到方案。
+1. C134 第 1 步：目录卡模块 + 重建 / 追赶 + `active` 打开 + readouts / 设置读数轻读（启动先变轻）。
+2. C134 第 2 步：所有设置 / 工具 / 请求接口；发送单次 open；`runCommand` 分页回填；删旧全量入口（达到稳态自适应）。
+3. C134 第 3 步 / C136：`title` 追加与列表 / 摘要适配；`export` 流式；遗漏清理。
+4. C135：先 demo → 再实现；与 C134 同一批还是紧随其后，由用户定。
+
+**验收判据**见五（等价性 / 索引可丢可重建 / 崩溃窗口 / 全量读清零 / 活区读 / 前端 DOM 上界 / 30k 与 120k 同活区性能 / 目标机实测）。量级：约 15–20 个源码文件、1,500–2,500 行（含测试）、7–12 人日 ±50%，0 红线文件。
+
+### 2.10 三个边界问题（2026-12-24 用户追问）
+
+1. **名字从没改过 → 标题一直在文件头（第一行）？** 是。旧文件只有 header 里的 `title`；新方案只在**改名时**追加 `title` 条目，没改过就不追加。头在文件最前面不是问题：无卡时读头只读第一行（列表本来就是这么做的），有卡时直接读卡里的 `title`；**从不为了拿标题扫正文**。列表在卡不可用但文件尾有 `title` 条目时，从尾部小窗口倒读找最新一条，再回退 header。改过名后 header 的旧 title 永远只是「没有任何 title 条目时」的兜底。
+2. **配置（settings / 旧 model / reasoning）很久没更新 → 那条记录很靠前？** 是，但它不需要被「找到」。卡里存的是**折叠后的生效快照**（当前模型 / 推理档位 / 审批），不是「最后一条 settings 的偏移」——就像一个变量存的是最终值，不是它在哪一行被赋值。全量重建时按 `getLatestSettings()` 同一套规则把每条 settings/model/reasoning 折一遍；日常增量追赶只从 `nextByteOffset` 之后的新条目继续折；读取直接拿卡里的值。所以那条记录的物理位置（第 1KB 还是第 100MB）与读取代价无关。`stats`（累计）、`todos`（最新快照）、`title`（最新值）同理。
+3. **除 session.jsonl 外还有很多衍生 JSON 文件，会不会越堆越多？** 分两类：
+   - **本方案只新增一种：每会话一张 `session.index.json`**（1 个 / 会话，不按页 / 按块再建文件）。它只存折叠后的值 + 几个偏移，大小有界、不随消息数增长；原子写只多一个临时文件（写完即删，孤儿临时文件打开时清）；删会话时跟着目录一起删；损坏就重建，不留备份。
+   - **现在真正在无限长的是 `trace.<runId>.jsonl`**：每次 run 一个文件。本机开发数据根实测：55 个会话、96 个轨迹文件；`session.jsonl` 合计 4.25MB，trace 合计 **71.4MB**（最大单文件 4.1MB，而最大 session 只有 0.49MB）。它不属于 C134（C134 不读、不索引轨迹），需要一个**单独的保留策略** → 已记入池子 **C143**（按文件数 / 字节数 / 天数 / 全局上限之一或组合，只删旧 `trace.*.jsonl`，不碰会话日志；默认值待拍板）。不处理它，磁盘会继续被轨迹吃掉。
+   - 其余 JSON（`models.json`、`mcp.json`、`workspaces.json` 等）是全局配置，数量固定，不随会话增长。
+
 ## 三、目标与不变量（设计要守住的判据）
 
 1. **事实源唯一**：`session.jsonl` 是唯一事实源。目录卡是派生品——删掉、损坏、版本不符，都必须能从文件完整重建；任何读取结果必须和「全量读 + 重建」一致。
@@ -119,8 +234,11 @@
 ```
 {
   v: 1,
-  revision: { size, mtimeNs, ino },   // 校验会话文件是否被外部改过；具体用什么字段待定
+  revision: { size, mtimeNs, ino },   // 上次更新卡时会话文件的物理版本；具体用什么字段待定
+  nextByteOffset: 48123456,           // 卡已处理到的字节位置（换行边界；照 codex 的 projection_state 增量追赶，见 2.8）
+  entryCount: 12345,                  // 已处理的条目数（不含会话头）
   lastEntryNo: 12345,                 // 下一个 id 的计数器
+  title: "会话名" | null,             // 最新生效的标题（来自最新一条 title 条目；没有则用头里的旧值）
   settings: { ... } | null,           // 最新生效的模型/思考/审批快照
   stats: { turns, tools, tokens, tokensKnown? },
   todos: [ ... ] | null,              // 最新 todo；也可以只记偏移、用时再读那一行
@@ -139,10 +257,12 @@
 ### 4.2 写入侧如何维护
 
 - **所有写入仍走 `JsonlSessionStore`**：`appendEntry`（message / todo / settings / compaction 都经它）→ 文件 append 成功后更新目录卡；`reset` 时重建为空会话卡。
-- 写会话文件成功、写索引失败：**不回滚文件**；下次读发现 revision 对不上，重建。
+- 写会话文件成功、写索引失败：**不回滚文件**。下次读发现卡落后于文件（`file.size > nextByteOffset` 且 revision 只差 size/mtime）：**先从 `nextByteOffset` 起只读新增的字节、按行补进卡**（新增行全部是合法 JSON、偏移连续才算数）；成功就追平，不付全量。只有「文件比卡记录的短 / inode 变了 / 前缀已不可信 / 新增行解析失败」才退回全量重建。（对齐 codex 的字节偏移增量追赶，见 2.8。）
 - `updateSettings` / `appendTodo` / `commitCompaction` 在内存里同步更新索引字段（compaction 还需要知道写入的字节偏移——`appendEntry` 用 `stat`/文件长度算；或 append 前记录现有 size）。
 - **旧会话（盘上没有目录卡）**：第一次访问时全量读一遍建卡（一次性成本）；之后走增量。建卡失败/索引损坏 → 同样重建，不能假装读取成功。
-- 外部改写路径（`rename` / `adoptFirstMessageAsTitle`）目前会整份重写文件（C136 要改）；C134 落地前这些路径必须让目录卡失效（删除或重写），否则会吃旧索引。
+- **改名不能触发重建。** 现状 `rename` / `adoptFirstMessageAsTitle` 会整份重写文件（头里的 title）；改法：标题像 todo / settings 一样**追加一条 `title` 条目**（`{ type:"title", id, timestamp, title }`，最新一条生效，空串 = 清除显示名）。`rename` = 往文件尾追加一行 + 更新目录卡 `title`——O(1)、不移动任何已有偏移、不重建。旧文件头里的 `title` 作为「没有任何 title 条目」时的初始值（旧的读法约定不用改）。`GET /api/sessions` 的摘要缓存改为优先取最新 title 条目（或目录卡）；`adoptFirstMessageAsTitle` 同样改成追加一条，不再 `readFile()` 全文件。
+  - 备选：标题放一个独立的小 meta 文件。少改日志格式，但多了一份要单独维护的事实（而追加式与现有「状态靠追加表达」（`todo` 是先例）一致）；建议走追加 `title` 条目。
+- 其它外部改写路径（若有）同样必须让目录卡失效或同步更新；现存的 rename / adopt 改成追加后，就不再是整文件重写。
 
 ### 4.3 读取侧：活区是什么
 
@@ -173,7 +293,7 @@
 | `runCommand` 回填 | 改成分页重取尾页 50 条 + 重取 readouts；`olderCursor` 语义恢复 | `/clear` `/compact` 后都走它 |
 | `/api/chat/command` | `/compact` 用 active store；`/clear` 用 reset；只有真需要全量的命令才 full open（今天基本没有） | 注意 C81 的「按需前置条件」不要混做 |
 | `/api/chat/export` | 流式读文件，不 `readFileSync` | 归 C136 |
-| `SessionManager.rename` | 不重写整文件（把 title 放哪：独立 meta / 卡里 / 只改头部的定长方案——待定） | 归 C136 |
+| `SessionManager.rename` | 追加一条 `title` 条目 + 更新目录卡的 `title`；不读/不重写整个文件，不触发重建 | `adoptFirstMessageAsTitle` 同走这条路；`SessionEntry` 新增 `title` 类型，读标题的地方（会话列表摘要、会话头读取）跟着认它 |
 | 其它（`chat/route.ts` DELETE 走 reset、attach 等） | 检查是否全量读；reset 后同步清卡 | 全部调用点 grep 清单见 2.2 |
 
 ### 4.5 前端渲染（C135）
@@ -206,17 +326,17 @@
 7. **前端 DOM 上界**：翻过很多页后 DOM 节点数有上限；滚动位置补偿、最后一轮流式、自动补页、折叠展开后重测高度都不回归。
 8. **性能**：30,000 条与 120,000 条（同活区）的启动/切会话/发送耗时与 RSS 差异在常数/小倍数内（具体阈值在拿到真实样本后填，不先拍脑袋）；首次建卡（无卡）与全量重建耗时如实记录。
 9. **回归门禁**：`node node_modules/typescript/bin/tsc --noEmit`、全量 vitest、`pnpm lint`、`node scripts/check-plan.mjs` 全绿；现有 `lib/session/**` 的 796+387+420 行测试保持通过或按新契约改写。
+10. **目标机实测**：在 2 核 / 16GB、开着 VSCode + Chrome（或等效资源受限）的条件下，记录 30,000 条真实/合成会话的：启动、切会话、发送、首次建卡、重建的耗时与 Node RSS 峰值；判据是「稳态操作不随文件总长增长」+「不出现 GB 级内存峰值 / 不触发系统换页」。具体毫秒阈值拿到真实样本后填。
 
-## 六、⚠️ 缺什么才能定案
+## 六、⚠️ 还要拍板 / 还没验证的（2026-12-24 参考后收窄）
 
-1. **用户拍板范围与顺序**：C134 内部先做哪几段？C135 虚拟滚动是否同一批做？C136 是否并进 C134 那一批？（建议：C134 是核心、先做；C135 可并行或缓一步；C136 并 C134。）
-2. **索引字段与文件形态**：`revision` 用什么（size+mtimeNs? +ino? 头哈希？）；todos/settings 是存全文还是存偏移；目录卡名字/版本号；是否压缩。要连同「索引坏了怎么报」一起定。
-3. **活区打开的 API 形态**：`JsonlSessionStore.open({mode})` vs 新类；哪些旧方法（`getEntries` 等）对外保留；`/api/tools` 与 `/api/request` 到底需不需要全量语义（需进一步读 `prepareModelRequest` / `describeRequest`）。
-4. **真实数据形态**（关键）：那 3 万条是 `session.jsonl` 的 3 万条 entry？文件多大？平均/最长一条多少字节？有没有 compaction、多少次？「启动卡死」是浏览器卡还是 Node 卡？有没有 OOM？能否拿一份脱敏样本或至少统计数字做验收夹具？
-5. **是否也把轨迹算进来**：若 3 万条是 trace 记录，C134–C136 不能解决，要单开轨迹分页/虚拟化 plan。
-6. **磁盘策略**：「天荒地老」文件本身仍无限增长，用户能否接受？（若不能，另立归档/清理 plan。）
-7. **前端虚拟滚动的具体方案与 demo**：按 11.8 需先给用户看改前/改后的静态形态；若改「仅内部渲染窗口」也要先确认。
-8. 性能阈值：在本机合成基准上定，还是以用户机器真实数据为准。
+> 索引字段、活区读法、改名方式、分页默认值等**已经定在 2.9 / 4.x**；下面是真正还没落地的。
+
+1. **用户拍板开工**：是否按 2.9 的顺序做？C135（前端虚拟滚动）同批还是紧随 C134 之后？（建议：C134 先做；C135 先给 demo 再定。）
+2. **真实数据形态**（关键，未验证）：那 3 万条是 `session.jsonl` 的 3 万条 entry，还是 trace？文件多大、平均/最长一条多少字节、压缩过几次、保留区多大？「启动卡死」是浏览器卡还是 Node 卡、有没有 OOM？能否给一份脱敏样本或至少统计数字当验收夹具？
+3. **第 0 步归因**：在目标机/受限环境量完前，不承诺「卡死一定消失」。若主因不是服务端全量读（而是浏览器 DOM、其它接口、trace），C134 不解决它，要改用 C135 或另开 plan。
+4. **磁盘策略**：本轮明确不删旧历史（四家都如此），文件会无限增长；能否接受？不能则另立归档/清理 plan。
+5. **目标机验收阈值**：用相对判据（30k vs 120k 同活区差异在常数/小倍数内）先写验收；绝对毫秒阈值拿到真实样本后在目标机上填。
 
 ## 七、整体工作量（初步粗估，2026-12-24）
 
@@ -226,7 +346,7 @@
 |---|---|---|---|
 | **C134 按需读取（唯一核心，最大）**：目录卡模块 + `JsonlSessionStore` 读/写改造 + `readouts` 接入 + `manager` 适配 + 设置/发送/命令/旧全量入口等全部调用点接线（原先单列的「止血三项」也在这里：设置轻读、发送单次 open、`runCommand` 回填分页） | 新增 `lib/session/index/*` 一类模块（约 300–500 行 + 测试）；改 `lib/session/store/index.ts`（628 行，改/加约 250–400 行）；改 `readouts.ts`、`manager/index.ts`；改/扩现有 3 个测试文件（796+387+420 行）+ 新测试 ~300–600 行；~8–12 个路由/服务文件小改 + 测试（约 200–400 行） | **L（核心、易返工）** | 索引一致性/崩溃恢复/活区边界（多个 compaction、legacy settings）最容易错；漏一个调用点就还有全量读 |
 | **C135 前端**：转录稿虚拟滚动/渲染上限 | `transcript-pane`、`transcript`、`process-group`、滚动 hook 等 4–6 文件；新增虚拟列表逻辑 + jsdom/DOM 测试（现在前端几乎没有 DOM 测试基础，B8 未做）；约 300–700 行 + 测试 | **M–L** | 动态高度（折叠/展开/流式）下的虚拟滚动；需先 demo；测试基建要补 |
-| **C136 收尾**：`rename` 不重写整文件、`export` 流式 | `lib/session/manager/index.ts`、`app/api/chat/export/route.ts` 及测试；约 100–250 行 | **S–M** | `rename` 要定「不重写整文件时 title 住哪」（可能要复用到目录卡/meta），会牵出格式选择 |
+| **C136 收尾**：`rename` 改追加 `title` 条目、`export` 流式 | `lib/session/manager/index.ts`、`app/api/chat/export/route.ts`、`lib/types.ts`、会话列表摘要读取（标题来源）及测试；约 100–300 行 | **S–M** | `title` 成为新的追加式条目 → 所有「读标题」的地方（列表 / 详情 / 摘要缓存）都要认最新一条；旧文件头兼容回退 |
 
 **汇总**：
 
