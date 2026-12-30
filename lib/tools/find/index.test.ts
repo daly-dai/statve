@@ -3,8 +3,11 @@
 // ============================================================
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFindTool } from "../find";
+import { createToolOutputStore } from "../../tool-output/store";
 import {
   createFixtureWorkspace,
   destroyFixtureWorkspace,
@@ -84,5 +87,117 @@ describe("find", () => {
     await expect(
       tool.execute({ pattern: "*", path: "missing.txt" }),
     ).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe("find —— C44 完整命中落盘", () => {
+  it("600 个命中：预览前 500 个 + id，输出件含全部命中", async () => {
+    const workspace = makeTempWorkspace();
+    const sessionDir = mkdtempSync(join(tmpdir(), "find-session-"));
+    try {
+      for (let i = 0; i < 600; i += 1) {
+        writeFileSync(
+          join(workspace, `match-${String(i).padStart(4, "0")}.txt`),
+          "",
+        );
+      }
+      const store = createToolOutputStore({ sessionDir });
+      const tool = createFindTool(workspace);
+      const result = await tool.execute(
+        { pattern: "match-*.txt" },
+        { toolOutput: store },
+      );
+      const details = result.details as {
+        hits: string[];
+        total: number;
+        truncated: boolean;
+        toolOutput?: { id: string; totalChars: number };
+      };
+      expect(details.hits).toHaveLength(500);
+      expect(details.total).toBe(600);
+      expect(details.truncated).toBe(true);
+      expect(details.toolOutput).toBeDefined();
+      const visible =
+        result.content[0].type === "text" ? result.content[0].text : "";
+      expect(visible.length).toBeLessThanOrEqual(50_000);
+      expect(visible).toContain("共 600 个匹配，仅显示前 500 个");
+      expect(visible).toContain("read_tool_output");
+
+      const page = await store.read({
+        id: details.toolOutput!.id,
+        offset: 1,
+        limit: 100_000,
+      });
+      const lines = page.text.split("\n");
+      expect(lines).toHaveLength(600);
+      expect(lines[599]).toBe("match-0599.txt");
+
+      const legacy = await tool.execute({ pattern: "match-*.txt" });
+      expect((legacy.details as { hits: string[] }).hits).toHaveLength(500);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+  });
+});
+
+function makeTempWorkspace(): string {
+  return mkdtempSync(join(tmpdir(), "find-tool-test-"));
+}
+
+describe("find —— 输出上限", () => {
+  it("超过 500 个命中：只显示前 500 个 + 总数提示", async () => {
+    const dir = makeTempWorkspace();
+    try {
+      mkdirSync(join(dir, "many"));
+      for (let i = 0; i < 501; i += 1) {
+        writeFileSync(
+          join(dir, "many", `file-${String(i).padStart(4, "0")}.txt`),
+          "",
+        );
+      }
+      const tool = createFindTool(dir);
+      const result = await tool.execute({ pattern: "*", path: "many" });
+      const details = result.details as {
+        hits: string[];
+        total: number;
+        truncated: boolean;
+      };
+      expect(details.hits).toHaveLength(500);
+      expect(details.total).toBe(501);
+      expect(details.truncated).toBe(true);
+      if (result.content[0].type === "text") {
+        expect(result.content[0].text).toContain(
+          "共 501 个匹配，仅显示前 500 个",
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("正文超过 50,000 字符：截断并带提示", async () => {
+    const dir = makeTempWorkspace();
+    try {
+      mkdirSync(join(dir, "long"));
+      for (let i = 0; i < 400; i += 1) {
+        const name = `${String(i).padStart(3, "0")}-${"y".repeat(120)}.txt`;
+        writeFileSync(join(dir, "long", name), "");
+      }
+      const tool = createFindTool(dir);
+      const result = await tool.execute({ pattern: "*", path: "long" });
+      const details = result.details as {
+        hits: string[];
+        truncated: boolean;
+      };
+      expect(details.hits).toHaveLength(400);
+      expect(details.truncated).toBe(true);
+      if (result.content[0].type === "text") {
+        expect(result.content[0].text).toContain("截断");
+        expect(result.content[0].text.length).toBeLessThan(50_200);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

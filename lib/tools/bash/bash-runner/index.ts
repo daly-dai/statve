@@ -27,6 +27,11 @@ export type BashRunOptions = {
   signal?: AbortSignal;
   /** 流式回调：每收到一块清理后的文本就调一次 */
   onChunk?: (text: string) => void;
+  /**
+   * C44：完整输出旁路（边读边交出去，不截断、不丢最旧）。
+   * 只有给模型预览封顶 / 落盘时使用；不传就仍只有滚动缓冲。
+   */
+  onRawOutput?: (text: string) => void;
   /** 滚动缓冲上限（字符），默认 64KB */
   maxOutputChars?: number;
 };
@@ -171,6 +176,7 @@ export class BashRunner {
       const stderrBuffer = createRollingBuffer(maxChars);
 
       const push = (text: string) => {
+        options.onRawOutput?.(text);
         outputBuffer.push(text);
         options.onChunk?.(text);
       };

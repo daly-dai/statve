@@ -5,7 +5,7 @@
 // ============================================================
 
 import { open, type FileHandle } from "node:fs/promises";
-import type { SessionEntry } from "../../types";
+import type { SessionEntry } from "../../../types";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 const CURSOR_LINE_CHUNK_BYTES = 4 * 1024;
@@ -54,22 +54,32 @@ export async function* linesBackward(
   try {
     const file = await handle.stat();
     let position = Math.min(Math.max(0, fromOffset), file.size);
-    let leftover: Buffer = Buffer.alloc(0);
+    // 当前这一行在「已读到的右侧」里的片段，按从右到左的顺序存。
+    // 超长行（比如一条 7.5MB 的 toolResult）会横跨上百个 64KB 块：
+    // 每块只入列、不重新拼接，整行读完才拼一次 —— 否则每块都把整行
+    // 重新 concat + 重新扫描，耗时随行长度平方增长（实测 7.5MB 行 2.5s）。
+    let partsRightToLeft: Buffer[] = [];
 
     while (position > 0) {
       const readStart = Math.max(0, position - READ_CHUNK_BYTES);
       const chunk = await readExact(handle, readStart, position - readStart);
       position = readStart;
-      const buffer =
-        leftover.length > 0 ? Buffer.concat([chunk, leftover]) : chunk;
 
-      const split = splitChunkBackward(buffer, readStart);
+      const split = splitChunkBackward({
+        chunk,
+        readStart,
+        partsRightToLeft,
+      });
       for (const line of split.lines) yield line;
-      leftover = split.leftover;
+      partsRightToLeft = split.partsRightToLeft;
     }
 
-    if (leftover.length > 0) {
-      const line = toRawLine(leftover, { start: 0, end: leftover.length }, 0);
+    if (partsRightToLeft.length > 0) {
+      const line = lineFromParts({
+        segment: Buffer.alloc(0),
+        partsRightToLeft,
+        offset: 0,
+      });
       if (line) yield line;
     }
   } finally {
@@ -77,37 +87,57 @@ export async function* linesBackward(
   }
 }
 
-/** 从一个块里按换行从右往左切出完整行；开头不完整的一段留到下一块 */
-function splitChunkBackward(
-  buffer: Buffer,
-  bufferStart: number,
-): { lines: RawLine[]; leftover: Buffer } {
+/** 从一个块里按换行从右往左切出完整行；开头不完整的一段并入 parts，留给更左边的块 */
+function splitChunkBackward(params: {
+  chunk: Buffer;
+  readStart: number;
+  partsRightToLeft: Buffer[];
+}): { lines: RawLine[]; partsRightToLeft: Buffer[] } {
+  const { chunk, readStart } = params;
   const lines: RawLine[] = [];
-  let segmentEnd = buffer.length;
-  for (let i = buffer.length - 1; i >= 0; i -= 1) {
-    if (buffer[i] !== NEWLINE) continue;
-    if (segmentEnd > i + 1) {
-      const line = toRawLine(
-        buffer,
-        { start: i + 1, end: segmentEnd },
-        bufferStart,
-      );
+  let parts = params.partsRightToLeft;
+  let segmentEnd = chunk.length;
+
+  for (let i = chunk.length - 1; i >= 0; i -= 1) {
+    if (chunk[i] !== NEWLINE) continue;
+    if (segmentEnd > i + 1 || parts.length > 0) {
+      const line = lineFromParts({
+        segment: chunk.subarray(i + 1, segmentEnd),
+        partsRightToLeft: parts,
+        offset: readStart + i + 1,
+      });
       if (line) lines.push(line);
     }
+    parts = [];
     segmentEnd = i;
   }
-  return { lines, leftover: Buffer.from(buffer.subarray(0, segmentEnd)) };
+
+  // 本块开头这一截属于尚未读完的当前行（它的开头在更左边）。
+  if (segmentEnd > 0) {
+    parts = [...parts, chunk.subarray(0, segmentEnd)];
+  }
+  return { lines, partsRightToLeft: parts };
 }
 
-function toRawLine(
-  buffer: Buffer,
-  range: { start: number; end: number },
-  bufferStart: number,
-): RawLine | null {
-  const raw = buffer.subarray(range.start, range.end);
+/** 把「本块里的一段 + 右侧已读到的片段」拼成一行（只在整行齐了才 concat 一次） */
+function lineFromParts(params: {
+  segment: Buffer;
+  partsRightToLeft: Buffer[];
+  offset: number;
+}): RawLine | null {
+  const { segment, partsRightToLeft, offset } = params;
+  if (partsRightToLeft.length === 0) {
+    return makeRawLine(segment, offset);
+  }
+  const pieces = [segment, ...partsRightToLeft.slice().reverse()];
+  const bytes = pieces.reduce((sum, piece) => sum + piece.length, 0);
+  return makeRawLine(Buffer.concat(pieces, bytes), offset);
+}
+
+function makeRawLine(raw: Buffer, offset: number): RawLine | null {
   const text = raw.toString("utf8").trim();
   if (!text) return null;
-  return { text, offset: bufferStart + range.start, bytes: raw.length };
+  return { text, offset, bytes: raw.length };
 }
 
 /**

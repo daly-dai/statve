@@ -7,6 +7,9 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CODEMODE_MAX_OUTPUT_CHARS,
   CODEMODE_MAX_TOOL_CALLS,
@@ -21,6 +24,7 @@ import {
   type CodemodeCatalogTool,
   type CodemodeToolResult,
 } from ".";
+import { createToolOutputStore } from "../tool-output/store";
 
 const forecast: CodemodeCatalogTool = {
   name: "mcp__weather__forecast",
@@ -401,5 +405,118 @@ describe("runCodemodeScript —— 真的起 worker + QuickJS", () => {
     expect(result.ok).toBe(false);
     expect(result.text).toContain("取消");
     expect(observedSignal?.aborted).toBe(true);
+  });
+});
+
+describe("runCodemodeScript —— C44 完整输出落盘", () => {
+  const fixedId = "out_00000000-0000-4000-8000-000000000001";
+
+  function setup() {
+    const sessionDir = mkdtempSync(join(tmpdir(), "codemode-output-"));
+    const store = createToolOutputStore({
+      sessionDir,
+      newId: () => fixedId,
+    });
+    return { sessionDir, store };
+  }
+
+  it("text() 输出 200k：模型预览仍 20k，完整文本进输出件", async () => {
+    const { sessionDir, store } = setup();
+    try {
+      const draft = await store.openDraft!({
+        sourceTool: "codemode",
+        trust: "local",
+        sourceTruncated: false,
+      });
+      const expected = `HEAD${"x".repeat(200_000)}TAIL`;
+      const result = await runCodemodeScript({
+        code: 'text("HEAD" + "x".repeat(200000) + "TAIL");',
+        catalog: catalog(),
+        outputDraft: draft,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.text.length).toBeLessThanOrEqual(CODEMODE_MAX_OUTPUT_CHARS);
+      expect(result.text).toContain("read_tool_output");
+      expect(result.text).toContain("输出过长");
+      expect(result.text).not.toContain("TAIL");
+      expect(result.toolOutput).toEqual({
+        id: fixedId,
+        totalChars: expected.length,
+        sourceTruncated: false,
+      });
+      const page = await store.read({
+        id: fixedId,
+        offset: 1,
+        limit: 300_000,
+      });
+      expect(page.text).toBe(expected);
+      expect(page.totalChars).toBe(expected.length);
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+  });
+
+  it("脚本 return 的大值也被完整采集（不只 text()）", async () => {
+    const { sessionDir, store } = setup();
+    try {
+      const draft = await store.openDraft!({
+        sourceTool: "codemode",
+        trust: "local",
+        sourceTruncated: false,
+      });
+      const result = await runCodemodeScript({
+        code: "return 'y'.repeat(30000);",
+        catalog: catalog(),
+        outputDraft: draft,
+      });
+      expect(result.ok).toBe(true);
+      expect(result.text.length).toBeLessThanOrEqual(CODEMODE_MAX_OUTPUT_CHARS);
+      expect(result.text).toContain("read_tool_output");
+      expect(result.toolOutput?.totalChars).toBe(30_000);
+      const page = await store.read({
+        id: fixedId,
+        offset: 1,
+        limit: 100_000,
+      });
+      expect(page.text).toBe("y".repeat(30_000));
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+  });
+
+  it("未超过 20k 不产生输出件；脚本失败时草稿被丢弃", async () => {
+    const { sessionDir, store } = setup();
+    try {
+      const small = await store.openDraft!({
+        sourceTool: "codemode",
+        trust: "local",
+        sourceTruncated: false,
+      });
+      const okResult = await runCodemodeScript({
+        code: 'text("small");',
+        catalog: catalog(),
+        outputDraft: small,
+      });
+      expect(okResult.ok).toBe(true);
+      expect(okResult.text).toBe("small");
+      expect(okResult.toolOutput).toBeUndefined();
+      expect(readdirSync(join(sessionDir, "tool-output"))).toEqual([]);
+
+      const failing = await store.openDraft!({
+        sourceTool: "codemode",
+        trust: "local",
+        sourceTruncated: false,
+      });
+      const failedResult = await runCodemodeScript({
+        code: 'text("partial output"); throw new Error("boom");',
+        catalog: catalog(),
+        outputDraft: failing,
+      });
+      expect(failedResult.ok).toBe(false);
+      expect(failedResult.text).toContain("boom");
+      expect(readdirSync(join(sessionDir, "tool-output"))).toEqual([]);
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
   });
 });

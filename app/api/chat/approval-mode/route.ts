@@ -13,7 +13,11 @@
 
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { isValidSessionId, sessionManager } from "@/lib";
+import {
+  isValidSessionId,
+  readLatestApprovalState,
+  sessionManager,
+} from "@/lib";
 import {
   parseAllowedTools,
   parseStoredApprovalMode,
@@ -38,17 +42,20 @@ export async function GET(req: NextRequest) {
       { status: 400 },
     );
   }
-  if (!(await sessionManager.locate(sessionId))) {
+  const location = await sessionManager.locate(sessionId);
+  if (!location) {
     return NextResponse.json(
       { error: `会话不存在：${sessionId}` },
       { status: 404 },
     );
   }
-  const store = await createSessionStore(sessionId);
-  const settings = store.getLatestSettings();
+  // 只从文件尾现读最新 settings，不建整份 JsonlSessionStore。
+  // 切会话时前端每次都会问一次这里；旧写法把整份会话日志（可能含一条
+  // 7.5MB 的 toolResult）全量载入，单这一发就 1.2s（C115 的轻读原则）。
+  const settings = await readLatestApprovalState(location.logPath);
   return NextResponse.json({
-    mode: resolveApprovalMode(settings),
-    allowedTools: parseAllowedTools(settings?.allowedTools),
+    mode: settings?.mode ?? resolveApprovalMode(undefined),
+    allowedTools: settings?.allowedTools ?? [],
   });
 }
 

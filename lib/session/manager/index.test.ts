@@ -133,6 +133,16 @@ describe("SessionManager 会话目录操作", () => {
       const location = await manager.locate(id);
       // 真轨迹长这样：同一目录下的 trace.<runId>.jsonl
       writeFileSync(tracePath(location!.dir, "run_x"), "{}\n");
+      // C44：输出件也住会话目录，删会话必须一起清掉
+      mkdirSync(join(location!.dir, "tool-output"), { recursive: true });
+      writeFileSync(
+        join(
+          location!.dir,
+          "tool-output",
+          "out_00000000-0000-4000-8000-000000000001.txt",
+        ),
+        "x",
+      );
 
       await manager.delete(id);
 

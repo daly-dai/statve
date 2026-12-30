@@ -44,25 +44,29 @@ import {
   freshRun,
   type RunPhase,
   type RunState,
-} from "./run-fold";
+} from "../run-fold";
 import {
   EMPTY_READING,
   advanceRead,
   recordRunEnd,
   type ReadingRecord,
-} from "./session-dot";
-import { readStream, type StreamFrame } from "./sse";
-import { applyRunSnapshot } from "./run-snapshot";
-import { HistoryCache } from "./history-cache";
+} from "../session-dot";
+import { readStream, type StreamFrame } from "../sse";
+import { applyRunSnapshot } from "../run-snapshot";
+import { HistoryCache } from "../history-cache";
 import type {
   RunningActive,
   RunningRecent,
   RunningSummary,
-} from "./running-poll";
+} from "../running-poll";
 
 // 在跑流的 abort 句柄（sessionId → controller）：不进 store state——
 // controller 是运行时句柄不是 UI 状态，放 state 会让订阅误触发。
 const activeAborts = new Map<string, AbortController>();
+// 当前正在看的会话（挂 run 流时登记）。历史缓存与桶回收都按它判断
+// 「谁不能被淘汰」；不能拿 syncHistoryCache 的入参当当前会话（那可能是
+// 上一条会话晚到的历史请求）。
+let viewingSessionId = "";
 // N8：浏览器端最近 4 个会话的历史页（当前永不淘汰）；draft 不进它
 const historyCache = new HistoryCache();
 // 每次 run 一个自增序号（写进 reading 记录当"第几次结局"）。模块级而不是桶里：
@@ -240,13 +244,18 @@ export const useRunStore = create<RunStore>()((set, get) => ({
       runStarted: { ...state.runStarted, [sessionId]: Date.now() },
     }));
 
-    // 建桶起点：freshRun 保留会话内容（messages 跨 run 延续）、清 run 瞬态
-    set((state) =>
-      replaceRun(state, sessionId, {
-        ...freshRun(state.runs[sessionId]),
-        loading: true,
-      }),
-    );
+    // 建桶起点：freshRun 保留会话内容（messages 跨 run 延续）、清 run 瞬态。
+    // 桶不存在时也要建（不能走 replaceRun —— 它对不存在的桶是空操作）：
+    // 否则请求照发、服务端照跑，但回来的帧全因为没有桶被丢掉，页面永远不变。
+    set((state) => ({
+      runs: {
+        ...state.runs,
+        [sessionId]: {
+          ...freshRun(state.runs[sessionId]),
+          loading: true,
+        },
+      },
+    }));
 
     // 每个 run 一个 controller：删除会话时 abort 断流（不等服务端关流）
     const controller = new AbortController();
@@ -839,6 +848,7 @@ function finishAttachedUnknown(sessionId: string): void {
 }
 
 function detachLiveStream(sessionId: string): void {
+  if (viewingSessionId === sessionId) viewingSessionId = "";
   const controller = activeAborts.get(sessionId);
   if (controller) {
     controller.abort();
@@ -889,6 +899,7 @@ async function attachLiveStream(
   options?: { knownRun?: boolean },
 ): Promise<void> {
   if (!sessionId) return;
+  viewingSessionId = sessionId;
   // 切回一个仍在缓存里的会话：把它的历史页标成「最近用过」（N8 LRU）
   if (historyCache.has(sessionId)) historyCache.get(sessionId);
   activeAborts.get(sessionId)?.abort();
@@ -1034,6 +1045,7 @@ function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
 function syncHistoryCache(sessionId: string): void {
   const current = useRunStore.getState().runs[sessionId];
   if (!current) return;
+  const viewing = viewingSessionId || sessionId;
   historyCache.set(
     {
       sessionId,
@@ -1041,13 +1053,18 @@ function syncHistoryCache(sessionId: string): void {
       nextCursor: current.olderCursor,
       version: current.historyVersion,
     },
-    sessionId,
+    viewing,
   );
   useRunStore.setState((state) => {
     const runs = { ...state.runs };
     let changed = false;
     for (const id of Object.keys(runs)) {
-      if (id === sessionId) continue;
+      if (id === sessionId || id === viewing) continue;
+      // 还在首屏加载或正在跑的桶不删：它们可能还没进 historyCache
+      // （首屏加载刚把桶建出来，历史页还在路上）。切会话时上一条会话的
+      // 历史同步晚到，会把新会话的桶当成「不在缓存里的旧桶」删掉；
+      // 之后新会话 hydrate 的结果也因为桶已不在而丢弃，页面就永远空白。
+      if (runs[id].historyLoading || runs[id].loading) continue;
       if (!historyCache.has(id)) {
         delete runs[id];
         changed = true;

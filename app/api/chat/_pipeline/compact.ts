@@ -17,7 +17,7 @@
 
 import type { JsonlSessionStore } from "@/lib/session";
 import type { TeachingModel } from "@/lib/model";
-import { config, compactKeepRecent } from "@/lib/config";
+import { config, compactKeepRecentTokens } from "@/lib/config";
 import { summarizeAndCommit } from "@/lib/commands/compact";
 
 export async function maybeCompact(params: {
@@ -27,10 +27,10 @@ export async function maybeCompact(params: {
   signal: AbortSignal;
   onCompacting: (tokensBefore: number) => void;
 }): Promise<void> {
-  const prep = params.store.prepareCompaction(
-    params.contextWindow - config.provider.reserveTokens,
-    compactKeepRecent(),
-  );
+  const prep = params.store.prepareCompaction({
+    maxApproxTokens: params.contextWindow - config.provider.reserveTokens,
+    keepRecentTokens: compactKeepRecentTokens(),
+  });
   if (!prep || prep.tokensToSummarize < config.agent.minCompactTokens) {
     return;
   }

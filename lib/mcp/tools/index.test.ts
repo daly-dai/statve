@@ -14,6 +14,7 @@ import type {
   RemoteTool,
 } from "../manager";
 import { createMcpTools } from ".";
+import type { ToolOutputStore } from "../../tool-output";
 
 /** 一台 server 的运行时快照（只用 tools 那一栏，其余给合理默认） */
 function runtime(name: string, tools: RemoteTool[]): McpServerRuntime {
@@ -290,6 +291,28 @@ describe("createMcpTools —— 执行与内容投影", () => {
     const body = (await tool.execute({})).content[0].text;
     expect(body).toContain("[截断");
     expect(body.length).toBeLessThan(60_000);
+  });
+
+  it("顶层有输出仓库时不再先截 50k：完整结果交给公共出口保存", async () => {
+    const { tool } = await executeOf([
+      { type: "text", text: "x".repeat(120_000) },
+    ]);
+    const store: ToolOutputStore = {
+      async save() {
+        return {
+          id: "out_00000000-0000-4000-8000-000000000001",
+          totalChars: 120_000,
+          sourceTruncated: false,
+        };
+      },
+      async read() {
+        throw new Error("测试里不需要读");
+      },
+    };
+    const body = (await tool.execute({}, { toolOutput: store })).content[0]
+      .text;
+    expect(body).toContain("x".repeat(120_000));
+    expect(body).not.toContain("[截断");
   });
 
   it("调用失败 ⇒ 抛错（引擎包成 isError 结果），消息带 server/tool 定位", async () => {

@@ -294,10 +294,11 @@ export class JsonlSessionStore {
    * 对齐 pi 的 prepareCompaction → compact 分离（纯计算 vs 副作用，
    * 见 doc/02 决策 D1 与 pi compaction.ts:616 prepareCompaction）。
    */
-  prepareCompaction(
-    maxApproxTokens: number,
-    keepRecentMessages: number,
-  ): CompactionPreparation | undefined {
+  prepareCompaction(options: {
+    maxApproxTokens: number;
+    keepRecentTokens: number;
+  }): CompactionPreparation | undefined {
+    const { maxApproxTokens, keepRecentTokens } = options;
     // 按写入顺序取全部条目，把其中的消息转成 AgentMessage[]
     const path = this.entriesInOrder();
     // 过滤出消息条目（B2 ②）。
@@ -309,13 +310,10 @@ export class JsonlSessionStore {
     // 估算 token 数（B2 ⑤）。
     const tokensBefore = estimateTokens(currentContext);
 
-    // 经济性检查：如果 token 数不超过阈值或消息数不超过阈值，则不压缩。
-    if (
-      tokensBefore <= maxApproxTokens ||
-      messageEntries.length <= keepRecentMessages
-    ) {
-      return undefined;
-    }
+    // 经济性检查：token 没超阈值就不压。
+    // ⚠️ 这里**不能**再加「消息条数 ≤ N 就不压」：一条 list_files 结果就能有
+    // 340 万字符，5 条消息照样把上下文窗口打爆（2026-12-30 真实事故）。
+    if (tokensBefore <= maxApproxTokens) return undefined;
 
     // 找上一个压缩点：previousSummary（增量更新，D3）+ 待压区起点。
     // 关键：被压过的旧消息（上一个压缩点之前）不再喂给模型——它们的
@@ -333,27 +331,21 @@ export class JsonlSessionStore {
       if (idx >= 0) summarizeStart = idx;
     }
 
-    // 保留区：从尾部取最近 keepRecentMessages 条消息。
-    // 关键约束（2026-08-25 修）：保留区第一条【不能是 toolResult】。
-    // 原因：ReAct 里 assistant(toolCall) 先出现、toolResult 后出现；若切点落在
-    // toolResult 上，它配对的 assistant toolCall 被压进摘要，重建上下文时产生
-    // "孤儿 tool"（role:"tool" 前面没有带 tool_calls 的 assistant），
-    // 真实模型 API（DeepSeek）会 400：Messages with role 'tool' must be a
-    // response to a preceding message with 'tool_calls'。
-    // 修法：切点落在 toolResult 上时往前多保留一条，直到第一条不是 toolResult。
-    let keepFrom = messageEntries.length - keepRecentMessages;
-    while (
-      keepFrom > 0 &&
-      messageEntries[keepFrom].message.role === "toolResult"
-    ) {
-      keepFrom -= 1;
-    }
+    // 保留区：按 token 预算从尾部找切点（对齐 pi findProjectedCutPoint）。
+    // 切点只落在非 toolResult 消息上 —— 否则会产生「孤儿 tool」：
+    // assistant(toolCall) 被压进摘要、toolResult 留在上下文，真实模型 API 会 400。
+    const keepFrom = findKeepFrom(
+      messageEntries,
+      summarizeStart,
+      keepRecentTokens,
+    );
+    if (keepFrom === undefined) return undefined;
 
     const summarized = messageEntries.slice(summarizeStart, keepFrom);
     const kept = messageEntries.slice(keepFrom);
     const firstKeptEntryId = kept[0]?.id;
 
-    if (!firstKeptEntryId) return undefined;
+    if (!firstKeptEntryId || summarized.length === 0) return undefined;
 
     return {
       messagesToSummarize: summarized.map((entry) => entry.message),
@@ -626,6 +618,41 @@ function collectText(message: AgentMessage, includeReasoning: boolean): string {
     }
   }
   return parts.join("\n");
+}
+
+/**
+ * 按 token 预算从尾部找「保留区第一条」的下标（对齐 pi findProjectedCutPoint）。
+ * 切点只允许落在非 toolResult 消息上：切在 toolResult 上会出现孤儿 tool
+ * （role:"tool" 前面没有带 tool_calls 的 assistant），真实模型 API 会 400。
+ * 返回 undefined = 没有可压的（全部都在保留预算内 / 没有候选切点）。
+ */
+function findKeepFrom(
+  messageEntries: MessageEntry[],
+  summarizeStart: number,
+  keepRecentTokens: number,
+): number | undefined {
+  const cutPoints: number[] = [];
+  for (let i = summarizeStart; i < messageEntries.length; i += 1) {
+    if (messageEntries[i].message.role !== "toolResult") cutPoints.push(i);
+  }
+  if (cutPoints.length === 0) return undefined;
+
+  let accumulatedTokens = 0;
+  let exceededBudget = false;
+  let cutIndex = cutPoints[0];
+  for (let i = messageEntries.length - 1; i >= summarizeStart; i -= 1) {
+    const messageTokens = estimateMessageTokens(messageEntries[i].message);
+    if (messageTokens === 0) continue;
+    accumulatedTokens += messageTokens;
+    if (accumulatedTokens >= keepRecentTokens) {
+      exceededBudget = true;
+      cutIndex =
+        cutPoints.find((candidate) => candidate >= i) ??
+        cutPoints[cutPoints.length - 1];
+      break;
+    }
+  }
+  return exceededBudget ? cutIndex : undefined;
 }
 
 function findLastIndex<T>(items: T[], predicate: (item: T) => boolean): number {

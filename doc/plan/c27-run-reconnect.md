@@ -852,3 +852,39 @@ node node_modules/vitest/vitest.mjs run app/api/chat/_lib/run-hub/index.test.ts 
 | B11 | **完成（已并入 C27）** | 同一会话第二条 POST 返回 409；不同会话可并行；写操作按目标会话保护，已由 RunHub 与相关路由测试覆盖。 |
 
 交付提交：`b9c5710`（设计/实施/验收文档）→ `c4db95c`（C115 读取层与轻接口）→ `8995fb8`（C115 异步加载）→ `95b4228`（C115 前端分页与读数占位）→ `281d615`（C27 RunHub 后端）→ `f650167`（C27 客户端与按会话审批模式）；本过程日志由紧随其后的 docs 提交补入。分支 `feat/c27-run-reconnect`，本批不 push（用户未说「推」）。
+
+### 5.18 后续修复（2026-12-30）：新会话第一条消息顶部出现「已到开头」
+
+- **现象**：新建会话并发送第一条消息后，转录稿顶部显示「已到开头」。
+- **根因**：`app/components/transcript-pane/index.tsx` 的 `atHistoryStart` 把 `olderCursor === null` 当成「到了历史开头」，但这个字段同时也代表「还没加载过历史 / 只有一页」；新会话从未向前翻页（`olderLoadedSeq` 为 0），却因为本轮草稿让 `turns.length > 0` 命中了条件。
+- **修复**：抽出纯判定 `historyStartVisible`，在原有条件上要求 `olderLoadedSeq > 0`（真的成功向前置入过至少一页）。新会话和只有一页的短会话不再显示「已到开头」；长会话滚到顶、真的翻完更早的页后，原来的「已到开头」不变。
+- **验证**：新增 `app/components/transcript-pane/index.test.tsx` 3 条 jsdom 用例（新会话不显示 / 真的翻过页到开头才显示 / 还有更早的页或正在加载不显示）；`tsc --noEmit` 与全量 ESLint 通过；全量 vitest **146 个文件（145 passed / 1 skipped）、2042 条（2040 passed / 2 skipped）**。
+
+### 5.19 后续修复（2026-12-30）：「发起会话页面没有变化，刷新后才出现 AI 的回答」
+
+- **现象**：用户在会话里发送第一条消息后，页面仍停在空态（品牌行 + 输入台），输入框清空、发送按钮变回灰色箭头、看不到任何消息；服务端会话日志里这一轮已经正常跑完并写入了用户消息和回答。手动刷新页面后答案才出现。新会话和旧空会话各复现过一次。
+- **根因（三个环节叠加，工作区实测复现）**：
+  1. **切会话时旧历史请求误删新会话的桶**：`syncHistoryCache` 在一条会话的历史页落桶后做「不在 historyCache 里的桶就删掉」的回收；但一个会话的桶由 `hydrate` 先建、历史页返回后才进缓存。若上一条会话 A 的历史请求在用户切到新会话 B 之后才返回，A 的 `syncHistoryCache(A)` 会把刚建出来、还没进缓存的 B 的桶当「旧桶」删掉。新会话的 `hydrate` 返回时 `runs[B]` 已经不在 → 直接丢弃结果，于是 B 永远没有桶。
+  2. **历史 LRU 把「正在看的会话」认错了**：`historyCache.set(..., sessionId)` 传的是「正在同步的那条会话」，不是用户正在看的会话（晚到的 A 让缓存以为 A 是当前）；在缓存超过 4 条时还可能把真正在看的会话挤出去。
+  3. **`startRun` 默认桶一定存在**：建桶用 `replaceRun`，而它对不存在的桶是空操作。桶没了以后，发送仍会 POST `/api/chat`、服务端照跑，但客户端 `loading` 不置位、所有帧都因为 `runs[sessionId]` 不存在被丢弃；`finally` 也找不到桶。页面没有错误横幅、没有转圈，停在空态——与用户看到的现象逐项一致。
+- **修复**（`app/lib/run-store/index.ts`，原 `app/lib/run-store.ts` 按 AGENTS 6.5 移入同目录好放单测）：
+  - 新增 `viewingSessionId`：`attachLiveStream` 时登记当前在看的会话、`detachLiveStream` 时清掉；`syncHistoryCache` 的 LRU 保护与回收都认它（不再认晚到的同步入参）。
+  - `syncHistoryCache` 回收时跳过仍在 `historyLoading` 或 `loading` 的桶（刚建出来、还没进缓存的桶不再被误删）。
+  - `startRun` 改为**无条件建/更新桶**（`freshRun(prev) + loading: true`），桶缺失时也能起跑并接收帧；这是对前两条的兜底。
+- **验证**：新增 `app/lib/run-store/index.test.ts` 2 条用例：① 延迟 A 的历史、再打开 B，A 晚到的响应不得删 B 的桶，且随后 `startRun("B")` 的消息能落到画面；② 桶不存在时 `startRun("ghost")` 也必须自建桶、不能静默丢 run。两条在修复前 ① 确实复现（`after hydrate: B=false`；`after send: exists=false`），修复后都通过。
+- **回归**：`tsc --noEmit` exit 0、全量 ESLint exit 0；全量 vitest 与 `check-*` 通过（当次全量输出：**147 个文件（146 passed / 1 skipped）、2051 条（2049 passed / 2 skipped）**；此时工作区还带着另一批未提交的 C161/C162 改动，数字包含它们）。
+
+### 5.20 后续修复（2026-12-30）：切换会话加载慢 —— 倒读超长行是平方级
+
+- **现象**：用户反馈「切换会话的时候加载有点慢」。实测（dev server，`GET /api/chat/messages` 尾页）**66 个会话里 65 个是几十毫秒（中位 32ms、p90 50ms），只有 `s_2026-12-29T08-51-22-809Z_6851k8` 要 2504ms**；切到它时 `GET /api/chat/approval-mode` 还要 1.2s。**与 5.18 / 5.19 的存桶改动无关**（那两处只动桶的建 / 留 / 删，不碰历史读取）。
+- **根因（两个）**：
+  1. **`linesBackward` 对超长单行是 O(n²)**：它从文件尾按 64KB 块倒读，旧实现每读一块就把「本块 + 已读到的残行」`Buffer.concat` 成整行并从头重扫；碰到横跨上百块的超长行时，耗时随行长度平方增长。现场会话里有一条 `list_files` 的 `toolResult`（**7.48MB、单行**，C161 之前无上限写进去的），所以只有它慢。
+  2. **审批模式 GET 每次切会话都全量载入会话**：`GET /api/chat/approval-mode` 用 `createSessionStore` 建整份 `JsonlSessionStore`，把 7.5MB 日志全部读进来；而这里只需要最新的 settings 快照。
+- **修复**：
+  - `lib/session/read/backward/index.ts`（原 `backward.ts`，按 AGENTS 6.5 移入同目录好放单测）：倒读时把跨块的残行**按块入列，整行读完才拼一次**，每块只扫描自己那一块；整行仍只 `toString + JSON.parse` 一次。历史尾页、`readLatestApprovalState`、`readLatestSessionModel` 共用它，一起受益。
+  - `app/api/chat/approval-mode/route.ts`：GET 改成用 `readLatestApprovalState(location.logPath)` 从尾部现读最新 settings，不再建整份 store（与运行中工具调用前读设置走同一条轻读路径）。
+- **验证**：
+  - 新增 `lib/session/read/backward/index.test.ts` 3 条：跨多块长行的文本 / 偏移 / 字节数正确、按游标倒读不含游标行、**8MB 单行 < 1s**（旧实现同机 7.5MB 行实测 2.5s）。
+  - 实测（dev server、同一文件）：`GET /api/chat/messages` 尾页 2504ms → **约 200ms**；`GET /api/chat/approval-mode` 1192–1353ms → **约 200–340ms**；普通会话仍 ~32ms（中位）。
+  - `tsc --noEmit` exit 0、全量 ESLint exit 0、`check-icons` / `check-motion` / `check-plan` 通过；全量 vitest **148 个文件（147 passed / 1 skipped）、2054 条（2052 passed / 2 skipped）**。另：全量并发下有一次无关用例超时（`app/api/repos/_lib/git`）与一次 `lib/models/pi-ai-model` 断言失败，各自单独跑通过、随后重跑全量通过，判为并行负载下的既有不确定性，不是本次改动引入。
+- **仍未处理**：旧会话里的 7.5MB 行还在（C161 只限制以后新写入的工具输出）；如果在这个会话点「加载更早」翻到那条消息本身，接口仍会把 7.5MB 的 JSON 返回前端（`pageIsFull` 在空页时允许一条超大消息），届时传输 / 渲染仍可能卡，另案再定（截断占位或历史压缩）。

@@ -108,7 +108,10 @@ describe("readHistoryPage —— 显示投影与游标", () => {
     const { store, logPath, cleanup } = makeStore();
     try {
       await appendDialogue(store, 0, 8);
-      const prep = store.prepareCompaction(1, 3);
+      const prep = store.prepareCompaction({
+        maxApproxTokens: 1,
+        keepRecentTokens: 3,
+      });
       expect(prep).toBeDefined();
       await store.commitCompaction(prep!, "旧对话摘要");
       await appendDialogue(store, 8, 4);
@@ -130,7 +133,10 @@ describe("readHistoryPage —— 显示投影与游标", () => {
     const { store, logPath, cleanup } = makeStore();
     try {
       await appendDialogue(store, 0, 6);
-      const prep = store.prepareCompaction(1, 2);
+      const prep = store.prepareCompaction({
+        maxApproxTokens: 1,
+        keepRecentTokens: 2,
+      });
       expect(prep).toBeDefined();
       await store.commitCompaction(prep!, "压缩摘要");
       await appendDialogue(store, 6, 2);
@@ -305,7 +311,10 @@ describe("独立轻读数（readSessionReadouts）", () => {
         reasoning: "high",
       });
 
-      const prep = store.prepareCompaction(1, 2);
+      const prep = store.prepareCompaction({
+        maxApproxTokens: 1,
+        keepRecentTokens: 2,
+      });
       expect(prep).toBeDefined();
       await store.commitCompaction(prep!, "压缩摘要");
       await appendDialogue(store, 10, 3);

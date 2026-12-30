@@ -22,7 +22,6 @@ function smallWindowProvider(): ProviderConfig {
     contextWindow: 128_000,
     reserveTokens: 16_384,
     keepRecentTokens: 20_000,
-    keepRecentMessages: 8,
   };
 }
 

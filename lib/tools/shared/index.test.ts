@@ -3,6 +3,7 @@
 // ============================================================
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   countOccurrences,
@@ -102,6 +103,14 @@ describe("listFilesForSearch —— grep/find 的搜索起点可以是文件", (
     await expect(
       listFilesForSearch(join(root, "missing.txt"), root),
     ).rejects.toThrow(/ENOENT/);
+  });
+
+  it("递归跳过 node_modules：目录本身保留，里面的文件不列", async () => {
+    await mkdir(join(root, "node_modules", "pkg"), { recursive: true });
+    await writeFile(join(root, "node_modules", "pkg", "index.js"), "x");
+    const files = await listFiles(root, root);
+    expect(files).toContain("node_modules/");
+    expect(files.some((file) => file.includes("pkg"))).toBe(false);
   });
 });
 

@@ -22,7 +22,7 @@
 
 import { truncate } from "../../tools/shared";
 import { text } from "../../message";
-import type { RegisteredTool } from "../../tools/types";
+import type { RegisteredTool, ToolExecutorOptions } from "../../tools/types";
 import type { ToolResult } from "../../types";
 import type {
   CallMcpToolInput,
@@ -148,7 +148,7 @@ function buildTool(input: {
 
     async execute(
       args: Record<string, unknown>,
-      options?: { signal?: AbortSignal },
+      options?: ToolExecutorOptions,
     ): Promise<ToolResult> {
       // C99 ①：把 run 级取消信号带下去（引擎 → 工具 → manager → SDK）。
       // 没信号时**不带这个键**，保持与旧调用完全同形（假连接 / 测试不用关心它）。
@@ -167,7 +167,16 @@ function buildTool(input: {
       }
 
       return {
-        content: [text(renderContent(result.content))],
+        // 顶层有输出仓库时不再先截到 50k：交给公共出口保存完整结果 + 封顶预览。
+        // 嵌套 / 无仓库时保持原有 50k 上限（不扩大脚本语义）。
+        content: [
+          text(
+            renderContent(
+              result.content,
+              options?.toolOutput ? undefined : MAX_OUTPUT_CHARS,
+            ),
+          ),
+        ],
         // 轨迹里能看出"这次是谁给的"，但模型看不到（details 不进上下文）
         details: { mcp: { server, tool: remote.name } },
       };
@@ -231,14 +240,15 @@ function toParameters(inputSchema: unknown): Record<string, unknown> {
  * 那是 6.8 明确不做的）。不认识的块也给一行 —— 静默丢掉最糟：
  * 模型会以为"这工具什么都没返回"。
  */
-function renderContent(content: unknown): string {
+function renderContent(content: unknown, maxChars: number | undefined): string {
   if (!Array.isArray(content) || content.length === 0) {
     return `${MCP_CONTENT_NOTICE}\n\n（远端返回了空内容）`;
   }
 
   const parts = content.map(renderBlock).filter((part) => part.length > 0);
   const body = parts.length > 0 ? parts.join("\n\n") : "（远端返回了空内容）";
-  return `${MCP_CONTENT_NOTICE}\n\n${truncate(body, MAX_OUTPUT_CHARS)}`;
+  const bounded = maxChars === undefined ? body : truncate(body, maxChars);
+  return `${MCP_CONTENT_NOTICE}\n\n${bounded}`;
 }
 
 function renderBlock(block: unknown): string {

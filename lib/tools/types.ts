@@ -4,6 +4,7 @@
 
 import type { TodoItem, ToolDefinition, ToolResult } from "../types";
 import type { AskQuestion } from "./ask-user";
+import type { ToolOutputStore } from "../tool-output";
 
 /**
  * 业务回调袋（贴 pi：引擎不认识里面是什么）。
@@ -42,6 +43,11 @@ export type ToolExecutorOptions = {
    * 不许工具自己再实现一套审批（否则会出现一条能过、一条能绕的第二条路径）。
    */
   nestedToolCall?: NestedToolCall;
+  /**
+   * C44：当前会话的输出件仓库。**只有顶层调用**才由公共出口注入；
+   * 嵌套调用（脚本里的 tools.*）拿不到 —— 保持脚本语义，也不让脚本越界写文件。
+   */
+  toolOutput?: ToolOutputStore;
 };
 
 /** 嵌套调用：`signal` 由调用它的工具传下来（run 取消 / 脚本结束都会 abort） */

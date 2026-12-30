@@ -46,6 +46,7 @@ function identifierOf(name) {
 async function run() {
   const { QuickJS } = await import(workerData.entryUrl);
   const maxOutputChars = workerData.maxOutputChars;
+  const captureOutput = workerData.captureOutput === true;
   const truncationNote = "…（输出超过上限，已截断）";
 
   // ---- 只累计"控制权在 QuickJS 手里"的时间：等工具 / 等审批不计入 ----
@@ -145,24 +146,52 @@ async function run() {
   });
   vm.setProp(vm.global, "__codemodeHostCallRaw", hostCall);
 
+  // C44：把完整脚本输出边产生边送回宿主（只发不等，预览仍由 MAX_OUTPUT 限制）。
+  // 用同步 host function 而不是 await：push 必须是同步的，不能为落盘打断脚本。
+  const hostOutput = vm.newFunction(
+    "__codemodeHostOutputRaw",
+    (textHandle) => {
+      if (captureOutput) {
+        parentPort.postMessage({ type: "output", text: textHandle.toString() });
+      }
+      return vm.undefined;
+    },
+  );
+  vm.setProp(vm.global, "__codemodeHostOutputRaw", hostOutput);
+
   const prelude = [
     "(function () {",
     "  var MAX_OUTPUT = " + Number(maxOutputChars) + ";",
+    "  var CAPTURE = " + (captureOutput ? "true" : "false") + ";",
     "  var TRUNCATION_NOTE = " + JSON.stringify(truncationNote) + ";",
     "  var aliases = " + JSON.stringify(aliases) + ";",
     "  var outputs = [];",
     "  var outputChars = 0;",
     "  var truncated = false;",
+    "  var rawCount = 0;",
+    "  function sliceSafe(text, max) {",
+    "    if (text.length <= max) return text;",
+    "    if (max <= 0) return '';",
+    "    var end = max;",
+    "    var code = text.charCodeAt(end - 1);",
+    "    if (code >= 0xD800 && code <= 0xDBFF) end -= 1;",
+    "    return text.slice(0, end);",
+    "  }",
     "  function toText(value) {",
     "    if (typeof value === 'string') return value;",
     "    if (value === undefined) return '';",
     "    try { return JSON.stringify(value, null, 2); } catch (error) { return String(value); }",
     "  }",
     "  function push(text) {",
-    "    if (text.length === 0 || truncated) return;",
+    "    if (text.length === 0) return;",
+    "    if (CAPTURE) {",
+    "      __codemodeHostOutputRaw((rawCount > 0 ? '\\n' : '') + text);",
+    "      rawCount += 1;",
+    "    }",
+    "    if (truncated) return;",
     "    var room = MAX_OUTPUT - outputChars;",
     "    if (text.length <= room) { outputs.push(text); outputChars += text.length + 1; return; }",
-    "    if (room > 0) outputs.push(text.slice(0, room));",
+    "    if (room > 0) outputs.push(sliceSafe(text, room));",
     "    outputChars = MAX_OUTPUT;",
     "    truncated = true;",
     "    outputs.push(TRUNCATION_NOTE);",
@@ -191,7 +220,7 @@ async function run() {
     "  });",
     "  Object.defineProperty(globalThis, 'tools', { value: tools, enumerable: false, writable: false, configurable: false });",
     "  Object.defineProperty(globalThis, '__codemodeOutputs', {",
-    "    value: function () { return { pieces: outputs.slice(), truncated: truncated }; },",
+    "    value: function () { return { pieces: outputs.slice(), truncated: truncated, rawCount: rawCount }; },",
     "    enumerable: false, writable: false, configurable: false,",
     "  });",
     "})();",
@@ -294,14 +323,24 @@ async function run() {
     ? outputState.pieces.slice()
     : [];
   if (value !== undefined) pieces.push(formatValue(value));
+  if (captureOutput && value !== undefined) {
+    const rawCount = Number(outputState && outputState.rawCount) || 0;
+    parentPort.postMessage({
+      type: "output",
+      text: (rawCount > 0 ? "\n" : "") + formatValue(value),
+    });
+  }
   let text = pieces.join("\n");
   let streamTruncated = Boolean(outputState && outputState.truncated);
-  const limit = Math.max(0, maxOutputChars - truncationNote.length - 1);
+  const limit = Math.max(
+    0,
+    maxOutputChars - (captureOutput ? 0 : truncationNote.length + 1),
+  );
   if (text.length > limit) {
-    text = text.slice(0, limit);
+    text = sliceSafe(text, limit);
     streamTruncated = true;
   }
-  if (streamTruncated) {
+  if (!captureOutput && streamTruncated) {
     text = text.length > 0 ? text + "\n" + truncationNote : truncationNote;
   }
   if (text.length === 0) text = "（脚本执行完成，没有输出）";
@@ -317,6 +356,15 @@ function formatValue(value) {
     // BigInt / 循环引用等不是非法返回值；退回到 String，别因此报错
   }
   return String(value);
+}
+
+function sliceSafe(text, max) {
+  if (text.length <= max) return text;
+  if (max <= 0) return "";
+  let end = max;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return text.slice(0, end);
 }
 
 run().catch((error) => {
