@@ -109,7 +109,6 @@ export default function Home() {
     loading,
     error,
     runId,
-    model,
     send,
     stats,
     pendingApproval,
@@ -345,12 +344,9 @@ export default function Home() {
           <NoSessionHint visible={stageMode === "no-session"} />
           {stageMode === "session" ? (
             <>
-              {/* 1. 会话标题行（右栏第一行）：标题 + 模型名。
-              新会话（标题空 / 还是「新会话」）不显示标题，只留右边 —— 规则在组件里。 */}
-              <SessionBar
-                label={labelOfSession(sessions, currentId)}
-                model={currentModel?.modelName ?? model}
-              />
+              {/* 1. 会话标题行（右栏第一行）：只显示标题（模型名只放在输入框的模型选择器里）。
+              新会话（标题空 / 还是「新会话」）整行收起 —— 规则在组件里。 */}
+              <SessionBar label={labelOfSession(sessions, currentId)} />
               {/* A3 顶部 tab：对话 / 轨迹 / 请求（C87）。指令台在 .stage 的最后一行，
               三个 tab 共用它——切走也照样能发消息（B17④ 的常驻输入框）。
               ⚠️ 新会话不显示 tab（没有对话也没有轨迹可看，显示切换器只是噪音）。 */}
