@@ -44,6 +44,8 @@ import {
   emitExtensionObservation,
   withToolResultExtensions,
 } from "./extensions";
+import { withModelToolOutputGuard } from "./tool-output";
+import { createToolOutputStore } from "@/lib/tool-output/store";
 
 export type RunPipelineParams = {
   model: TeachingModel;
@@ -60,6 +62,8 @@ export type RunPipelineParams = {
    * 由 route.ts 组装一次 —— 值与理由见 `lib/tools/index.ts` 的 `ToolContext`。
    */
   toolContext: ToolContext;
+  /** 本会话目录（输出件 <会话目录>/tool-output/ 用它；删会话时随目录一起删） */
+  sessionDir: string;
   /**
    * 审批钩子（route 组装，含副作用：日志+弹框）。
    *
@@ -188,6 +192,11 @@ export async function runPipeline(params: RunPipelineParams) {
     toolRegistry,
     extensionHost,
   );
+  // C164 + C44：扩展钩子之后、引擎之前做统一封顶与输出仓库注入。
+  const toolRegistryWithOutputGuard = withModelToolOutputGuard(
+    extensionToolRegistry,
+    createToolOutputStore({ sessionDir: params.sessionDir }),
+  );
   const result = await runAgentLoop({
     // 系统提示词
     systemPrompt,
@@ -200,7 +209,7 @@ export async function runPipeline(params: RunPipelineParams) {
     // 模型
     model,
     // 工具注册表
-    toolRegistry: extensionToolRegistry,
+    toolRegistry: toolRegistryWithOutputGuard,
     // 工具调用前审批钩子。
     // ⚠️ 包一层：引擎给 `call` 和取消信号，这里补上"这把工具声明了什么"（查注册表）。
     //    工具没注册 / 没声明 ⇒ undefined ⇒ 审批层按「不问」处理（C83 4.3）。

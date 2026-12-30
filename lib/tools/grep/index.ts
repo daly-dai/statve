@@ -18,7 +18,7 @@ export function createGrepTool(
     name: "grep",
     annotations: { readOnlyHint: true },
     description:
-      "按正则表达式搜索文件内容，返回 路径:行号:匹配行。默认在工作空间内；确实需要搜工作空间外时，可以用绝对路径作为起点提出（会先向人确认）。",
+      "按正则表达式搜索文件内容，返回 路径:行号:匹配行；递归搜索跳过隐藏项与 node_modules。默认最多返回 50 条，匹配过多时会提示：可以增大 maxResults，或缩小 pattern / path 的范围。默认在工作空间内；确实需要搜工作空间外时，可以用绝对路径作为起点提出（会先向人确认）。",
     parameters: {
       type: "object",
       properties: {
@@ -62,7 +62,8 @@ export function createGrepTool(
       const files = await listFilesForSearch(rootDir, workspaceRoot);
       const matches: string[] = [];
       for (const rel of files) {
-        if (matches.length >= maxResults) break;
+        // 多找一条：正好 maxResults 条时不能误报「匹配过多」
+        if (matches.length > maxResults) break;
         let content: string;
         try {
           content = await readFile(resolve(workspaceRoot, rel), "utf8");
@@ -74,25 +75,26 @@ export function createGrepTool(
           // 提前返回式守卫：不匹配就下一行，匹配分支才留在这一层
           if (!regex.test(lines[i])) continue;
           matches.push(`${rel}:${i + 1}: ${truncate(lines[i].trim(), 200)}`);
-          if (matches.length >= maxResults) break;
+          if (matches.length > maxResults) break;
         }
       }
 
-      const truncatedNote =
-        matches.length >= maxResults
-          ? `\n(匹配过多，仅显示前 ${maxResults} 条)`
-          : "";
+      const truncated = matches.length > maxResults;
+      const displayed = truncated ? matches.slice(0, maxResults) : matches;
+      const truncatedNote = truncated
+        ? `\n(匹配过多，仅显示前 ${maxResults} 条；可增大 maxResults 或缩小 pattern / path 来取更多)`
+        : "";
       return {
         content: [
           text(
-            matches.length > 0
-              ? matches.join("\n") + truncatedNote
+            displayed.length > 0
+              ? displayed.join("\n") + truncatedNote
               : "(无匹配)",
           ),
         ],
         details: {
-          count: matches.length,
-          truncated: matches.length >= maxResults,
+          count: displayed.length,
+          truncated,
         },
       };
     },

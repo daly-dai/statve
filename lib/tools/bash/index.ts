@@ -7,12 +7,21 @@
 // 交互式 TTY（vim/REPL）天然跑不起来。
 // ============================================================
 
-import type { RegisteredTool } from "../types";
+import type { RegisteredTool, ToolExecutorOptions } from "../types";
 import { BashRunner } from "./bash-runner";
-import type { BashTermination } from "./bash-runner";
+import type { BashResult, BashTermination } from "./bash-runner";
 import { text } from "../../message";
 import { readPwshErrors, stripPwshClixml } from "../../process-output";
 import { config } from "../../config";
+import {
+  MAX_MODEL_TOOL_OUTPUT_CHARS,
+  buildOutputNotice,
+  fitPreviewWithNotice,
+  type ToolOutputDraft,
+  type ToolOutputHandle,
+  type ToolOutputStore,
+} from "../../tool-output";
+import type { ToolResult } from "../../types";
 
 /** 单条命令能要的最长时限；再大就按这个截（不是静默超限） */
 export const BASH_MAX_TIMEOUT_MS = 10 * 60_000;
@@ -183,12 +192,22 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
       }
       const timeoutMs = normalizeBashTimeout(args.timeoutMs);
 
-      const result = await runner.run(command, {
-        cwd: workspaceRoot,
-        timeoutMs,
-        signal: options?.signal,
-        onChunk: options?.onChunk,
-      });
+      const activeDraft = await openBashDraft(options?.toolOutput, options);
+      let result: BashResult;
+      try {
+        result = await runner.run(command, {
+          cwd: workspaceRoot,
+          timeoutMs,
+          signal: options?.signal,
+          onChunk: options?.onChunk,
+          ...(activeDraft
+            ? { onRawOutput: (text: string) => activeDraft.append(text) }
+            : {}),
+        });
+      } catch (error) {
+        await activeDraft?.discard();
+        throw error;
+      }
 
       // 给人看的正文：CLIXML 解成人话、同一条报错的 20 遍收成「×20」（T2）
       const view = cleanBashOutput(result.output, result.stderr);
@@ -204,20 +223,112 @@ export function createBashTool(workspaceRoot: string): RegisteredTool {
       // 反方向的边界：命令自己合并流 ⇒ 报错可能已经消失（判据判不出来，只能提示）
       const mergeNote = selfMergedStreamNote(command);
 
+      const notes = `${statusNote}${mergeNote}`;
+      if (activeDraft && activeDraft.totalChars > MAX_MODEL_TOOL_OUTPUT_CHARS) {
+        return buildTruncatedBashResult({
+          draft: activeDraft,
+          result,
+          viewText: view.text,
+          notes,
+          rawChars: activeDraft.totalChars,
+        });
+      }
+      await activeDraft?.discard();
+
       return {
-        content: [
-          text(
-            view.text.length > 0
-              ? `${view.text}${statusNote}${mergeNote}`
-              : `(无输出)${statusNote}${mergeNote}`,
-          ),
-        ],
-        details: {
-          exitCode: result.exitCode,
-          ...(result.termination ? { termination: result.termination } : {}),
-          truncated: result.truncated,
-        },
+        content: [text(renderBashText(view.text, notes))],
+        details: buildBashDetails({ result, truncated: result.truncated }),
       };
     },
+  };
+}
+
+/** 顶层有输出仓库时打开草稿；打不开就退回「不落盘」，由公共出口兜底 */
+async function openBashDraft(
+  store: ToolOutputStore | undefined,
+  options: ToolExecutorOptions | undefined,
+): Promise<ToolOutputDraft | undefined> {
+  if (!store?.openDraft) return undefined;
+  try {
+    return await store.openDraft({
+      sourceTool: "bash",
+      trust: "local",
+      sourceTruncated: false,
+      ...(options?.toolCallId !== undefined
+        ? { toolCallId: options.toolCallId }
+        : {}),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+async function buildTruncatedBashResult(input: {
+  draft: ToolOutputDraft;
+  result: BashResult;
+  viewText: string;
+  notes: string;
+  rawChars: number;
+}): Promise<ToolResult> {
+  let handle: ToolOutputHandle | undefined;
+  try {
+    handle = await input.draft.commit();
+  } catch {
+    handle = undefined;
+  }
+  const body = input.viewText.length > 0 ? input.viewText : "(无输出)";
+  // 输出件是 runner 拿到的原始合并文本；模型预览是 cleanBashOutput 整理过的
+  // （CLIXML 摘成一句人话）。不说明的话模型会以为两份是同一份。
+  const rawFileNote = handle
+    ? "\n[输出件保存的是命令的原始合并输出（未做报错文本整理）；本次预览是整理后的可读文本。]"
+    : "";
+  const final = fitPreviewWithNotice({
+    previewBody: body,
+    suffix: `${input.notes}${rawFileNote}`,
+    side: "tail",
+    buildNotice: (shownChars) =>
+      buildOutputNotice({
+        ...(handle ? { id: handle.id } : {}),
+        totalChars: input.rawChars,
+        shownChars,
+        shownLabel: "末尾",
+        sourceTruncated: false,
+        saveFailed: handle === undefined,
+      }),
+  });
+  return {
+    content: [text(final)],
+    details: buildBashDetails({
+      result: input.result,
+      truncated: true,
+      ...(handle ? { handle } : {}),
+    }),
+  };
+}
+
+function renderBashText(viewText: string, notes: string): string {
+  return viewText.length > 0 ? `${viewText}${notes}` : `(无输出)${notes}`;
+}
+
+function buildBashDetails(input: {
+  result: BashResult;
+  truncated: boolean;
+  handle?: ToolOutputHandle;
+}): Record<string, unknown> {
+  return {
+    exitCode: input.result.exitCode,
+    ...(input.result.termination
+      ? { termination: input.result.termination }
+      : {}),
+    truncated: input.truncated,
+    ...(input.handle
+      ? {
+          toolOutput: {
+            id: input.handle.id,
+            totalChars: input.handle.totalChars,
+            sourceTruncated: input.handle.sourceTruncated,
+          },
+        }
+      : {}),
   };
 }

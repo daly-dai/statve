@@ -250,6 +250,7 @@ async function executeChatRun(params: {
       send: publish,
       signal,
       toolContext,
+      sessionDir: location.dir,
       beforeToolCall: (request) =>
         handleToolApproval({
           ...request,

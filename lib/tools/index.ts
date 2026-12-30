@@ -19,6 +19,7 @@ import type {
 import type { EscapePermits } from "../permission/tool-escape";
 import { createListTool } from "./list";
 import { createReadTool } from "./read";
+import { createReadToolOutputTool } from "./read-tool-output";
 import { createWriteNoteTool } from "./write-note";
 import { createWriteTool } from "./write";
 import { createEditTool } from "./edit";
@@ -201,6 +202,7 @@ export function createToolRegistry(
   for (const tool of [
     createListTool(context.workspaceRoot, context.permits),
     createReadTool(context.workspaceRoot, context.permits),
+    createReadToolOutputTool(),
     createWriteNoteTool(context.workspaceRoot, context.permits),
     createWriteTool(context.workspaceRoot, context.permits),
     createEditTool(context.workspaceRoot, context.permits),

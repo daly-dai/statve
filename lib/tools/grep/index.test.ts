@@ -3,6 +3,8 @@
 // ============================================================
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGrepTool } from "../grep";
 import {
@@ -91,5 +93,31 @@ describe("grep", () => {
     await expect(
       tool.execute({ pattern: "content", path: "missing.txt" }),
     ).rejects.toThrow(/ENOENT/);
+  });
+});
+
+describe("grep —— 正好 N 条不误报截断", () => {
+  it("正好 maxResults 条时 truncated=false；多一条才报并给放大提示", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "grep-exact-"));
+    try {
+      writeFileSync(join(dir, "a.txt"), "hit\nhit\nhit\n");
+      const tool = createGrepTool(dir);
+      const exact = await tool.execute({ pattern: "hit", maxResults: 3 });
+      expect(exact.details).toMatchObject({ count: 3, truncated: false });
+      if (exact.content[0].type === "text") {
+        expect(exact.content[0].text).not.toContain("匹配过多");
+      }
+
+      writeFileSync(join(dir, "b.txt"), "hit\n");
+      const more = await tool.execute({ pattern: "hit", maxResults: 3 });
+      expect(more.details).toMatchObject({ count: 3, truncated: true });
+      if (more.content[0].type === "text") {
+        expect(more.content[0].text).toContain("匹配过多");
+        expect(more.content[0].text).toContain("增大 maxResults");
+        expect(more.content[0].text).toContain("缩小 pattern");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -15,6 +15,9 @@
 // ============================================================
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   BASH_MAX_TIMEOUT_MS,
   bashStatusNote,
@@ -25,6 +28,7 @@ import {
 } from ".";
 import { BashRunner } from "./bash-runner";
 import { config } from "../../config";
+import { createToolOutputStore } from "../../tool-output/store";
 import {
   REAL_PWSH_MESSAGE,
   REAL_PWSH_STDERR,
@@ -473,3 +477,73 @@ function textOf(result: {
   }
   return first.text;
 }
+
+describe("bash —— C44 完整输出落盘（真子进程）", () => {
+  it(">100k 输出：模型看到末尾 + id，输出件是完整 raw 输出", async () => {
+    const sessionDir = mkdtempSync(join(tmpdir(), "bash-output-session-"));
+    try {
+      const store = createToolOutputStore({ sessionDir });
+      const bash = createBashTool(process.cwd());
+      const command =
+        "node -e \"process.stdout.write('HEAD' + 'x'.repeat(120000) + 'TAIL')\"";
+      const result = await bash.execute(
+        { command },
+        { toolOutput: store, toolCallId: "call-bash" },
+      );
+      const visible = textOf(result);
+      const details = result.details as {
+        truncated: boolean;
+        toolOutput?: { id: string; totalChars: number };
+      };
+      expect(visible.length).toBeLessThanOrEqual(50_000);
+      expect(visible).toContain("输出件");
+      expect(visible).toContain("read_tool_output");
+      expect(visible).toContain("TAIL");
+      expect(visible).not.toContain("HEAD");
+      expect(visible).toContain("原始合并输出");
+      expect(details.truncated).toBe(true);
+      expect(details.toolOutput).toBeDefined();
+
+      const page = await store.read({
+        id: details.toolOutput!.id,
+        offset: 1,
+        limit: 200_000,
+      });
+      expect(page.totalChars).toBe(120_008);
+      expect(page.text.startsWith("HEAD")).toBe(true);
+      expect(page.text.endsWith("TAIL")).toBe(true);
+
+      // 没有输出仓库（嵌套）：回到旧的 64KiB 滚动缓冲，不产生输出件
+      const nested = await bash.execute({ command });
+      const nestedDetails = nested.details as {
+        truncated: boolean;
+        toolOutput?: unknown;
+      };
+      expect(nestedDetails.truncated).toBe(true);
+      expect(nestedDetails.toolOutput).toBeUndefined();
+      expect(textOf(nested).length).toBeLessThan(120_008);
+      expect(textOf(nested)).not.toContain("read_tool_output");
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it("小输出不产生输出件", async () => {
+    const sessionDir = mkdtempSync(join(tmpdir(), "bash-small-session-"));
+    try {
+      const store = createToolOutputStore({ sessionDir });
+      const bash = createBashTool(process.cwd());
+      const result = await bash.execute(
+        { command: "node -e \"process.stdout.write('small')\"" },
+        { toolOutput: store },
+      );
+      expect(textOf(result)).toBe("small");
+      expect(result.details).toMatchObject({ truncated: false });
+      expect(
+        (result.details as { toolOutput?: unknown }).toolOutput,
+      ).toBeUndefined();
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
