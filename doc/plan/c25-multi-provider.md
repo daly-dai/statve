@@ -315,3 +315,20 @@ runAgentLoop / 工具 / 审批 / 轨迹（不改）
 - **测试**：`lib/session/store/index.test.ts`（settings 快照、省略档位、旧格式兼容、分界、不入上下文 / 统计）、`lib/models/runtime/index.test.ts`（改为 settings 注入）、`lib/session/read/index.test.ts`（读数盘认新旧模型记录）通过；全量 `1653 passed / 2 skipped`（1655 total，123 passed files + 1 skipped）。
 - **API 冒烟（临时 `STATVE_HOME`，生产构建，端口 3137，跑完已停服并删除临时目录）**：新建工作空间 / 会话 → 初始 `GET /api/models` 模型 `deepseek-flash`、档位 `high`（options off/low/high/max）→ 非法档位 400 `invalid_reasoning_level` → 尚未发消息时 POST 档位 `low` 成功，文件只多一条 `settings`，带 `model:{deepseek,flash}` + `reasoning:low` → 切到 `deepseek-v4-pro` 返回 `current:high`、options off/high/max，文件新行只有 `settings` 且为 `model:{deepseek,v4-pro}` + `reasoning:high`；另一个新会话仍为 `flash + high`、日志只有头。
 - **未验（照实留着）**：A8 的 UI 人眼 / 真实 key 对话；首次钉模型分支没有用真实 run 端到端跑（没有可用真实 key）；并发两请求写设置仍是“后写覆盖先写”，本次明确不改。
+
+## 十一、追加（2026-12-30）：顶部会话栏不再显示模型名
+
+- **触发**：用户报「新建会话有个抖动」——新建空会话时，输入框里的模型选择器挂载后请求 `GET /api/models?sessionId=…`，后端按 `sessionRef ?? defaultModel` 返回默认模型；`onCurrentChange` 把默认模型写进页面状态，页面再把它传给顶部 `SessionBar`。顶部原本因为没有标题、模型也为空而收起（高度 0），默认模型回来后变成「标题 + 模型名」而展开（高度 40px）——`.stage` 的第一行被撑开，居中在第二行的输入台整体上移约 20px，看起来就是页面一跳。
+- **根因**：C25 的界面提交 `6982442` 把 `app/page.tsx` 的 `model={model}` 改成了 `model={currentModel?.modelName ?? model}`。`SessionBar` 的约定是「第一次 run 之前是空串」，它只该反映会话自己的事实；`currentModel` 在没有会话设置时是**配置里的默认模型**（异步取回），把「配置兜底值」混进了「会话是否已有内容的显隐判据」。
+- **决定（用户 2026-12-30 原话）**：「顶部不需要渲染当前选中的模型 输入框那里已经有了 没必要在顶部再展示了 这样也不需要把逻辑变得更复杂了」⇒ 顶部这一行**只显示标题**，不再接收模型名；不再增加「有没有对话」之类的额外条件。
+- **改动**：
+  - `app/components/session-bar/index.tsx`：删掉 `model` prop 与模型名的 `<span>`；`empty = !showTitle`（没有标题就整行收起）。模型名在输入框右下角的 `ModelPicker` 里继续显示，`/api/models` 请求不变。
+  - `app/components/session-bar/index.module.css`：删掉不再使用的 `.meta`。
+  - `app/page.tsx`：`<SessionBar label={…} />`，不再传 `model={currentModel?.modelName ?? model}`，并从 `useAgentRun` 的解构里删掉不再用到的 `model`（`currentModel` 仍用于模型不可用提示与缓存读数，未动）。
+- **验收**：
+  - 新增 `app/components/session-bar/index.test.tsx`（renderToStaticMarkup）3 条：空标签收起且无文字 / 默认标题「新会话」收起 / 有标题时文本只有标题本身。
+  - `tsc --noEmit` exit 0；改动文件 ESLint exit 0；目标测试 3 passed。
+  - 新建会话不再依赖默认模型回填：顶部栏的显隐只由标题（会话事实）决定，模型异步到达不会改变行高。
+  - 未做：浏览器真机手验（按仓库规则默认不截图自测，UI 行高由用户人眼看）。
+- **未动**：`lib/agent/index.ts` 未改；后端 `/api/models`、`ModelPicker`、`currentModel` 的其余用途都未变；`PLAN.md` 需求池无新增行（这是 C25 已交付项的回归修复，按 c27 后续修复的先例在本详案追加）。
+- **交付**：`1e950d7`（`fix(session-bar): 顶部会话栏只显示标题，不再显示模型名`，含回归测试）；本 docs 收尾提交；分支 `fix/session-bar-title-only`，**未 push、未合并**；过程日志见 `doc/weekly-review/2026-W53/00-过程日志.md`。
