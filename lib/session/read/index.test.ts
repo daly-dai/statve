@@ -21,6 +21,7 @@ import { createAssistantMessage, createUserMessage, text } from "../../message";
 import type { AgentMessage } from "../../types";
 import {
   readLatestApprovalState,
+  readLatestSessionModel,
   readHistoryPage,
   readSessionReadouts,
   readSessionHeader,
@@ -489,6 +490,109 @@ describe("readLatestApprovalState —— 每次现读最新 settings", () => {
       });
     } finally {
       cleanup();
+    }
+  });
+});
+
+describe("readLatestSessionModel —— 删模型时看会话现在记着哪个模型", () => {
+  it("没 settings / 没有模型条目 → undefined", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      expect(await readLatestSessionModel(logPath)).toBeUndefined();
+      await store.appendMessage(createUserMessage("hi"));
+      expect(await readLatestSessionModel(logPath)).toBeUndefined();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("取最新的 settings，中间夹消息也跳过", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+      });
+      await appendDialogue(store, 0, 2);
+      await store.updateSettings({
+        model: { provider: "custom-bailian", model: "qwen3.7-plus" },
+      });
+      await expect(readLatestSessionModel(logPath)).resolves.toEqual({
+        provider: "custom-bailian",
+        model: "qwen3.7-plus",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("只有旧 model 条目也能读到", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "session-read-legacy-model-"));
+    try {
+      const logPath = join(dir, "session.jsonl");
+      writeFileSync(
+        logPath,
+        `${JSON.stringify({
+          type: "session",
+          id: "s_legacy_model",
+          timestamp: new Date().toISOString(),
+          cwd: dir,
+        })}\n${JSON.stringify({
+          type: "model",
+          id: "entry_model_1",
+          timestamp: new Date().toISOString(),
+          provider: "deepseek",
+          model: "deepseek-v4-pro",
+        })}\n`,
+        "utf8",
+      );
+      await expect(readLatestSessionModel(logPath)).resolves.toEqual({
+        provider: "deepseek",
+        model: "deepseek-v4-pro",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("settings 之后又写了旧 model 条目 → 以后面那条为准；尾部坏行跳过", async () => {
+    const { store, logPath, cleanup } = makeStore();
+    try {
+      await store.updateSettings({
+        model: { provider: "deepseek", model: "deepseek-flash" },
+      });
+      appendFileSync(
+        logPath,
+        `${JSON.stringify({
+          type: "model",
+          id: "entry_old_style",
+          timestamp: new Date().toISOString(),
+          provider: "custom-x",
+          model: "m9",
+        })}\n`,
+        "utf8",
+      );
+      await expect(readLatestSessionModel(logPath)).resolves.toEqual({
+        provider: "custom-x",
+        model: "m9",
+      });
+      appendFileSync(logPath, '{"type":"settings",', "utf8");
+      await expect(readLatestSessionModel(logPath)).resolves.toEqual({
+        provider: "custom-x",
+        model: "m9",
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("文件不存在 → undefined（不抛）", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "session-read-missing-"));
+    try {
+      await expect(
+        readLatestSessionModel(join(dir, "no-such-session.jsonl")),
+      ).resolves.toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

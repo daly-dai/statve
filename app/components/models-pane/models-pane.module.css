@@ -110,13 +110,6 @@
 .defaultSelect {
   flex: none;
   width: min(310px, 48%);
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--plate);
-  color: var(--ink);
-  font-size: 12px;
 }
 
 .sectionHead {
@@ -308,21 +301,26 @@
 
 .models {
   margin: 0 12px 10px 60px;
-  padding: 2px 0 0 8px;
-  border-left: 1px solid var(--line-soft);
+  padding: 4px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  background: var(--recorder);
 }
 
 .modelRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) 24px;
+  column-gap: 10px;
   align-items: baseline;
-  gap: 10px;
   min-width: 0;
-  padding: 4px 0;
+  padding: 6px 0;
+}
+
+.modelRow + .modelRow {
+  border-top: 1px solid var(--line-soft);
 }
 
 .modelName {
-  flex: none;
-  max-width: 55%;
   overflow: hidden;
   color: var(--ink);
   font-size: 12.5px;
@@ -342,20 +340,36 @@
   white-space: nowrap;
 }
 
-.confirm {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  background: var(--recorder);
-  color: var(--ink-mid);
-  font-size: 11.5px;
-  line-height: 1.55;
+.modelDelete {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--pen-error);
+  cursor: pointer;
 }
 
-.confirmCopy {
-  flex: 1;
-  min-width: 0;
+.modelDelete:hover:not(:disabled) {
+  background: rgba(163, 45, 31, 0.08);
+}
+
+.modelDelete:disabled {
+  color: var(--ink-faint);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lastHint {
+  margin: 2px 0 4px;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  line-height: 1.55;
 }
 
 .empty {

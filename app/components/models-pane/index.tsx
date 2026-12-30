@@ -5,6 +5,7 @@
 // ============================================================
 // 页面只列已配置；添加 / 编辑走单独的 AddModelDialog。
 // 每次进入重新 GET（视图不缓存）；写完重新读；数量与默认模型跟着更新。
+// 删除模型 / 供应商统一走 models-removal（先查谁在用，再确认；运行中只用 message）。
 // ============================================================
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -13,30 +14,40 @@ import {
   BracesIcon,
   ChevronRightIcon,
   SparklesIcon,
+  TrashIcon,
 } from "@/app/components/ui/icons";
+import { Select } from "@/app/components/ui/select";
 import { AddModelDialog } from "../models-add-dialog";
+import { defaultModelLabelOf, useModelRemoval } from "../models-removal";
 import {
+  deleteModel,
   deleteModelProvider,
   getModelsConfig,
   setDefaultModel,
 } from "@/app/services/models";
 import type {
   ConfiguredEntryDto,
+  ModelSnapshot,
   ModelsConfigDto,
 } from "@/app/services/models/types";
 import styles from "./models-pane.module.css";
 
-// eslint-disable-next-line complexity -- 配置页要统一处理加载/错误/空态、默认模型、折叠与删除确认；状态都在本组件内，拆成多层 props 反而更难读
+const LAST_MODEL_HINT = "只剩 1 个模型，不能单独删除；要清掉请删除整个供应商。";
+
+// eslint-disable-next-line complexity -- 配置页要统一处理加载/错误/空态、默认模型、折叠与删除；状态都在本组件内，拆成多层 props 反而更难读
 export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
   const [data, setData] = useState<ModelsConfigDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
+  /** 单模型默认展开；这里只记用户主动收起的（多模型仍用 expandedKeys 记展开） */
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
   const [rowMenuKey, setRowMenuKey] = useState<string | null>(null);
-  const [deleteKey, setDeleteKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<
-    { mode: "add" } | { mode: "edit"; entry: ConfiguredEntryDto } | null
+    | { mode: "add"; target?: ConfiguredEntryDto }
+    | { mode: "edit"; entry: ConfiguredEntryDto }
+    | null
   >(null);
 
   const load = useCallback(async () => {
@@ -56,11 +67,69 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
     void load();
   }, [load]);
 
+  // 供应商 ⋯ 菜单：点菜单 / 触发器以外的地方、按 Esc 都收起
+  useEffect(() => {
+    if (!rowMenuKey) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-model-menu]")) {
+        return;
+      }
+      setRowMenuKey(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setRowMenuKey(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [rowMenuKey]);
+
+  const {
+    request: requestRemoval,
+    dialog: removalDialog,
+    busy: removalBusy,
+  } = useModelRemoval({
+    defaultModelLabelOf: (ref) =>
+      defaultModelLabelOf(data?.configured ?? [], ref),
+    onConfirm: async (target) => {
+      if (target.kind === "model") {
+        await deleteModel({
+          provider: target.provider,
+          modelId: target.modelId,
+          confirmed: true,
+        });
+      } else {
+        await deleteModelProvider({
+          provider: target.provider,
+          confirmed: true,
+        });
+      }
+      setRowMenuKey(null);
+      await load();
+      onChanged?.();
+    },
+  });
+
   const totalModels = useMemo(
     () =>
       data?.configured.reduce((sum, entry) => sum + entry.models.length, 0) ??
       0,
     [data],
+  );
+  const defaultModelOptions = useMemo(
+    () =>
+      (data?.configured ?? []).map((entry) => ({
+        label: entry.name,
+        options: entry.models.map((model) => ({
+          label: `${entry.name} / ${model.name || model.id}`,
+          value: `${entry.key}::${model.id}`,
+        })),
+      })),
+    [data?.configured],
   );
 
   async function changeDefault(value: string): Promise<void> {
@@ -72,22 +141,6 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
     setError("");
     try {
       await setDefaultModel({ ref: { provider, model } });
-      await load();
-      onChanged?.();
-    } catch (err) {
-      setError(messageOf(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmDelete(entry: ConfiguredEntryDto): Promise<void> {
-    setBusy(true);
-    setError("");
-    try {
-      await deleteModelProvider({ provider: entry.provider });
-      setDeleteKey(null);
-      setRowMenuKey(null);
       await load();
       onChanged?.();
     } catch (err) {
@@ -114,7 +167,7 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
         <Button
           variant="primary"
           onClick={() => setDialog({ mode: "add" })}
-          disabled={busy}
+          disabled={busy || removalBusy}
         >
           ＋ 添加模型
         </Button>
@@ -133,12 +186,6 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
       ) : null}
 
       <div className={styles.scroll}>
-        {data?.legacy ? (
-          <div className={styles.note}>
-            现在还在用旧的环境变量配置（DeepSeek）。添加第一个模型后，会话默认改走这里的配置。
-          </div>
-        ) : null}
-
         <div className={styles.defaultBox}>
           <div className={styles.defaultCopy}>
             <div className={styles.defaultLabel}>默认模型</div>
@@ -146,33 +193,23 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
               没选过模型的会话用这一个；已经选过的会话不会跟着变。
             </div>
           </div>
-          <select
-            className={styles.defaultSelect}
-            aria-label="默认模型"
-            disabled={busy || !data || data.configured.length === 0}
-            value={
-              data?.defaultModel
-                ? `${data.defaultModel.provider}::${data.defaultModel.model}`
-                : ""
-            }
-            onChange={(event) => void changeDefault(event.target.value)}
-          >
-            {!data?.defaultModel ? (
-              <option value="">未设置默认模型</option>
-            ) : null}
-            {(data?.configured ?? []).map((entry) => (
-              <optgroup key={entry.key} label={entry.name}>
-                {entry.models.map((model) => (
-                  <option
-                    key={`${entry.key}::${model.id}`}
-                    value={`${entry.key}::${model.id}`}
-                  >
-                    {entry.name} / {model.name || model.id}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          <div className={styles.defaultSelect}>
+            <Select
+              size="small"
+              aria-label="默认模型"
+              placeholder="未设置默认模型"
+              disabled={busy || !data || data.configured.length === 0}
+              value={
+                data?.defaultModel
+                  ? `${data.defaultModel.provider}::${data.defaultModel.model}`
+                  : null
+              }
+              options={defaultModelOptions}
+              onChange={(value) => {
+                if (typeof value === "string") void changeDefault(value);
+              }}
+            />
+          </div>
         </div>
 
         <div className={styles.sectionHead}>
@@ -184,8 +221,8 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
               </span>
             </div>
             <div className={styles.sectionSub}>
-              这些模型会出现在输入框的模型选择器里。多模型的点厂商名展开；单模型直接列出。
-              点行末 ⋯ 编辑或删除。
+              这些模型会出现在输入框的模型选择器里。点厂商名展开或收起（单模型默认展开）。
+              点行末 ⋯ 编辑、新增或删除供应商；模型行可直接删。
             </div>
           </div>
         </div>
@@ -202,34 +239,61 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
             <ConfiguredRow
               key={entry.key}
               entry={entry}
-              expanded={expandedKeys.has(entry.key)}
+              expanded={
+                entry.models.length > 1
+                  ? expandedKeys.has(entry.key)
+                  : !collapsedKeys.has(entry.key)
+              }
               menuOpen={rowMenuKey === entry.key}
-              confirming={deleteKey === entry.key}
-              busy={busy}
-              onToggle={() =>
-                setExpandedKeys((previous) => {
+              busy={busy || removalBusy}
+              onToggle={() => {
+                if (entry.models.length > 1) {
+                  setExpandedKeys((previous) => {
+                    const next = new Set(previous);
+                    if (next.has(entry.key)) next.delete(entry.key);
+                    else next.add(entry.key);
+                    return next;
+                  });
+                  return;
+                }
+                setCollapsedKeys((previous) => {
                   const next = new Set(previous);
                   if (next.has(entry.key)) next.delete(entry.key);
                   else next.add(entry.key);
                   return next;
-                })
-              }
+                });
+              }}
               onMenu={() => {
                 setRowMenuKey((current) =>
                   current === entry.key ? null : entry.key,
                 );
-                setDeleteKey(null);
               }}
               onEdit={() => {
                 setRowMenuKey(null);
                 setDialog({ mode: "edit", entry });
               }}
+              onAdd={() => {
+                setRowMenuKey(null);
+                setDialog({ mode: "add", target: entry });
+              }}
               onAskDelete={() => {
                 setRowMenuKey(null);
-                setDeleteKey(entry.key);
+                void requestRemoval({
+                  kind: "provider",
+                  provider: entry.provider,
+                  providerName: entry.name,
+                });
               }}
-              onCancelDelete={() => setDeleteKey(null)}
-              onConfirmDelete={() => void confirmDelete(entry)}
+              onDeleteModel={(model) => {
+                setRowMenuKey(null);
+                void requestRemoval({
+                  kind: "model",
+                  provider: entry.provider,
+                  providerName: entry.name,
+                  modelId: model.id,
+                  modelName: model.name || model.id,
+                });
+              }}
             />
           ))}
         </div>
@@ -240,6 +304,7 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
           brands={data?.brands ?? []}
           configured={data?.configured ?? []}
           editing={dialog.mode === "edit" ? dialog.entry : null}
+          addingTo={dialog.mode === "add" ? (dialog.target ?? null) : null}
           onClose={() => setDialog(null)}
           onSaved={() => {
             setDialog(null);
@@ -248,6 +313,7 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
           }}
         />
       ) : null}
+      {removalDialog}
     </section>
   );
 }
@@ -256,30 +322,29 @@ function ConfiguredRow(props: {
   entry: ConfiguredEntryDto;
   expanded: boolean;
   menuOpen: boolean;
-  confirming: boolean;
   busy: boolean;
   onToggle: () => void;
   onMenu: () => void;
   onEdit: () => void;
+  onAdd: () => void;
   onAskDelete: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => void;
+  onDeleteModel: (model: ModelSnapshot) => void;
 }) {
   const {
     entry,
     expanded,
     menuOpen,
-    confirming,
     busy,
     onToggle,
     onMenu,
     onEdit,
+    onAdd,
     onAskDelete,
-    onCancelDelete,
-    onConfirmDelete,
+    onDeleteModel,
   } = props;
-  const collapsible = entry.models.length > 1;
+  const collapsible = entry.models.length > 0;
   const showModels = !collapsible || expanded;
+  const lastOne = entry.models.length <= 1;
   const Icon = entry.kind === "custom" ? BracesIcon : SparklesIcon;
   return (
     <div className={styles.item}>
@@ -334,6 +399,7 @@ function ConfiguredRow(props: {
         <button
           type="button"
           className={styles.more}
+          data-model-menu
           aria-label={`「${entry.name}」的更多操作`}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -342,9 +408,12 @@ function ConfiguredRow(props: {
           ⋯
         </button>
         {menuOpen ? (
-          <div className={styles.menu} role="menu">
+          <div className={styles.menu} role="menu" data-model-menu>
             <button type="button" role="menuitem" onClick={onEdit}>
               编辑
+            </button>
+            <button type="button" role="menuitem" onClick={onAdd}>
+              新增
             </button>
             <button
               type="button"
@@ -361,38 +430,31 @@ function ConfiguredRow(props: {
         <div className={styles.models}>
           {entry.models.map((model) => (
             <div key={model.id} className={styles.modelRow}>
-              <span className={styles.modelName}>{model.name || model.id}</span>
-              <span className={styles.modelMeta}>
+              <span className={styles.modelName} title={model.name || model.id}>
+                {model.name || model.id}
+              </span>
+              <span
+                className={styles.modelMeta}
+                title={`${model.id} · ${formatContext(model.contextWindow)} · 最大输出 ${formatContext(model.maxTokens)}`}
+              >
                 {model.id} · {formatContext(model.contextWindow)} · 最大输出{" "}
                 {formatContext(model.maxTokens)}
               </span>
+              <button
+                type="button"
+                className={styles.modelDelete}
+                aria-label={`删除模型「${model.name || model.id}」`}
+                title={lastOne ? LAST_MODEL_HINT : "删除模型"}
+                disabled={lastOne || busy}
+                onClick={() => onDeleteModel(model)}
+              >
+                <TrashIcon size={14} />
+              </button>
             </div>
           ))}
-        </div>
-      ) : null}
-      {confirming ? (
-        <div className={styles.confirm}>
-          <span className={styles.confirmCopy}>
-            删除「{entry.name}
-            」？会清除它已保存的密钥，使用这些模型的会话会提示不可用，需要重新选择。
-          </span>
-          <Button
-            variant="default"
-            size="small"
-            onClick={onCancelDelete}
-            disabled={busy}
-          >
-            取消
-          </Button>
-          <Button
-            variant="default"
-            size="small"
-            danger
-            onClick={onConfirmDelete}
-            disabled={busy}
-          >
-            删除
-          </Button>
+          {lastOne ? (
+            <p className={styles.lastHint}>{LAST_MODEL_HINT}</p>
+          ) : null}
         </div>
       ) : null}
     </div>

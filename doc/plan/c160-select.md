@@ -213,3 +213,10 @@
 - 当前分支：`feat/c157-c158-model-config-keys-delete`（沿用用户 2026-12-30 的「就在这个分支上」指示）。
 - 提交：与 C159 同一次 `feat(ui)` commit 提交（只含本项文件：`ui/select`、本详案、`PLAN.md` 的 C160 行）；**未 push**。
 - C160 终态：**组件封装完成**；替换两处原生下拉、替换 `provider-select`、任何业务接入留给后续会话。
+
+### 7.6 后续接入（2026-12-30，C158 会话）
+
+- 已替换 `app/components/models-pane/index.tsx` 的「默认模型」原生 `<select>`：`Select` + `size="small"` + 按供应商分组的 `options`，placeholder 为「未设置默认模型」。
+- 已替换 `app/components/models-add-dialog/builtin-fields.tsx` 的「入口」原生 `<select>`（`id="model-entry"` 继续配合 `<label htmlFor>`）。
+- `provider-select.tsx`（品牌图标 / 提示的供应商自定义下拉）经 Owner 确认**暂不替换**。
+- 两处接入后全量闸门（第二轮）：`tsc --noEmit` exit 0、全量 ESLint exit 0、全量单测 **145 文件：144 passed / 1 skipped；2039 条：2037 passed / 2 skipped**、`check-icons` / `check-motion` / `check-plan` 通过。

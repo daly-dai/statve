@@ -2,7 +2,7 @@
 // lib/models/auth —— model-auth.json 的凭据存储（C25）
 // ============================================================
 // 实现 pi-ai 的 CredentialStore：一份文件、一个 provider 一条凭证。
-// 秘密只在服务端；读 API 只返回 hasKey / 来源，绝不读回给前端。
+// 秘密只在服务端；读 API 只返回 hasKey / 掩码，绝不读回完整 key 给前端。
 // ============================================================
 
 import { existsSync, readFileSync } from "node:fs";
@@ -23,6 +23,14 @@ const fileLocks = new Map<string, Promise<unknown>>();
 
 export class FileCredentialStore implements CredentialStore {
   constructor(private readonly path: string = authFilePath()) {}
+
+  /** 只读「本文件里存过的」key：不读环境变量，也不经过 pi-ai 的认证解析。 */
+  async storedApiKey(providerId: string): Promise<string | undefined> {
+    const credential = this.readAll()[providerId];
+    if (credential?.type !== "api_key") return undefined;
+    const key = credential.key;
+    return typeof key === "string" && key.length > 0 ? key : undefined;
+  }
 
   async read(
     providerId: string,
@@ -69,8 +77,7 @@ export class FileCredentialStore implements CredentialStore {
 
   /** 给配置 API 用的只读事实：有没有存过 key（不暴露值）。 */
   async hasStoredKey(providerId: string): Promise<boolean> {
-    const credential = this.readAll()[providerId];
-    return credential?.type === "api_key" && Boolean(credential.key);
+    return Boolean(await this.storedApiKey(providerId));
   }
 
   async setApiKey(
@@ -146,4 +153,14 @@ export function credentialStoreFor(
   home = config.paths.home,
 ): FileCredentialStore {
   return new FileCredentialStore(authFilePath(home));
+}
+
+/**
+ * 给界面回显用的掩码：只露末 4 位，长度不足 8 位就全遮。
+ * 完整 key 永远留在服务端；这里的返回值会被放进 API 响应，所以多一位都不给。
+ */
+export function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length < 8) return "••••••••";
+  return `••••••••${trimmed.slice(-4)}`;
 }

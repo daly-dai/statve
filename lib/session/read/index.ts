@@ -89,6 +89,35 @@ export async function readLatestApprovalState(
   return undefined;
 }
 
+/**
+ * 从文件尾倒着找**第一条带模型的条目**（新格式 settings / 旧格式 model）：
+ * 给「删模型时看看哪些会话在用它」用。只读尾部到命中即停，不读全文件、不缓存。
+ */
+export async function readLatestSessionModel(
+  logPath: string,
+): Promise<{ provider: string; model: string } | undefined> {
+  try {
+    const file = await stat(logPath);
+    for await (const raw of linesBackward(logPath, file.size)) {
+      let entry: SessionEntry;
+      try {
+        entry = JSON.parse(raw.text) as SessionEntry;
+      } catch {
+        continue;
+      }
+      if (entry.type === "settings") {
+        return { provider: entry.model.provider, model: entry.model.model };
+      }
+      if (entry.type === "model") {
+        return { provider: entry.provider, model: entry.model };
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 type CachedSummary = {
   version: string;
   summary: SessionFileSummary | null;

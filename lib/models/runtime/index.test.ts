@@ -165,3 +165,39 @@ describe("会话模型解析", () => {
     expect(upcoming?.code).toBe("context_too_large");
   });
 });
+
+describe("C157 不再回退环境变量", () => {
+  function withEnv(value: string): () => void {
+    const saved = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = value;
+    return () => {
+      if (saved === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = saved;
+    };
+  }
+
+  it("没有 models.json 且 env 有 key：会话/后台都不放行", async () => {
+    const restore = withEnv("sk-env-only-1234567890");
+    try {
+      const session = await resolveSessionModel({ store, home });
+      expect(session.ok).toBe(false);
+      const background = await resolveDefaultBackgroundModel({ home });
+      expect(background.ok).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it("有 models.json 但只有 env key：默认模型不可用", async () => {
+    const restore = withEnv("sk-env-only-1234567890");
+    try {
+      writeModelsConfig(config(), home);
+      const resolved = await resolveSessionModel({ store, home });
+      expect(resolved.ok).toBe(false);
+      if (resolved.ok) return;
+      expect(resolved.error).toMatch(/API key/);
+    } finally {
+      restore();
+    }
+  });
+});

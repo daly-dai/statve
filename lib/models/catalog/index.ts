@@ -28,7 +28,7 @@ import { xiaomiProvider } from "@earendil-works/pi-ai/providers/xiaomi";
 import { xiaomiTokenPlanCnProvider } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-cn";
 import { xiaomiTokenPlanAmsProvider } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-ams";
 import { xiaomiTokenPlanSgpProvider } from "@earendil-works/pi-ai/providers/xiaomi-token-plan-sgp";
-import type { CredentialStore } from "@earendil-works/pi-ai";
+import type { AuthContext, CredentialStore } from "@earendil-works/pi-ai";
 import { bailianProvider } from "./bailian";
 import { bailianCodingProvider } from "./bailian-coding";
 import type {
@@ -224,11 +224,23 @@ export function providerNameOfId(providerId: string): string {
   return BUILTIN_BY_ID.get(providerId)?.providerName ?? providerId;
 }
 
+/**
+ * 只认注入的凭据存储：pi-ai 默认会去读 process.env 和环境里的认证文件，
+ * 我们要求模型密钥只能来自「配置 → 模型」保存的那一份。
+ */
+const STORED_ONLY_AUTH_CONTEXT: AuthContext = {
+  env: async () => undefined,
+  fileExists: async () => false,
+};
+
 /** 注册本批所有内置 provider 的 Models 集合（带凭据存储）。 */
 export function createBuiltinModels(
   credentials?: CredentialStore,
 ): MutableModels {
-  const models = createModels(credentials ? { credentials } : {});
+  const models = createModels({
+    ...(credentials ? { credentials } : {}),
+    authContext: STORED_ONLY_AUTH_CONTEXT,
+  });
   for (const entry of BUILTIN_PROVIDERS) models.setProvider(entry.factory());
   return models;
 }

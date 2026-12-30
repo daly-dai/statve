@@ -22,6 +22,7 @@ export {
   clearSessionReadCache,
   hasAnyMessage,
   readLatestApprovalState,
+  readLatestSessionModel,
   readHistoryPage,
   readSessionReadouts,
   readSessionHeader,
