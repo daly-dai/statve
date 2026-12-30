@@ -16,7 +16,7 @@
 // （对齐 lib/tools/ 每工具一目录先例）。
 // ============================================================
 
-import { config, compactKeepRecent } from "@/lib/config";
+import { config, compactKeepRecentTokens } from "@/lib/config";
 import {
   summarizeEntries,
   type CompactionEntry,
@@ -79,7 +79,10 @@ export async function compactNow(
   signal: AbortSignal,
 ): Promise<CompactOutcome | null> {
   // maxTokens=0：任何非空上下文都超过阈值 → 无条件压（手动语义）
-  const prep = store.prepareCompaction(0, compactKeepRecent());
+  const prep = store.prepareCompaction({
+    maxApproxTokens: 0,
+    keepRecentTokens: compactKeepRecentTokens(),
+  });
   if (prep === undefined || prep.messagesToSummarize.length === 0) return null;
   const entry = await summarizeAndCommit({ store, model, prep, signal });
   return {

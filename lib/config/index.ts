@@ -73,8 +73,6 @@ export type ProviderConfig = {
   reserveTokens: number;
   /** 压缩后保留的最近 token 预算 */
   keepRecentTokens: number;
-  /** 压缩后保留的最近消息条数（教学版简单规则，二期按 token） */
-  keepRecentMessages: number;
 };
 
 const PROVIDERS: Record<string, ProviderConfig> = {
@@ -100,8 +98,6 @@ const PROVIDERS: Record<string, ProviderConfig> = {
     contextWindow: num("CONTEXT_WINDOW", 1_000_000),
     reserveTokens: num("RESERVE_TOKENS", 16_384),
     keepRecentTokens: 20_000,
-    // 保留最近 N 条消息（测试口子：KEEP_RECENT_MESSAGES 可覆盖）
-    keepRecentMessages: num("KEEP_RECENT_MESSAGES", 8),
   },
   // 占位：将来加 Anthropic / OpenAI / 本地 ollama……
   // anthropic: { label: "anthropic", baseUrl: "...", model: "...", contextWindow: 200_000, ... },
@@ -260,9 +256,9 @@ export function shouldCompact(
   return currentTokens > provider.contextWindow - provider.reserveTokens;
 }
 
-/** 压缩时保留多少条最近消息（教学版简单规则；二期改按 token 预算） */
-export function compactKeepRecent(
+/** 压缩时保留最近多少 token 的对话原文（对齐 pi 的 keepRecentTokens） */
+export function compactKeepRecentTokens(
   provider: ProviderConfig = config.provider,
 ): number {
-  return provider.keepRecentMessages;
+  return provider.keepRecentTokens;
 }

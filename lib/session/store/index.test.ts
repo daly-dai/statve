@@ -1,12 +1,11 @@
 // ============================================================
 // sessionStore.test.ts —— JsonlSessionStore 的压缩切点（回归测试）
 // ============================================================
-// 背景（2026-08-25 修）：compactIfNeeded 原来按"从尾部取 keepRecentMessages 条"
-// 直接切片，若切点恰好落在 toolResult 上，它配对的 assistant toolCall 会被压进
-// 摘要——重建上下文时出现"孤儿 tool"（role:"tool" 前面没有带 tool_calls 的
-// assistant），真实模型 API（DeepSeek）会 400。
-// 修法：切点落在 toolResult 上时往前多保留一条（while 循环），保证保留区第一条
-// 不是 toolResult。本测试钉死这个行为。
+// 背景（2026-08-25 修）：按条数从尾部切片时，若切点恰好落在 toolResult 上，
+// 它配对的 assistant toolCall 会被压进摘要——重建上下文时出现"孤儿 tool"
+// （role:"tool" 前面没有带 tool_calls 的 assistant），真实模型 API 会 400。
+// 修法（C162，2026-12-30 改为按 token 预算）：候选切点只取非 toolResult 消息，
+// 保留区第一条永远不会是 toolResult。本测试钉死这个行为。
 // ============================================================
 
 import { describe, expect, it } from "vitest";
@@ -24,9 +23,12 @@ type MessageEntry = Extract<SessionEntry, { type: "message" }>;
 async function compact(
   store: JsonlSessionStore,
   maxTokens: number,
-  keepRecent: number,
+  keepRecentTokens: number,
 ) {
-  const prep = store.prepareCompaction(maxTokens, keepRecent);
+  const prep = store.prepareCompaction({
+    maxApproxTokens: maxTokens,
+    keepRecentTokens,
+  });
   if (!prep) return undefined;
   return store.commitCompaction(
     prep,
@@ -85,33 +87,22 @@ describe("prepareCompaction —— 压缩切点（B18：describe 改名，方法
   it("切点落在 toolResult 上时，firstKeptEntryId 往前挪到配对的 assistant", async () => {
     const { store, cleanup } = makeStore();
 
-    // 构造一个"切点正好卡在 toolResult 上"的序列：
-    // 大量旧 user 消息撑满窗口 → 最后一条 user 后接 assistant(toolCall)+toolResult。
-    // keepRecentMessages=2 时，"尾部 2 条"恰好是 assistant+toolResult 的配对，
-    // 若直接 slice(-2) 保留区第一条是 assistant（没问题）；要让切点落在 toolResult 上，
-    // 需要"尾部 2 条"第一条是 toolResult——即序列末尾是 assistant,toolResult,user...
-    // 更直接：塞满旧消息使保留区只有 1 条可留时，切点必然前移。
-    //
-    // 构造：
-    //   [user, assistant(toolCall t1), toolResult(t1), user, ...]
-    // 大量 user 填充后，keepRecentMessages=3 时尾部 3 条 = [user, assistant, toolResult]，
-    // 切点（第一条）是 user，安全；改用 keepRecentMessages=2 → 尾部 2 条 = [assistant, toolResult]，
-    // 第一条 assistant，也安全。真正危险的形态是尾部 2 条 = [toolResult, ...]，即
-    // toolResult 成为保留区第一条。我们用超长 user 文本把 token 撑过阈值，
-    // 且让 keepRecentMessages 极小（1），此时尾部 1 条若恰是 toolResult，修复前会直接
-    // 把 toolResult 当 firstKeptEntryId。
+    // 构造「保留预算很小、累加正好跨在末尾 toolResult 上」的序列：
+    //   [user, assistant(toolCall t1), toolResult(t1), user, assistant(toolCall t2), toolResult(t2)]
+    // 保留预算 2 token：从尾累加 toolResult(t2) 就跨线。
+    // 候选切点不能是 toolResult，且它之后没有候选 → 回退到最后一个候选 =
+    // assistant(t2)：配对的两条一起保留，不会出现孤儿 tool。
     await store.appendMessage(createUserMessage("第一条"));
     await store.appendMessage(assistantWithToolCall("t1"));
     await store.appendMessage(toolResultMessage("t1", "结果一"));
 
-    // 再追加一条 user + 一条超长 user，让 keepRecentMessages=1 时尾部 1 条是 user（安全）；
-    // 然后追加 assistant+toolResult 使尾部 1 条是 toolResult → 修复必须前移。
     await store.appendMessage(createUserMessage("第二条"));
     await store.appendMessage(assistantWithToolCall("t2"));
     await store.appendMessage(toolResultMessage("t2", "结果二"));
 
-    // 触发压缩：maxApproxTokens 设极小，keepRecentMessages=1（最极端切点）
-    const entry = await compact(store, 1, 1);
+    // 触发压缩：maxApproxTokens 设极小；keepRecentTokens=2 让累加正好跨在末尾的
+    // toolResult 上 → 候选切点取不到它，只能回退到前面的 assistant（配对保留）
+    const entry = await compact(store, 1, 2);
     expect(entry).toBeDefined();
     // B18：expect 失败即测试失败，这里用非空断言收窄类型——原 `if (!entry) return`
     // 会让后续类型检查意外时静默通过，fail-loud 更诚实
@@ -159,8 +150,8 @@ describe("prepareCompaction —— 压缩切点（B18：describe 改名，方法
     expect(entry).toBeDefined();
     const prep = entry!;
 
-    // keepRecentMessages=2 时尾部 2 条 = [user"二", user"三"]，第一条是 user（安全），
-    // 修复不应改变这个切点——firstKeptEntryId 应指向 user"二"（第 4 条）
+    // 保留预算 2 token 时，从尾累加 user"三"(1) + user"二"(1) 正好到线；
+    // 切点取到线的消息（user"二"，第 4 条），第一条是 user（安全）
     const keptEntry = store
       .getEntries()
       .find(
@@ -173,7 +164,7 @@ describe("prepareCompaction —— 压缩切点（B18：describe 改名，方法
     cleanup();
   });
 
-  it("切点落在 [toolResult, user] 时前移一条到 assistant（配对保留）", async () => {
+  it("累加跨线落在 toolResult 上时，切点取它之后的 user，不从 toolResult 开始", async () => {
     const { store, cleanup } = makeStore();
 
     await store.appendMessage(createUserMessage("一"));
@@ -185,8 +176,8 @@ describe("prepareCompaction —— 压缩切点（B18：describe 改名，方法
     expect(entry).toBeDefined();
     const prep = entry!;
 
-    // keepRecentMessages=2 时尾部 2 条 = [toolResult(t1), user"二"]，
-    // 修复前 firstKeptEntryId 指向 toolResult（坏）；修复后往前挪一条 → assistant(t1)
+    // 保留预算 2 token：user"二"(1) + toolResult(t1)(2) 累加跨线于 toolResult，
+    // 候选切点取「下标 >= 它」的第一个 → user"二"；toolResult 与配对的 assistant 一起进摘要
     const keptEntry = store
       .getEntries()
       .find(
@@ -194,7 +185,7 @@ describe("prepareCompaction —— 压缩切点（B18：describe 改名，方法
           e.id === prep.firstKeptEntryId && e.type === "message",
       );
     expect(keptEntry).toBeDefined();
-    expect(keptEntry!.message.role).toBe("assistant");
+    expect(keptEntry!.message.role).toBe("user");
 
     cleanup();
   });
@@ -241,7 +232,10 @@ describe("prepareCompaction —— B2 ③ LLM 摘要准备（2026-08-25）", () 
     await store.appendMessage(createUserMessage("二"));
     await store.appendMessage(createUserMessage("三"));
 
-    const firstPrep = store.prepareCompaction(1, 2);
+    const firstPrep = store.prepareCompaction({
+      maxApproxTokens: 1,
+      keepRecentTokens: 2,
+    });
     expect(firstPrep).toBeDefined();
     const first = firstPrep!;
     // 第一次压缩：没有旧摘要
@@ -253,7 +247,10 @@ describe("prepareCompaction —— B2 ③ LLM 摘要准备（2026-08-25）", () 
     await store.appendMessage(createUserMessage("五"));
     await store.appendMessage(createUserMessage("六"));
 
-    const secondPrep = store.prepareCompaction(1, 2);
+    const secondPrep = store.prepareCompaction({
+      maxApproxTokens: 1,
+      keepRecentTokens: 2,
+    });
     expect(secondPrep).toBeDefined();
     const second = secondPrep!;
 
@@ -277,7 +274,10 @@ describe("prepareCompaction —— B2 ③ LLM 摘要准备（2026-08-25）", () 
     await store.appendMessage(createUserMessage("二"));
     await store.appendMessage(createUserMessage("三"));
 
-    const prep = store.prepareCompaction(1, 2);
+    const prep = store.prepareCompaction({
+      maxApproxTokens: 1,
+      keepRecentTokens: 2,
+    });
     expect(prep).toBeDefined();
     const p = prep!;
 
@@ -294,10 +294,70 @@ describe("prepareCompaction —— B2 ③ LLM 摘要准备（2026-08-25）", () 
     await store.appendMessage(createUserMessage("一"));
     await store.appendMessage(createUserMessage("二"));
 
-    // 消息太少（<= keepRecentMessages）不压
-    expect(store.prepareCompaction(1, 5)).toBeUndefined();
+    // 总量（2 token）都在保留预算 5 内 → 没有可压的
+    expect(
+      store.prepareCompaction({ maxApproxTokens: 1, keepRecentTokens: 5 }),
+    ).toBeUndefined();
     // token 没超阈值不压
-    expect(store.prepareCompaction(10_000, 1)).toBeUndefined();
+    expect(
+      store.prepareCompaction({ maxApproxTokens: 10_000, keepRecentTokens: 1 }),
+    ).toBeUndefined();
+
+    cleanup();
+  });
+
+  it("消息很少（5 条）但有一条超大 toolResult：仍按 token 压掉它（2026-12-30 事故回归）", async () => {
+    const { store, cleanup } = makeStore();
+
+    await store.appendMessage(createUserMessage("简单介绍一下这个项目"));
+    // 真实事故里第一轮一次调了两把工具：list_files(t1) + read_file(t2)
+    await store.appendMessage(
+      createAssistantMessage(
+        [
+          {
+            type: "toolCall",
+            id: "t1",
+            name: "list_files",
+            arguments: { path: "." },
+          },
+          {
+            type: "toolCall",
+            id: "t2",
+            name: "read_file",
+            arguments: { path: "package.json" },
+          },
+        ],
+        "toolUse",
+      ),
+    );
+    // 旧实现：5 条消息 <= keepRecentMessages(8) → 直接返回 undefined。
+    // 现在：tokensBefore > 阈值就按 token 预算找切点，超大 toolResult 进待压区。
+    await store.appendMessage(toolResultMessage("t1", "x".repeat(200_000)));
+    await store.appendMessage(toolResultMessage("t2", "{}"));
+    await store.appendMessage(createAssistantMessage([], "error"));
+
+    const prep = store.prepareCompaction({
+      maxApproxTokens: 1,
+      keepRecentTokens: 20_000,
+    });
+    expect(prep).toBeDefined();
+    const p = prep!;
+    expect(
+      p.messagesToSummarize.some(
+        (message) =>
+          message.role === "toolResult" && message.toolCallId === "t1",
+      ),
+    ).toBe(true);
+    expect(p.tokensToSummarize).toBeGreaterThan(20_000);
+
+    const kept = store
+      .getEntries()
+      .find(
+        (entry): entry is MessageEntry =>
+          entry.id === p.firstKeptEntryId && entry.type === "message",
+      );
+    expect(kept).toBeDefined();
+    expect(kept!.message.role).not.toBe("toolResult");
 
     cleanup();
   });

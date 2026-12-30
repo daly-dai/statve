@@ -36,10 +36,15 @@ function makeDeps() {
   return { store, model, cleanup };
 }
 
-/** 灌入 10 条用户消息（> compactKeepRecent 默认 8，必出切点） */
+/**
+ * 灌入 10 条用户消息，每条恰好 5000 字符（≈2500 token，估算尺 = 2 字符 / token）。
+ * 总量 25,000 token > 保留预算 20,000 → 必出切点；后 8 条正好 20,000 token 被保留。
+ */
 async function seedMessages(store: JsonlSessionStore) {
   for (let i = 1; i <= 10; i += 1) {
-    await store.appendMessage(createUserMessage(`消息 ${i}`));
+    const prefix = `消息 ${i}：`;
+    const text = `${prefix}${"内".repeat(5000 - prefix.length)}`;
+    await store.appendMessage(createUserMessage(text));
   }
 }
 
@@ -75,7 +80,7 @@ describe("compactNow —— 手动压缩共享逻辑（DSH compactNow 对齐）"
     try {
       await seedMessages(deps.store);
       await compactNow(deps.store, deps.model, new AbortController().signal);
-      // 第二次：待压区为空（保留区 8 条都还是上次保留的）
+      // 第二次：待压区为空（8 条保留消息正好 20,000 token，切点不会再往前）
       const second = await compactNow(
         deps.store,
         deps.model,
@@ -128,7 +133,7 @@ describe("/compact 命令（createCompactCommand + 注册表集成）", () => {
       );
       expect(result).toEqual({
         kind: "success",
-        text: "已压缩 2 条消息（本次压掉约 4 tokens）。",
+        text: "已压缩 2 条消息（本次压掉约 5000 tokens）。",
       });
     } finally {
       deps.cleanup();
