@@ -27,6 +27,12 @@ import {
   type CodemodeCatalog,
 } from "./catalog";
 import { CODEMODE_WORKER_SOURCE } from "./worker-source";
+import {
+  buildOutputNotice,
+  fitPreviewWithNotice,
+  type ToolOutputDraft,
+  type ToolOutputHandle,
+} from "../tool-output";
 
 export * from "./catalog";
 
@@ -73,6 +79,11 @@ export type CodemodeRunInput = {
   timeoutMs?: number;
   signal?: AbortSignal;
   callTool?: CodemodeCallTool;
+  /**
+   * C44：完整输出的草稿（由顶层工具调用打开）。给了它，worker 会把完整文本
+   * 边产生边送回来；超过 20k 预览上限时提交成输出件。没给 = 现有 20k 行为。
+   */
+  outputDraft?: ToolOutputDraft;
 };
 
 export type CodemodeRunResult = {
@@ -82,18 +93,26 @@ export type CodemodeRunResult = {
   isError: boolean;
   durationMs: number;
   toolCalls: number;
+  /** C44：完整输出已保存时的输出件信息；未超限 / 无仓库 / 保存失败时缺省 */
+  toolOutput?: {
+    id: string;
+    totalChars: number;
+    sourceTruncated: boolean;
+  };
 };
 
 type RunOutcome = CodemodeRunResult;
 
 type WorkerResultMessage = { type: "result"; ok?: unknown; text?: unknown };
+type WorkerOutputMessage = { type: "output"; text?: unknown };
 type WorkerRpcMessage = {
   type: "rpc";
   id?: unknown;
   method?: unknown;
   args?: unknown;
 };
-type WorkerMessage = WorkerResultMessage | WorkerRpcMessage;
+type WorkerMessage =
+  WorkerResultMessage | WorkerRpcMessage | WorkerOutputMessage;
 
 let activeScripts = 0;
 let wasmModulePromise: Promise<WebAssembly.Module> | undefined;
@@ -197,10 +216,19 @@ export async function runCodemodeScript(
   return new Promise<CodemodeRunResult>((resolve) => {
     let worker: Worker | undefined;
     let settled = false;
+    let finalizingResult = false;
     let toolCalls = 0;
 
-    const finish = (ok: boolean, text: string): void => {
-      if (settled) return;
+    const finish = (
+      ok: boolean,
+      text: string,
+      toolOutput?: {
+        id: string;
+        totalChars: number;
+        sourceTruncated: boolean;
+      },
+    ): void => {
+      if (settled || finalizingResult) return;
       settled = true;
       input.signal?.removeEventListener("abort", onOuterAbort);
       if (!nestedAbort.signal.aborted) {
@@ -218,8 +246,53 @@ export async function runCodemodeScript(
         isError: !ok,
         durationMs: elapsedSince(startedAt),
         toolCalls,
+        ...(toolOutput ? { toolOutput } : {}),
       });
     };
+
+    async function finalizeResult(ok: boolean, text: string): Promise<void> {
+      if (settled) return;
+      const draft = input.outputDraft;
+      if (!draft) {
+        finish(ok, text);
+        return;
+      }
+      finalizingResult = true;
+      let finalText = text;
+      let handle: ToolOutputHandle | undefined;
+      try {
+        if (!ok) {
+          await draft.discard().catch(() => undefined);
+        } else if (draft.totalChars > CODEMODE_MAX_OUTPUT_CHARS) {
+          const totalChars = draft.totalChars;
+          try {
+            handle = await draft.commit();
+          } catch {
+            handle = undefined;
+          }
+          finalText = buildCodemodePreview({
+            text,
+            totalChars,
+            ...(handle ? { handle } : {}),
+          });
+        } else {
+          await draft.discard().catch(() => undefined);
+        }
+      } finally {
+        finalizingResult = false;
+        finish(
+          ok,
+          finalText,
+          handle
+            ? {
+                id: handle.id,
+                totalChars: handle.totalChars,
+                sourceTruncated: handle.sourceTruncated,
+              }
+            : undefined,
+        );
+      }
+    }
 
     function onOuterAbort(): void {
       finish(false, "脚本已取消（run 级取消）。");
@@ -243,6 +316,7 @@ export async function runCodemodeScript(
           timeoutMs,
           memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES,
           maxOutputChars: CODEMODE_MAX_OUTPUT_CHARS,
+          captureOutput: input.outputDraft !== undefined,
           toolNames: input.catalog.entries.map((entry) => entry.name),
         },
       });
@@ -253,9 +327,15 @@ export async function runCodemodeScript(
 
     worker.on("message", (message: WorkerMessage) => {
       if (settled || message === null || typeof message !== "object") return;
+      if (message.type === "output") {
+        if (input.outputDraft && typeof message.text === "string") {
+          input.outputDraft.append(message.text);
+        }
+        return;
+      }
       if (message.type === "result") {
         const text = typeof message.text === "string" ? message.text : "";
-        finish(message.ok === true, text);
+        void finalizeResult(message.ok === true, text);
         return;
       }
       if (message.type === "rpc") {
@@ -347,6 +427,32 @@ export async function runCodemodeScript(
         return { text: messageOf(error), isError: true };
       }
     }
+  });
+}
+
+/**
+ * 完整输出超过 codemode 自己的 20k 预览上限时：模型看到开头 + 输出件提示，
+ * 完整文本在输出件里（20k 上限是 codemode 的「模型预览」预算，不是采集上限）。
+ */
+function buildCodemodePreview(input: {
+  text: string;
+  totalChars: number;
+  handle?: ToolOutputHandle;
+}): string {
+  return fitPreviewWithNotice({
+    previewBody: input.text,
+    suffix: "",
+    side: "head",
+    maxChars: CODEMODE_MAX_OUTPUT_CHARS,
+    buildNotice: (shownChars) =>
+      buildOutputNotice({
+        ...(input.handle ? { id: input.handle.id } : {}),
+        totalChars: input.totalChars,
+        shownChars,
+        shownLabel: "开头",
+        sourceTruncated: false,
+        saveFailed: input.handle === undefined,
+      }),
   });
 }
 

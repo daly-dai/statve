@@ -13,6 +13,7 @@
 import type { ToolResult } from "../../types";
 import { text } from "../../message";
 import type {
+  NestedToolCall,
   NestedToolCallResult,
   RegisteredTool,
   ToolExecutorOptions,
@@ -23,7 +24,10 @@ import {
   runCodemodeScript,
   type CodemodeCatalog,
   type CodemodeCallTool,
+  type CodemodeRunInput,
+  type CodemodeRunResult,
 } from "../../codemode";
+import type { ToolOutputDraft, ToolOutputStore } from "../../tool-output";
 
 /** 模型看到的工具名 / 描述（固定，不随 server 或工具清单变化） */
 export const CODEMODE_TOOL_NAME = "codemode";
@@ -72,37 +76,99 @@ export function createCodemodeTool(options: {
         throw new Error("codemode: code 必须是字符串（async 函数的函数体）");
       }
 
-      const nested = executorOptions?.nestedToolCall;
-      const callTool: CodemodeCallTool | undefined = nested
-        ? async ({ name, args: toolArgs, signal }) => {
-            const outcome = await nested({ name, args: toolArgs, signal });
-            return toScriptToolResult(outcome);
-          }
-        : undefined;
+      const callTool = buildScriptCallTool(executorOptions?.nestedToolCall);
+      const activeDraft = await openCodemodeDraft(
+        executorOptions?.toolOutput,
+        executorOptions,
+      );
 
-      const result = await runCodemodeScript({
-        code: args.code,
-        catalog: options.getCatalog(),
-        timeoutMs: args.timeoutMs as number | undefined,
-        ...(executorOptions?.signal ? { signal: executorOptions.signal } : {}),
-        ...(callTool ? { callTool } : {}),
-      });
+      let result: CodemodeRunResult;
+      try {
+        result = await runCodemodeScript(
+          buildCodemodeRunInput({
+            code: args.code,
+            catalog: options.getCatalog(),
+            timeoutMs: args.timeoutMs,
+            ...(executorOptions ? { options: executorOptions } : {}),
+            ...(callTool ? { callTool } : {}),
+            ...(activeDraft ? { draft: activeDraft } : {}),
+          }),
+        );
+      } catch (error) {
+        await activeDraft?.discard();
+        throw error;
+      }
 
       if (!result.ok) {
+        await activeDraft?.discard();
         // 引擎对抛出来的 Error 统一包成 isError 的 toolResult（见 lib/agent）
         throw new Error(result.text);
       }
 
       return {
         content: [text(result.text)],
-        details: {
-          codemode: {
-            durationMs: Math.round(result.durationMs),
-            toolCalls: result.toolCalls,
-          },
-        },
+        details: buildCodemodeToolDetails(result),
       };
     },
+  };
+}
+
+function buildScriptCallTool(
+  nested: NestedToolCall | undefined,
+): CodemodeCallTool | undefined {
+  if (!nested) return undefined;
+  return async ({ name, args, signal }) => {
+    const outcome = await nested({ name, args, signal });
+    return toScriptToolResult(outcome);
+  };
+}
+
+async function openCodemodeDraft(
+  store: ToolOutputStore | undefined,
+  options: ToolExecutorOptions | undefined,
+): Promise<ToolOutputDraft | undefined> {
+  if (!store?.openDraft) return undefined;
+  try {
+    return await store.openDraft({
+      sourceTool: "codemode",
+      trust: "local",
+      sourceTruncated: false,
+      ...(options?.toolCallId !== undefined
+        ? { toolCallId: options.toolCallId }
+        : {}),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function buildCodemodeRunInput(input: {
+  code: string;
+  catalog: CodemodeCatalog;
+  timeoutMs: unknown;
+  options?: ToolExecutorOptions;
+  callTool?: CodemodeCallTool;
+  draft?: ToolOutputDraft;
+}): CodemodeRunInput {
+  return {
+    code: input.code,
+    catalog: input.catalog,
+    timeoutMs: input.timeoutMs as number | undefined,
+    ...(input.options?.signal ? { signal: input.options.signal } : {}),
+    ...(input.callTool ? { callTool: input.callTool } : {}),
+    ...(input.draft ? { outputDraft: input.draft } : {}),
+  };
+}
+
+function buildCodemodeToolDetails(
+  result: CodemodeRunResult,
+): Record<string, unknown> {
+  return {
+    codemode: {
+      durationMs: Math.round(result.durationMs),
+      toolCalls: result.toolCalls,
+    },
+    ...(result.toolOutput ? { toolOutput: result.toolOutput } : {}),
   };
 }
 

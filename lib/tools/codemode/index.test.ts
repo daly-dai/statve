@@ -3,9 +3,13 @@
 // ============================================================
 
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildCodemodeCatalog } from "../../codemode";
 import { text } from "../../message";
 import { createCodemodeTool, toScriptToolResult } from ".";
+import { createToolOutputStore } from "../../tool-output/store";
 
 const forecast = {
   name: "mcp__weather__forecast",
@@ -154,5 +158,34 @@ describe("createCodemodeTool —— 执行与结果映射", () => {
         isError: true,
       }),
     ).toEqual({ text: "失败", isError: true });
+  });
+
+  it("有输出仓库时：details 带输出件信息，模型正文仍 ≤20k", async () => {
+    const sessionDir = mkdtempSync(join(tmpdir(), "codemode-tool-output-"));
+    try {
+      const store = createToolOutputStore({ sessionDir });
+      const result = await tool().execute(
+        { code: "return 'x'.repeat(30000);" },
+        { toolOutput: store },
+      );
+      const body =
+        result.content[0]?.type === "text" ? result.content[0].text : "";
+      expect(body.length).toBeLessThanOrEqual(20_000);
+      expect(body).toContain("read_tool_output");
+      const details = result.details as {
+        codemode: { durationMs: number; toolCalls: number };
+        toolOutput?: { id: string; totalChars: number };
+      };
+      expect(details.codemode.toolCalls).toBe(0);
+      expect(details.toolOutput?.totalChars).toBe(30_000);
+      const page = await store.read({
+        id: details.toolOutput!.id,
+        offset: 1,
+        limit: 100_000,
+      });
+      expect(page.text).toBe("x".repeat(30_000));
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
   });
 });
