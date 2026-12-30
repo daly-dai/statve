@@ -23,7 +23,7 @@
 
 import type { CSSProperties } from "react";
 
-/** 所有图标的线宽。改这一处 = 11 个图标一起变（2026-12-14 拍板 1.75） */
+/** 所有图标的线宽。改这一处 = 全站描边图标一起变（2026-12-14 拍板 1.75） */
 const ICON_STROKE = 1.75;
 
 export type IconProps = {
@@ -34,7 +34,7 @@ export type IconProps = {
   style?: CSSProperties;
 };
 
-/** 11 个描边图标共用的外壳 —— 规格只在这里写一次 */
+/** 所有描边图标共用的外壳 —— 规格只在这里写一次 */
 function StrokeIcon({
   size = 24,
   className,
@@ -136,6 +136,47 @@ export function CheckIcon(props: IconProps) {
   return (
     <StrokeIcon {...props}>
       <path d="M20 6 9 17l-5-5" />
+    </StrokeIcon>
+  );
+}
+
+/** ui/message 的成功态：lucide `circle-check`，v1.75.0 路径原样抄自 `icons/circle-check.svg` */
+export function CircleCheckIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="m16 9-5.5 5.5L8 12" />
+    </StrokeIcon>
+  );
+}
+
+/** ui/message 的失败态：lucide `circle-x`，v1.75.0 路径原样抄自 `icons/circle-x.svg` */
+export function CircleXIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="m15 9-6 6" />
+      <path d="m9 9 6 6" />
+    </StrokeIcon>
+  );
+}
+
+/** ui/message 的普通信息态：lucide `info`，v1.75.0 路径原样抄自 `icons/info.svg` */
+export function InfoIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </StrokeIcon>
+  );
+}
+
+/** ui/message 的加载态：lucide `loader-circle`，v1.75.0 路径原样抄自 `icons/loader-circle.svg` */
+export function LoaderCircleIcon(props: IconProps) {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
     </StrokeIcon>
   );
 }

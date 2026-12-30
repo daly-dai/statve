@@ -1,0 +1,291 @@
+/* ============================================================
+   ui/select/index.module.css —— antd Select 形态的下拉选择框（C160）
+   ============================================================
+   触发框尺寸 / 颜色跟项目现有输入框（globals.css 的 token）：
+     34px 高 / 12.5px 字 / 6px 圆角 / --line 细边 / 墨色聚焦外框；small 档 30px / 12px / 4px。
+   浮层几何照 antd 5.22.4：8px 圆角、4px 内边距、最多 256px 高（高度由 JS 按视口算好传进来）、
+   白底 + 项目 --shadow-glass，外加 1px 细边（antd 只有阴影，这里为了白底上边界清楚）。
+   动效只用 CSS：全局 html[data-motion="off"] / prefers-reduced-motion 会一并关掉。
+   ============================================================ */
+
+.select {
+  position: relative;
+  display: block;
+  width: 100%;
+  font-family: var(--font-sans);
+}
+
+.control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  padding: 0 30px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+
+.select[data-size="small"] .control {
+  height: 30px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.control:hover {
+  border-color: var(--line-strong);
+}
+
+.select[data-open="true"] .control,
+.select:focus-within .control {
+  border-color: var(--ink);
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.select[data-disabled="true"] .control {
+  background: var(--recorder);
+  cursor: not-allowed;
+}
+
+.select[data-disabled="true"] .control:hover {
+  border-color: var(--line);
+}
+
+.select[data-disabled="true"] .control:focus-within,
+.select[data-disabled="true"][data-open="true"] .control {
+  border-color: var(--line);
+  outline: none;
+}
+
+.value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.value[data-placeholder="true"] {
+  color: var(--ink-faint);
+}
+
+.value[data-hidden="true"] {
+  visibility: hidden;
+}
+
+/* 搜索输入框叠在选中文字上面：没输入时是透明的、透出下面的 label；输入了就把 label 藏起来。
+   和 antd 的 SingleSelector 同一个思路（不是浮层里再放一个搜索框）。 */
+.search {
+  position: absolute;
+  inset: 0 30px 0 9px;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: inherit;
+  appearance: none;
+}
+
+.search::-webkit-search-cancel-button {
+  display: none;
+  appearance: none;
+}
+
+.select[data-disabled="true"] .search {
+  pointer-events: none;
+}
+
+.suffix {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-faint);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.arrow svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+.clear {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-faint);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.clear svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.clear:hover {
+  color: var(--ink-mid);
+}
+
+.clear:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* 有值且允许清除时：悬停 / 打开 / 聚焦显示 ✕，同时把箭头藏起来（和 antd 一样） */
+.select[data-clearable="true"]:hover .clear,
+.select[data-clearable="true"][data-open="true"] .clear,
+.select[data-clearable="true"]:focus-within .clear {
+  display: inline-flex;
+}
+
+.select[data-clearable="true"]:hover .arrow,
+.select[data-clearable="true"][data-open="true"] .arrow,
+.select[data-clearable="true"]:focus-within .arrow {
+  display: none;
+}
+
+.select[data-disabled="true"] .suffix {
+  opacity: 0.7;
+}
+
+.spin {
+  animation: selectSpin 1s linear infinite;
+}
+
+.dropdown {
+  position: fixed;
+  /* 压在弹框（40）、菜单 / 触发菜单（60）、模型选择器（80）之上；轻提示（100）之下 */
+  z-index: 90;
+  box-sizing: border-box;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--plate);
+  box-shadow: var(--shadow-glass);
+  outline: none;
+  animation: selectDropIn 120ms ease-out;
+}
+
+.dropdown[data-placement="top"] {
+  animation-name: selectDropInUp;
+}
+
+.groupLabel {
+  padding: 6px 9px 3px;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: default;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 4px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.option[data-active="true"] {
+  background: var(--feed-hover);
+}
+
+.option[data-selected="true"] {
+  background: var(--feed-active);
+  font-weight: 500;
+}
+
+.option[data-selected="true"][data-active="true"] {
+  background: var(--feed-active);
+}
+
+.option[data-disabled="true"] {
+  color: var(--ink-faint);
+  cursor: not-allowed;
+}
+
+.option[data-disabled="true"][data-selected="true"] {
+  background: var(--feed-hover);
+}
+
+.optionLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.empty {
+  padding: 12px 9px;
+  color: var(--ink-faint);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+@keyframes selectDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes selectDropInUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes selectSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
