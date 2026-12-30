@@ -35,7 +35,7 @@ export type ModelsConfigFile = {
   customProviders: Record<string, CustomProviderConfig>;
 };
 
-export type ModelKind = "builtin" | "custom" | "legacy" | "mock";
+export type ModelKind = "builtin" | "custom" | "mock";
 
 /**
  * 给会话/界面用的思考档位。除 off 外，值是 pi-ai 的原始档位；
@@ -92,6 +92,8 @@ export type ConfiguredEntryDto = {
   brandKey?: string;
   name: string;
   hasKey: boolean;
+  /** 已存 key 的掩码（只露末 4 位）；没存过没有这个字段，完整 key 不出服务端 */
+  keyHint?: string;
   available: boolean;
   unavailableReason?: string;
   models: ModelSnapshot[];
@@ -104,8 +106,6 @@ export type ModelsConfigDto = {
   configured: ConfiguredEntryDto[];
   defaultModel: ModelRef | null;
   mockMode: boolean;
-  /** 还没有 models.json（旧 env 路径在用） */
-  legacy: boolean;
 };
 
 export type ModelsPickerGroupDto = {

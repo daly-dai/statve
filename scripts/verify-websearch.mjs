@@ -12,7 +12,7 @@
 //   node scripts/verify-websearch.mjs            （默认模型 deepseek-v4-flash）
 //   $env:A5_MODEL="deepseek-chat"; node scripts/verify-websearch.mjs
 //
-// key 来源：`.env.local` 里未注释的 DEEPSEEK_API_KEY，或同名环境变量。
+// key 来源：「配置 → 模型」保存的 DeepSeek key（<数据根>/model-auth.json 的 deepseek 条目）。
 //
 // ⚠️ 刻意用**原生 fetch（undici）**而不是 `https.request` + 自定义 lookup：
 // 上次 A5 就是卡在自定义 lookup 上（Node v22 的 Happy Eyeballs 会以
@@ -21,16 +21,21 @@
 // ============================================================
 
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 function loadKey() {
-  if (process.env.DEEPSEEK_API_KEY) return process.env.DEEPSEEK_API_KEY;
+  const home = process.env.STATVE_HOME || join(homedir(), ".statve");
   try {
-    for (const line of readFileSync(".env.local", "utf8").split("\n")) {
-      const m = line.match(/^\s*DEEPSEEK_API_KEY\s*=\s*(.+?)\s*$/);
-      if (m) return m[1].replace(/^["']|["']$/g, "");
+    const parsed = JSON.parse(
+      readFileSync(join(home, "model-auth.json"), "utf8"),
+    );
+    const deepseek = parsed?.deepseek;
+    if (deepseek?.type === "api_key" && typeof deepseek.key === "string") {
+      return deepseek.key;
     }
   } catch {
-    // 没有 .env.local 就走环境变量分支
+    // 没有 model-auth.json / 解析失败 → 下面给同一句提示
   }
   return "";
 }
@@ -38,7 +43,7 @@ function loadKey() {
 const key = loadKey();
 if (!key) {
   console.error(
-    "❌ 找不到 DEEPSEEK_API_KEY：.env.local 里没有未注释的该变量，环境变量也没有。",
+    "❌ 找不到已保存的 DeepSeek key：请先在界面「配置 → 模型」添加 DeepSeek 并保存 API key。",
   );
   process.exit(2);
 }

@@ -2,8 +2,8 @@
 // lib/models/runtime —— 解析「这个会话现在该用哪个模型」（C25）
 // ============================================================
 // 优先级：MOCK → 会话 settings 快照（旧 model / reasoning 条目只读兼容）
-//          → models.json 默认模型 → 旧 env 路径。
-// models.json 存在但没默认 / 不可用时明确报错，不静默回退旧 env。
+//          → models.json 默认模型。
+// 没有 models.json / 没默认 / 不可用时明确报错，不静默回退任何环境变量。
 // ============================================================
 
 import type { Api, Model, MutableModels } from "@earendil-works/pi-ai";
@@ -15,7 +15,7 @@ import {
   registerCustomProviders,
   snapshotsOfBuiltin,
 } from "../catalog";
-import { readModelsConfig } from "../config";
+import { emptyModelsConfig, readModelsConfig } from "../config";
 import { PiAiModel } from "../pi-ai-model";
 import type {
   ModelInfo,
@@ -28,7 +28,6 @@ import { reasoningForRequest, reasoningStateOf } from "../reasoning";
 import { estimateTokens, type JsonlSessionStore } from "@/lib/session";
 import type { TeachingModel } from "@/lib/model";
 import { MockModel } from "@/lib/mockModel";
-import { selectModel } from "@/lib/selectModel";
 
 export type ResolvedSessionModel =
   | {
@@ -95,36 +94,13 @@ export async function resolveSessionModel(params: {
     };
   }
 
-  let data: ModelsConfigFile | null;
+  let stored: ModelsConfigFile | null;
   try {
-    data = readModelsConfig(home);
+    stored = readModelsConfig(home);
   } catch (error) {
     return { ok: false, error: (error as Error).message };
   }
-  if (data === null) {
-    try {
-      const selected = selectModel();
-      return {
-        ok: true,
-        model: selected.model,
-        info: {
-          provider: "legacy",
-          model: config.provider.model,
-          providerName: config.provider.label,
-          modelName: config.provider.model,
-          label: selected.label,
-          kind: "legacy",
-          contextWindow: config.provider.contextWindow,
-          maxTokens: 0,
-        },
-        ref: { provider: "legacy", model: config.provider.model },
-        shouldPin: false,
-        reasoning: { current: null, options: [] },
-      };
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-  }
+  const data = stored ?? emptyModelsConfig();
 
   // 模型与档位必须来自同一份快照：分两次读可能在两次调用间插进新的设置。
   const settings = store.getLatestSettings();
@@ -257,8 +233,8 @@ function resolvedRuntimeModel(params: {
 }
 
 /**
- * 无会话的后台任务（仓库更新摘要）用：MOCK → 默认模型 → 旧 env。
- * 新配置存在但没有默认/不可用 → 明确失败（调用方按既有语义降级）。
+ * 无会话的后台任务（仓库更新摘要）用：MOCK → 默认模型。
+ * 没有配置/没有默认/不可用 → 明确失败（调用方按既有语义降级）。
  */
 export async function resolveDefaultBackgroundModel(
   params: {
@@ -267,27 +243,13 @@ export async function resolveDefaultBackgroundModel(
 ): Promise<ResolvedSessionModel> {
   const home = params.home ?? config.paths.home;
   if (config.modelSecrets.mockMode) return resolveMockModel();
-  let data: ModelsConfigFile | null;
+  let stored: ModelsConfigFile | null;
   try {
-    data = readModelsConfig(home);
+    stored = readModelsConfig(home);
   } catch (error) {
     return { ok: false, error: (error as Error).message };
   }
-  if (data === null) {
-    try {
-      const selected = selectModel();
-      return {
-        ok: true,
-        model: selected.model,
-        info: legacyInfo(selected.label),
-        ref: { provider: "legacy", model: config.provider.model },
-        shouldPin: false,
-        reasoning: { current: null, options: [] },
-      };
-    } catch (error) {
-      return { ok: false, error: (error as Error).message };
-    }
-  }
+  const data = stored ?? emptyModelsConfig();
   if (!data.defaultModel) {
     return { ok: false, error: "还没有设置默认模型。" };
   }
@@ -318,19 +280,6 @@ function resolveMockModel(): ResolvedSessionModel {
     ref: { provider: "mock", model: "mock" },
     shouldPin: false,
     reasoning: { current: null, options: [] },
-  };
-}
-
-function legacyInfo(label: string): ModelInfo {
-  return {
-    provider: "legacy",
-    model: config.provider.model,
-    providerName: config.provider.label,
-    modelName: config.provider.model,
-    label,
-    kind: "legacy",
-    contextWindow: config.provider.contextWindow,
-    maxTokens: 0,
   };
 }
 

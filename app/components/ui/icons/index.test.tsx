@@ -19,6 +19,8 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
+  CircleXIcon,
   CopyIcon,
   DotIcon,
   FileIcon,
@@ -26,8 +28,10 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GlobeIcon,
+  InfoIcon,
   LightbulbIcon,
   ListChecksIcon,
+  LoaderCircleIcon,
   MessageCircleQuestionIcon,
   PencilIcon,
   PlusIcon,
@@ -37,6 +41,7 @@ import {
   SparklesIcon,
   StopIcon,
   TerminalIcon,
+  TrashIcon,
   type IconProps,
 } from ".";
 
@@ -52,6 +57,13 @@ const STROKE_ICONS: Array<[string, (props: IconProps) => React.ReactElement]> =
     ["FileIcon", FileIcon],
     ["CopyIcon", CopyIcon],
     ["CheckIcon", CheckIcon],
+    // ui/message 的四种描边状态图标（警告态复用 AlertTriangleIcon）
+    ["CircleCheckIcon", CircleCheckIcon],
+    ["CircleXIcon", CircleXIcon],
+    ["InfoIcon", InfoIcon],
+    ["LoaderCircleIcon", LoaderCircleIcon],
+    // C158：模型删除
+    ["TrashIcon", TrashIcon],
     ["PlusIcon", PlusIcon],
     ["ArrowUpIcon", ArrowUpIcon],
     // 过程行首的类别标记（2026-12-14 甲：图标替代汉字）

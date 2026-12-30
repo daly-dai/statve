@@ -61,7 +61,7 @@ vi.mock("@/lib/models/runtime", () => ({
       providerName: "Fake",
       modelName: "fake",
       label: "fake",
-      kind: "legacy",
+      kind: "builtin",
       contextWindow: 128000,
       maxTokens: 0,
     },

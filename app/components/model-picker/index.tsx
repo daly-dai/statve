@@ -408,9 +408,6 @@ function panelMessageOf(input: {
   if (current?.error) return current.error;
   if (loadErrorFromData) return loadErrorFromData;
   if (hasGroups) return "";
-  if (current?.kind === "legacy") {
-    return "现在用的是旧环境变量配置（DeepSeek）。在「配置 → 模型」添加模型后，这里才能切换。";
-  }
   if (current?.kind === "mock") {
     return "离线教学模式（MOCK_MODE）不显示外部模型；关闭后可用这里。";
   }

@@ -5,7 +5,14 @@ import type {
 } from "@/app/services/models/types";
 import styles from "./models-add-dialog.module.css";
 import { Button } from "@/app/components/ui/button";
-import { formatContext } from "./shared";
+import { TrashIcon } from "@/app/components/ui/icons";
+import { Select } from "@/app/components/ui/select";
+import {
+  builtinKeyPlaceholderOf,
+  formatContext,
+  LAST_MODEL_HINT,
+  ONE_AT_A_TIME_HINT,
+} from "./shared";
 
 export function BuiltinFields(props: {
   brand: BuiltinBrandDto;
@@ -22,6 +29,8 @@ export function BuiltinFields(props: {
   selectedIds: Set<string>;
   onVerify: () => void;
   onToggle: (id: string) => void;
+  removedIds: readonly string[];
+  onRemoveModel: (id: string) => void;
 }) {
   const {
     brand,
@@ -38,11 +47,16 @@ export function BuiltinFields(props: {
     selectedIds,
     onVerify,
     onToggle,
+    removedIds,
+    onRemoveModel,
   } = props;
   const hasSavedKey = editing ? editingEntry?.hasKey : existingEntry?.hasKey;
-  let keyPlaceholder = "输入 API key";
-  if (editing) keyPlaceholder = "已保存，输入新 key 可替换";
-  else if (hasSavedKey) keyPlaceholder = "已保存 key 可留空，直接点验证";
+  const keyHint = editing ? editingEntry?.keyHint : existingEntry?.keyHint;
+  const keyPlaceholder = builtinKeyPlaceholderOf({
+    editing,
+    hasSavedKey: Boolean(hasSavedKey),
+    keyHint,
+  });
   return (
     <>
       {brand.options.length > 1 ? (
@@ -50,19 +64,19 @@ export function BuiltinFields(props: {
           <label className={styles.label} htmlFor="model-entry">
             入口
           </label>
-          <select
+          <Select
             id="model-entry"
-            className={styles.input}
-            value={providerId}
+            placeholder="选择入口"
+            options={brand.options.map((option) => ({
+              label: option.label,
+              value: option.provider,
+            }))}
+            value={providerId || null}
             disabled={editing}
-            onChange={(event) => onProvider(event.target.value)}
-          >
-            {brand.options.map((option) => (
-              <option key={option.provider} value={option.provider}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => {
+              if (typeof value === "string") onProvider(value);
+            }}
+          />
         </>
       ) : null}
       <label className={styles.label} htmlFor="model-api-key">
@@ -91,16 +105,12 @@ export function BuiltinFields(props: {
       </div>
       {editing ? (
         <>
-          <div className={styles.hint}>
-            保存只更新 API key；要增删模型，用「＋ 添加模型」再选同一个厂商。
-          </div>
           {editingEntry ? (
-            <div className={styles.preview}>
-              <b>当前已选 {editingEntry.models.length} 个模型</b>
-              {editingEntry.models
-                .map((model) => model.name || model.id)
-                .join("、")}
-            </div>
+            <EditingModels
+              entry={editingEntry}
+              removedIds={removedIds}
+              onRemoveModel={onRemoveModel}
+            />
           ) : null}
         </>
       ) : (
@@ -182,6 +192,65 @@ export function BuiltinFields(props: {
       )}
     </>
   );
+}
+
+function EditingModels(props: {
+  entry: ConfiguredEntryDto;
+  removedIds: readonly string[];
+  onRemoveModel: (id: string) => void;
+}) {
+  const { entry, removedIds, onRemoveModel } = props;
+  const remaining = entry.models.filter(
+    (model) => !removedIds.includes(model.id),
+  );
+  const removalLocked = removedIds.length > 0;
+  const hint = removalHintOf(remaining.length, removalLocked);
+  return (
+    <>
+      <div className={styles.editModels}>
+        {remaining.map((model) => (
+          <div key={model.id} className={styles.editModelRow}>
+            <span className={styles.editModelCopy}>
+              <span className={styles.editModelName}>
+                {model.name || model.id}
+              </span>
+              <span className={styles.editModelMeta}>
+                {model.id} · {formatContext(model.contextWindow)} · 最大输出{" "}
+                {formatContext(model.maxTokens)}
+              </span>
+            </span>
+            <button
+              type="button"
+              className={styles.remove}
+              aria-label={`删除模型「${model.name || model.id}」`}
+              title={removalTitleOf(remaining.length, removalLocked)}
+              disabled={remaining.length <= 1 || removalLocked}
+              onClick={() => onRemoveModel(model.id)}
+            >
+              <TrashIcon size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+      {hint ? <p className={styles.removedHint}>{hint}</p> : null}
+    </>
+  );
+}
+
+function removalTitleOf(remainingCount: number, locked: boolean): string {
+  if (remainingCount <= 1) return LAST_MODEL_HINT;
+  if (locked) return ONE_AT_A_TIME_HINT;
+  return "删除模型";
+}
+
+function removalHintOf(remainingCount: number, locked: boolean): string | null {
+  if (locked) {
+    return remainingCount <= 1
+      ? "已删掉 1 个模型（点「保存」才生效）。只剩 1 个模型，不能再删了；要清掉请删除整个供应商。"
+      : "已删掉 1 个模型（点「保存」才生效）；其余模型保存后再删。";
+  }
+  if (remainingCount <= 1) return LAST_MODEL_HINT;
+  return null;
 }
 
 function verifyLabelOf(

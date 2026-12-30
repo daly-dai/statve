@@ -102,7 +102,7 @@ cp .env.local.example .env.local     # 默认 MOCK_MODE=true
 pnpm dev                              # → http://localhost:3000
 ```
 
-接真实模型：把 `.env.local` 改成 `MOCK_MODE=false` 并填 `DEEPSEEK_API_KEY`。
+接真实模型：把 `.env.local` 改成 `MOCK_MODE=false`，启动后在界面「配置 → 模型」里添加厂商并填写 API key（密钥保存在本机数据根的 `model-auth.json`，不写进 `.env.local`，也不再从环境变量读取）。
 
 ```bash
 pnpm test        # vitest 全量单测
@@ -114,7 +114,6 @@ pnpm build       # 生产构建
 | 变量 | 作用 |
 |---|---|
 | `MOCK_MODE` | `true` = 用 MockModel 离线跑（教学 / 演示） |
-| `DEEPSEEK_API_KEY` | 真实模型的 Key |
 | `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 覆盖默认端点与模型 |
 | `CONTEXT_WINDOW` / `RESERVE_TOKENS` … | 覆盖内核参数（配置唯一入口是 `lib/config/`） |
 

@@ -215,21 +215,53 @@
   background: var(--plate);
 }
 
-.preview {
-  margin-top: 10px;
-  padding: 9px 10px;
-  border-radius: 6px;
-  background: var(--recorder);
-  color: var(--ink-faint);
-  font-size: 11px;
-  line-height: 1.6;
+.editModels {
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--plate);
 }
 
-.preview b {
+.editModelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+}
+
+.editModelRow + .editModelRow {
+  border-top: 1px solid var(--line-soft);
+}
+
+.editModelCopy {
+  flex: 1;
+  min-width: 0;
+}
+
+.editModelName {
   display: block;
-  margin-bottom: 1px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editModelMeta {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.removedHint {
+  margin: 5px 0 0;
   color: var(--ink-mid);
-  font-weight: 500;
+  font-size: 10.5px;
+  line-height: 1.55;
 }
 
 .verified {
@@ -413,25 +445,25 @@
 .remove {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   margin-left: auto;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: none;
-  color: var(--ink-faint);
-  font-size: 14px;
+  color: var(--pen-error);
   cursor: pointer;
 }
 
 .remove:hover:not(:disabled) {
-  background: var(--feed-hover);
-  color: var(--pen-error);
+  background: rgba(163, 45, 31, 0.08);
 }
 
 .remove:disabled {
-  opacity: 0.35;
+  color: var(--ink-faint);
+  opacity: 0.45;
   cursor: default;
 }
 

@@ -7,7 +7,7 @@
 
 import { config } from "@/lib/config";
 import { BUILTIN_BRANDS, BUILTIN_BY_ID, snapshotsOfBuiltin } from "../catalog";
-import { credentialStoreFor } from "../auth";
+import { credentialStoreFor, maskApiKey } from "../auth";
 import {
   cloneModelsConfig,
   emptyModelsConfig,
@@ -26,6 +26,7 @@ import { reasoningStateOf } from "../reasoning";
 import type {
   ConfiguredEntryDto,
   ModelRef,
+  ModelSnapshot,
   ModelsConfigDto,
   ModelsConfigFile,
   ModelsPickerDto,
@@ -35,8 +36,7 @@ import type {
 export async function getModelsConfigView(
   home = config.paths.home,
 ): Promise<ModelsConfigDto> {
-  const file = readModelsConfig(home);
-  const data = file ?? emptyModelsConfig();
+  const data = readModelsConfig(home) ?? emptyModelsConfig();
   const credentials = credentialStoreFor(home);
   const models = buildModelsForConfig(data, credentials);
   const configured: ConfiguredEntryDto[] = [];
@@ -45,6 +45,7 @@ export async function getModelsConfigView(
     if (snapshots.length === 0) continue;
     const def = BUILTIN_BY_ID.get(provider);
     if (!def) continue;
+    const storedKey = await credentials.storedApiKey(provider);
     let auth;
     try {
       auth = await models.getAuth(provider);
@@ -61,7 +62,8 @@ export async function getModelsConfigView(
       provider,
       brandKey: def.brandKey,
       name: def.providerName,
-      hasKey: Boolean(auth),
+      hasKey: Boolean(storedKey),
+      ...(storedKey ? { keyHint: maskApiKey(storedKey) } : {}),
       available,
       ...(available
         ? {}
@@ -75,12 +77,14 @@ export async function getModelsConfigView(
   }
 
   for (const [provider, custom] of Object.entries(data.customProviders)) {
+    const storedKey = await credentials.storedApiKey(provider);
     configured.push({
       key: provider,
       kind: "custom",
       provider,
       name: custom.name,
-      hasKey: await credentials.hasStoredKey(provider),
+      hasKey: Boolean(storedKey),
+      ...(storedKey ? { keyHint: maskApiKey(storedKey) } : {}),
       available: custom.models.length > 0,
       models: custom.models,
       baseUrl: custom.baseUrl,
@@ -92,7 +96,6 @@ export async function getModelsConfigView(
     configured,
     defaultModel: data.defaultModel ?? null,
     mockMode: config.modelSecrets.mockMode,
-    legacy: file === null,
   };
 }
 
@@ -128,7 +131,7 @@ export async function saveBuiltinSelection(params: {
   const models = buildModelsForConfig(next, credentials);
   const auth = await models.getAuth(provider);
   if (!auth) {
-    throw new Error("还没有可用的 API key：请先填写，或配置对应环境变量。");
+    throw new Error("还没有可用的 API key：请先填写 API key。");
   }
   next.configured[provider] = [...existing, ...additions];
   if (!next.defaultModel) {
@@ -138,27 +141,114 @@ export async function saveBuiltinSelection(params: {
   return next;
 }
 
-export async function updateBuiltinKey(params: {
+/**
+ * 删掉某个 provider 的若干模型后，默认模型该变成什么。
+ * 只处理「默认模型正好指向被删项」：同供应商剩下的第一项接班；没有剩余 → 清空。
+ * 默认模型不在这个供应商（或没被删）→ 返回 undefined（调用方不动它）。
+ */
+export function defaultModelAfterRemoval(
+  data: ModelsConfigFile,
+  params: { provider: string; removedIds: readonly string[] },
+): { from: ModelRef; to: ModelRef | null } | undefined {
+  const from = data.defaultModel;
+  if (!from || from.provider !== params.provider) return undefined;
+  if (!params.removedIds.includes(from.model)) return undefined;
+  const remaining = providerModelsOf(data, params.provider).filter(
+    (model) => !params.removedIds.includes(model.id),
+  );
+  return {
+    from: { ...from },
+    to: remaining[0]
+      ? { provider: params.provider, model: remaining[0].id }
+      : null,
+  };
+}
+
+/**
+ * 删单个模型（内置 / 自定义都走这里）：
+ * 保留同供应商其余模型与已存 key；最后一个模型不许删；默认模型被删则接班。
+ */
+export async function deleteModel(params: {
   home?: string;
   provider: string;
-  apiKey: string;
+  modelId: string;
 }): Promise<ModelsConfigFile> {
   const home = params.home ?? config.paths.home;
-  if (!BUILTIN_BY_ID.has(params.provider))
-    throw new Error(`不认识的内置厂商：${params.provider}`);
-  const key = params.apiKey.trim();
-  if (!key) throw new Error("新的 API key 不能为空。");
   const data = readModelsConfig(home) ?? emptyModelsConfig();
-  if ((data.configured[params.provider] ?? []).length === 0) {
+  const next = cloneModelsConfig(data);
+  const builtin = next.configured[params.provider];
+  if (builtin) {
+    if (!builtin.some((model) => model.id === params.modelId)) {
+      throw new Error(`这个供应商没有模型：${params.modelId}`);
+    }
+    if (builtin.length <= 1) {
+      throw new Error(lastModelErrorOf(params.provider));
+    }
+    next.configured[params.provider] = builtin.filter(
+      (model) => model.id !== params.modelId,
+    );
+  } else {
+    const custom = next.customProviders[params.provider];
+    if (!custom) throw new Error(`没有这个已配置的厂商：${params.provider}`);
+    if (!custom.models.some((model) => model.id === params.modelId)) {
+      throw new Error(`这个供应商没有模型：${params.modelId}`);
+    }
+    if (custom.models.length <= 1) {
+      throw new Error(`「${custom.name}」的${lastModelTail()}`);
+    }
+    custom.models = custom.models.filter(
+      (model) => model.id !== params.modelId,
+    );
+  }
+  applyDefaultAfterRemoval(next, params.provider, [params.modelId]);
+  writeModelsConfig(next, home);
+  return next;
+}
+
+/** 一次保存只允许删一个模型（用户 2026-12-29 定：只能一个一个删） */
+export const ONE_MODEL_AT_A_TIME_MESSAGE =
+  "一次只能删除一个模型，保存后再删下一个。";
+
+/**
+ * 内置厂商「编辑」保存：可选地更新 key、可选地删掉一个模型。
+ * 取代原来只换 key 的 updateBuiltinKey；key 留空 = 保留原 key。
+ */
+export async function saveBuiltinProviderEdit(params: {
+  home?: string;
+  provider: string;
+  apiKey?: string;
+  removeModelId?: string;
+}): Promise<ModelsConfigFile> {
+  const home = params.home ?? config.paths.home;
+  if (!BUILTIN_BY_ID.has(params.provider)) {
+    throw new Error(`不认识的内置厂商：${params.provider}`);
+  }
+  const data = readModelsConfig(home) ?? emptyModelsConfig();
+  const next = cloneModelsConfig(data);
+  const existing = next.configured[params.provider] ?? [];
+  if (existing.length === 0) {
     throw new Error("这个厂商还没有已配置的模型。");
   }
-  const credentials = credentialStoreFor(home);
-  await credentials.setApiKey(params.provider, key);
-  const next = cloneModelsConfig(data);
-  const models = buildModelsForConfig(next, credentials);
-  if (!(await models.getAuth(params.provider))) {
-    throw new Error("该 API key 未能让这个厂商变为可用。");
+  const removeIds = params.removeModelId ? [params.removeModelId] : [];
+  const unknown = removeIds.filter(
+    (id) => !existing.some((model) => model.id === id),
+  );
+  if (unknown.length > 0) {
+    throw new Error(`要删除的模型不存在：${unknown.join("、")}`);
   }
+  const remaining = existing.filter((model) => !removeIds.includes(model.id));
+  if (remaining.length === 0) {
+    throw new Error(lastModelErrorOf(params.provider));
+  }
+  const credentials = credentialStoreFor(home);
+  const key = params.apiKey?.trim();
+  if (key) await credentials.setApiKey(params.provider, key);
+  if (!(await credentials.storedApiKey(params.provider))) {
+    throw new Error("这个厂商还没有可用的 API key：请先填写 API key。");
+  }
+  next.configured[params.provider] = remaining;
+  applyDefaultAfterRemoval(next, params.provider, removeIds);
+  writeModelsConfig(next, home);
   return next;
 }
 
@@ -181,6 +271,8 @@ export async function saveCustomProvider(params: {
   }
   if (BUILTIN_BY_ID.has(id))
     throw new Error("自定义厂商 id 不能占用内置厂商。");
+  const previous =
+    params.id !== undefined ? next.customProviders[id] : undefined;
   const cleanModels = Array.isArray(params.models)
     ? params.models.map((model) => validateSnapshot(model, "自定义厂商的模型"))
     : [];
@@ -192,10 +284,21 @@ export async function saveCustomProvider(params: {
     },
     "自定义厂商",
   );
+  const removedIds = previous
+    ? previous.models
+        .filter(
+          (model) => !provider.models.some((kept) => kept.id === model.id),
+        )
+        .map((model) => model.id)
+    : [];
+  if (removedIds.length > 1) {
+    throw new Error(ONE_MODEL_AT_A_TIME_MESSAGE);
+  }
   next.customProviders[id] = provider;
   if (!next.defaultModel) {
     next.defaultModel = { provider: id, model: provider.models[0].id };
   }
+  applyDefaultAfterRemoval(next, id, removedIds);
   writeModelsConfig(next, home);
   const key = params.apiKey?.trim();
   if (key) {
@@ -296,23 +399,7 @@ export async function getPickerData(params: {
       reasoning: { current: null, options: [] },
     };
   }
-  const data = readModelsConfig(home);
-  if (!data) {
-    return {
-      groups: [],
-      current: {
-        provider: "legacy",
-        model: config.provider.model,
-        providerName: config.provider.label,
-        modelName: config.provider.model,
-        contextWindow: config.provider.contextWindow,
-        available: true,
-        kind: "legacy",
-      },
-      mockMode: false,
-      reasoning: { current: null, options: [] },
-    };
-  }
+  const data = readModelsConfig(home) ?? emptyModelsConfig();
   const credentials = credentialStoreFor(home);
   const models = buildModelsForConfig(data, credentials);
   const groups: ModelsPickerGroupDto[] = [];
@@ -421,4 +508,33 @@ function clearDefaultIfMatches(
 ): void {
   if (data.defaultModel && predicate(data.defaultModel))
     delete data.defaultModel;
+}
+
+function providerModelsOf(
+  data: ModelsConfigFile,
+  provider: string,
+): readonly ModelSnapshot[] {
+  return (
+    data.configured[provider] ?? data.customProviders[provider]?.models ?? []
+  );
+}
+
+function applyDefaultAfterRemoval(
+  data: ModelsConfigFile,
+  provider: string,
+  removedIds: readonly string[],
+): void {
+  const change = defaultModelAfterRemoval(data, { provider, removedIds });
+  if (!change) return;
+  if (change.to) data.defaultModel = change.to;
+  else delete data.defaultModel;
+}
+
+function lastModelTail(): string {
+  return "最后一个模型不能单独删除；要清掉请删除整个供应商。";
+}
+
+function lastModelErrorOf(providerId: string): string {
+  const name = BUILTIN_BY_ID.get(providerId)?.providerName ?? providerId;
+  return `「${name}」的${lastModelTail()}`;
 }

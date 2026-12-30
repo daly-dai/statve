@@ -1,6 +1,12 @@
 import styles from "./models-add-dialog.module.css";
 import { Button } from "@/app/components/ui/button";
-import type { DraftModel } from "./shared";
+import { TrashIcon } from "@/app/components/ui/icons";
+import {
+  customKeyPlaceholderOf,
+  LAST_MODEL_HINT,
+  ONE_AT_A_TIME_HINT,
+  type DraftModel,
+} from "./shared";
 
 export function CustomFields(props: {
   editing: boolean;
@@ -15,6 +21,9 @@ export function CustomFields(props: {
   onApiKey: (value: string) => void;
   drafts: DraftModel[];
   onDrafts: (value: DraftModel[]) => void;
+  keyHint?: string;
+  existingIds: ReadonlySet<string>;
+  removedIds: readonly string[];
 }) {
   const {
     editing,
@@ -29,18 +38,21 @@ export function CustomFields(props: {
     onApiKey,
     drafts,
     onDrafts,
+    keyHint,
+    existingIds,
+    removedIds,
   } = props;
   const update = (index: number, patch: Partial<DraftModel>): void => {
     onDrafts(
       drafts.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)),
     );
   };
-  let keyPlaceholder = "输入 API key（可留空）";
-  if (editing) {
-    keyPlaceholder = hasKey
-      ? "已保存，输入新 key 可替换（留空则保留）"
-      : "输入 API key（可留空）";
-  }
+  const keyPlaceholder = customKeyPlaceholderOf({ editing, hasKey, keyHint });
+  const removalHint = customRemovalHintOf({
+    editing,
+    removedCount: removedIds.length,
+    draftCount: drafts.length,
+  });
   return (
     <>
       <div className={styles.label}>预设</div>
@@ -121,75 +133,106 @@ export function CustomFields(props: {
           ＋ 添加模型
         </Button>
       </div>
-      {drafts.map((draft, index) => (
-        <div key={index} className={styles.modelCard}>
-          <div className={styles.modelTop}>
-            <span className={styles.monoSmall}>模型 {index + 1}</span>
-            <button
-              type="button"
-              className={styles.remove}
-              aria-label={`删除模型 ${index + 1}`}
-              disabled={drafts.length <= 1}
-              onClick={() => onDrafts(drafts.filter((_, i) => i !== index))}
-            >
-              ×
-            </button>
+      {drafts.map((draft, index) => {
+        const existing = editing && existingIds.has(draft.id.trim());
+        const lockedByRemoval = editing && removedIds.length > 0 && existing;
+        const lastOne = drafts.length <= 1;
+        return (
+          <div key={index} className={styles.modelCard}>
+            <div className={styles.modelTop}>
+              <span className={styles.monoSmall}>模型 {index + 1}</span>
+              <button
+                type="button"
+                className={styles.remove}
+                aria-label={`删除模型「${draft.name.trim() || draft.id.trim() || index + 1}」`}
+                title={draftRemoveTitleOf(lastOne, lockedByRemoval)}
+                disabled={lastOne || lockedByRemoval}
+                onClick={() => onDrafts(drafts.filter((_, i) => i !== index))}
+              >
+                <TrashIcon size={14} />
+              </button>
+            </div>
+            <div className={styles.modelGrid}>
+              <label className={styles.subfield}>
+                <span>模型 id</span>
+                <input
+                  className={`${styles.input} ${styles.small} ${styles.mono}`}
+                  value={draft.id}
+                  placeholder="qwen3.7-plus"
+                  spellCheck={false}
+                  onChange={(event) =>
+                    update(index, { id: event.target.value })
+                  }
+                />
+              </label>
+              <label className={styles.subfield}>
+                <span>
+                  显示名 <em>可空</em>
+                </span>
+                <input
+                  className={`${styles.input} ${styles.small}`}
+                  value={draft.name}
+                  placeholder="默认用 id"
+                  onChange={(event) =>
+                    update(index, { name: event.target.value })
+                  }
+                />
+              </label>
+              <label className={styles.subfield}>
+                <span>
+                  上下文窗口 <em>token</em>
+                </span>
+                <input
+                  className={`${styles.input} ${styles.small} ${styles.mono}`}
+                  value={draft.contextWindow}
+                  inputMode="numeric"
+                  placeholder="1000000"
+                  onChange={(event) =>
+                    update(index, { contextWindow: event.target.value })
+                  }
+                />
+              </label>
+              <label className={styles.subfield}>
+                <span>
+                  最大输出 <em>token</em>
+                </span>
+                <input
+                  className={`${styles.input} ${styles.small} ${styles.mono}`}
+                  value={draft.maxTokens}
+                  inputMode="numeric"
+                  placeholder="65536"
+                  onChange={(event) =>
+                    update(index, { maxTokens: event.target.value })
+                  }
+                />
+              </label>
+            </div>
           </div>
-          <div className={styles.modelGrid}>
-            <label className={styles.subfield}>
-              <span>模型 id</span>
-              <input
-                className={`${styles.input} ${styles.small} ${styles.mono}`}
-                value={draft.id}
-                placeholder="qwen3.7-plus"
-                spellCheck={false}
-                onChange={(event) => update(index, { id: event.target.value })}
-              />
-            </label>
-            <label className={styles.subfield}>
-              <span>
-                显示名 <em>可空</em>
-              </span>
-              <input
-                className={`${styles.input} ${styles.small}`}
-                value={draft.name}
-                placeholder="默认用 id"
-                onChange={(event) =>
-                  update(index, { name: event.target.value })
-                }
-              />
-            </label>
-            <label className={styles.subfield}>
-              <span>
-                上下文窗口 <em>token</em>
-              </span>
-              <input
-                className={`${styles.input} ${styles.small} ${styles.mono}`}
-                value={draft.contextWindow}
-                inputMode="numeric"
-                placeholder="1000000"
-                onChange={(event) =>
-                  update(index, { contextWindow: event.target.value })
-                }
-              />
-            </label>
-            <label className={styles.subfield}>
-              <span>
-                最大输出 <em>token</em>
-              </span>
-              <input
-                className={`${styles.input} ${styles.small} ${styles.mono}`}
-                value={draft.maxTokens}
-                inputMode="numeric"
-                placeholder="65536"
-                onChange={(event) =>
-                  update(index, { maxTokens: event.target.value })
-                }
-              />
-            </label>
-          </div>
-        </div>
-      ))}
+        );
+      })}
+      {removalHint ? <p className={styles.removedHint}>{removalHint}</p> : null}
     </>
   );
+}
+
+function draftRemoveTitleOf(lastOne: boolean, locked: boolean): string {
+  if (lastOne) return LAST_MODEL_HINT;
+  if (locked) return ONE_AT_A_TIME_HINT;
+  return "删除模型";
+}
+
+function customRemovalHintOf(input: {
+  editing: boolean;
+  removedCount: number;
+  draftCount: number;
+}): string | null {
+  if (!input.editing) return null;
+  if (input.removedCount > 1) return ONE_AT_A_TIME_HINT;
+  if (input.removedCount === 1) {
+    return input.draftCount <= 1
+      ? "已删掉 1 个模型（点「保存」才生效）。只剩 1 个模型，不能再删了；要清掉请删除整个供应商。"
+      : "已删掉 1 个模型（点「保存」才生效）；其余模型保存后再删。";
+  }
+  if (input.draftCount <= 1) return LAST_MODEL_HINT;
+  return null;
 }

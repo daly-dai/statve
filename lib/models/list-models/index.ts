@@ -9,7 +9,6 @@
 import { config } from "@/lib/config";
 import { BUILTIN_BY_ID, snapshotsOfBuiltin } from "../catalog";
 import { credentialStoreFor } from "../auth";
-import { createBuiltinModels } from "../catalog";
 import type { ListedModel } from "../types";
 
 const LIST_TIMEOUT_MS = 15_000;
@@ -21,7 +20,7 @@ export type FetchLike = (
 
 export async function listProviderModels(params: {
   providerId: string;
-  /** 本次手输的 key（未保存也能验证）；空/缺省用存储或环境变量 */
+  /** 本次手输的 key（未保存也能验证）；空/缺省用已存凭据 */
   apiKey?: string;
   home?: string;
   fetchImpl?: FetchLike;
@@ -32,9 +31,7 @@ export async function listProviderModels(params: {
   }
   const key = await resolveKey({ providerId, apiKey: params.apiKey, home });
   if (!key) {
-    throw new Error(
-      "还没有可用的 API key：先填 key（或配置对应环境变量）再验证。",
-    );
+    throw new Error("还没有可用的 API key：请先填写 API key 再验证。");
   }
   assertProviderKeyShape(providerId, key);
   const request = listRequest(providerId, key);
@@ -147,7 +144,7 @@ export function parseListedModels(
   return result;
 }
 
-/** 为一次列模型请求解析 key：显式 > 存储 > 环境变量（走 pi-ai 的 getAuth）。 */
+/** 为一次列模型请求解析 key：显式传入 > 已存凭据；不读环境变量。 */
 async function resolveKey(params: {
   providerId: string;
   apiKey?: string;
@@ -156,11 +153,7 @@ async function resolveKey(params: {
   const explicit = params.apiKey?.trim();
   if (explicit) return explicit;
   const credentials = credentialStoreFor(params.home);
-  const stored = await credentials.read(params.providerId);
-  if (stored?.type === "api_key" && stored.key) return stored.key;
-  const models = createBuiltinModels(credentials);
-  const auth = await models.getAuth(params.providerId);
-  return auth?.auth.apiKey;
+  return credentials.storedApiKey(params.providerId);
 }
 
 export function listRequest(

@@ -11,6 +11,34 @@ import type {
   ReasoningState,
 } from "./types";
 
+export type ModelUsageSession = { id: string; title?: string };
+
+export type ModelUsageResult = {
+  running: ModelUsageSession[];
+  idle: ModelUsageSession[];
+  defaultModelChange: { from: ModelRef; to: ModelRef | null } | null;
+};
+
+/** 服务端拒绝删除时带来的结构化信息（409：运行中 / 历史会话 / 最后一个模型） */
+export class ModelsRequestError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly sessions?: ModelUsageSession[];
+
+  constructor(input: {
+    message: string;
+    status: number;
+    code?: string;
+    sessions?: ModelUsageSession[];
+  }) {
+    super(input.message);
+    this.name = "ModelsRequestError";
+    this.status = input.status;
+    this.code = input.code;
+    this.sessions = input.sessions;
+  }
+}
+
 async function json<T>(input: string, init?: RequestInit): Promise<T> {
   const response = await fetch(input, {
     ...init,
@@ -27,16 +55,27 @@ async function json<T>(input: string, init?: RequestInit): Promise<T> {
     body = null;
   }
   if (!response.ok) {
-    const message =
-      body &&
-      typeof body === "object" &&
-      "error" in body &&
-      typeof body.error === "string"
-        ? body.error
-        : `请求失败（HTTP ${response.status}）`;
-    throw new Error(message);
+    throw requestErrorOf(response.status, body);
   }
   return body as T;
+}
+
+function requestErrorOf(status: number, body: unknown): ModelsRequestError {
+  const record =
+    body && typeof body === "object"
+      ? (body as { error?: unknown; code?: unknown; sessions?: unknown })
+      : undefined;
+  return new ModelsRequestError({
+    message:
+      typeof record?.error === "string"
+        ? record.error
+        : `请求失败（HTTP ${status}）`,
+    status,
+    ...(typeof record?.code === "string" ? { code: record.code } : {}),
+    ...(Array.isArray(record?.sessions)
+      ? { sessions: record.sessions as ModelUsageSession[] }
+      : {}),
+  });
 }
 
 export function getModelsConfig(): Promise<ModelsConfigDto> {
@@ -65,11 +104,14 @@ export function saveBuiltin(input: {
   });
 }
 
-export function updateBuiltinKey(input: {
+export function saveBuiltinEdit(input: {
   provider: string;
-  apiKey: string;
+  apiKey?: string;
+  /** 一次只允许删一个模型（C158） */
+  removeModelId?: string;
+  confirmed?: boolean;
 }): Promise<{ ok: true }> {
-  return json("/api/config/models/builtin/key", {
+  return json("/api/config/models/builtin", {
     method: "PUT",
     body: JSON.stringify(input),
   });
@@ -81,6 +123,7 @@ export function saveCustomProvider(input: {
   baseUrl: string;
   apiKey?: string;
   models: ModelSnapshot[];
+  confirmed?: boolean;
 }): Promise<{ ok: true; id: string }> {
   return json("/api/config/models/custom", {
     method: "PUT",
@@ -90,11 +133,35 @@ export function saveCustomProvider(input: {
 
 export function deleteModelProvider(input: {
   provider: string;
+  confirmed?: boolean;
 }): Promise<{ ok: true }> {
   return json("/api/config/models/provider", {
     method: "DELETE",
     body: JSON.stringify(input),
   });
+}
+
+export function deleteModel(input: {
+  provider: string;
+  modelId: string;
+  confirmed?: boolean;
+}): Promise<{ ok: true }> {
+  return json("/api/config/models/model", {
+    method: "DELETE",
+    body: JSON.stringify(input),
+  });
+}
+
+/** 删除前预检：谁在用、默认模型会怎么迁移。只读。 */
+export function getModelUsage(input: {
+  provider: string;
+  models?: readonly string[];
+}): Promise<ModelUsageResult> {
+  const params = new URLSearchParams({ provider: input.provider });
+  for (const model of input.models ?? []) params.append("model", model);
+  return json<ModelUsageResult>(
+    `/api/config/models/usage?${params.toString()}`,
+  );
 }
 
 export function setDefaultModel(input: {

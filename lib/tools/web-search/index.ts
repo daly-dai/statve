@@ -26,6 +26,7 @@ import type { RegisteredTool } from "../types";
 import { text } from "../../message";
 import { EXTERNAL_CONTENT_NOTICE } from "../shared";
 import { config } from "../../config";
+import { credentialStoreFor } from "../../models/auth";
 import {
   createDeepSeekSearchProvider,
   type WebSearchProvider,
@@ -42,6 +43,10 @@ import {
 export type WebSearchToolDeps = {
   /** 注入点：测试用桩。不传则用 config 里的 key 造一个 DeepSeek provider */
   provider?: WebSearchProvider;
+  /** 测试/多数据根用：读哪个 home 下保存的 DeepSeek key；默认 config.paths.home */
+  home?: string;
+  /** 测试用：默认 provider 的 fetch 替身 */
+  fetch?: typeof globalThis.fetch;
   /** 合并后的来源数上限（覆盖 config） */
   maxResults?: number;
   /** 一次调用接受的查询条数上限（覆盖 config） */
@@ -84,7 +89,13 @@ export function createWebSearchTool(
     async execute(args, options) {
       // 校验放在取 provider 之前：参数不合法就一个请求都别发
       const queries = readQueries(args.queries, maxQueries);
-      const provider = deps.provider ?? defaultProvider(maxResults);
+      const provider =
+        deps.provider ??
+        (await defaultProvider({
+          maxResults,
+          ...(deps.home ? { home: deps.home } : {}),
+          ...(deps.fetch ? { fetch: deps.fetch } : {}),
+        }));
 
       const merged = await runQueries({
         provider,
@@ -113,15 +124,33 @@ export function createWebSearchTool(
  * 端点取的是 `config.provider.search.*`——**不是** `config.provider.*`，
  * 那两个是主对话的 OpenAI 兼容路径，混用会把搜索请求发到别家地址上。
  */
-function defaultProvider(maxResults: number): WebSearchProvider {
+async function defaultProvider(params: {
+  maxResults: number;
+  home?: string;
+  fetch?: typeof globalThis.fetch;
+}): Promise<WebSearchProvider> {
+  const apiKey = await storedDeepSeekKey(params.home);
+  if (!apiKey?.trim()) {
+    throw new Error(
+      "web_search 需要一把 DeepSeek key：请到「配置 → 模型」添加 DeepSeek 并保存 API key（其他厂商的 key 不能用于搜索）。",
+    );
+  }
   return createDeepSeekSearchProvider({
-    apiKey: config.modelSecrets.apiKey,
+    apiKey,
     baseUrl: config.provider.search.baseUrl,
     model: config.provider.search.model,
     maxTokens: config.web.search.maxTokens,
     maxUses: config.web.search.maxUses,
-    maxResults,
+    maxResults: params.maxResults,
+    ...(params.fetch ? { fetch: params.fetch } : {}),
   });
+}
+
+/** 搜索用的 DeepSeek key 只认「配置 → 模型」里存下的那一把（不读 process.env）。 */
+export async function storedDeepSeekKey(
+  home = config.paths.home,
+): Promise<string | undefined> {
+  return credentialStoreFor(home).storedApiKey("deepseek");
 }
 
 // ------------------------------------------------------------

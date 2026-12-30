@@ -42,7 +42,6 @@ export type {
 export { createUserMessage, messageText } from "./message";
 
 // 模型适配（provider 差异关在这里）
-export { selectModel } from "./selectModel";
 export type { TeachingModel } from "./model";
 
 // 会话（子模块门面：lib/session/index.ts）
@@ -51,6 +50,7 @@ export {
   SessionManager,
   isValidSessionId,
   readLatestApprovalState,
+  readLatestSessionModel,
   sessionManager,
   summarizeEntries,
   readHistoryPage,

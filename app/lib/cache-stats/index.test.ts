@@ -233,11 +233,11 @@ describe("cacheStatsForModel —— 旧模型的命中率不冒充新模型", ()
     ).toBeUndefined();
   });
 
-  it("旧 env / Mock 没有 provider origin → 照原样显示", () => {
+  it("Mock 没有 provider origin → 照原样显示", () => {
     expect(
       cacheStatsForModel(
         [],
-        { kind: "legacy", provider: "legacy", model: "x" },
+        { kind: "mock", provider: "mock", model: "mock" },
         stats,
       ),
     ).toBe(stats);

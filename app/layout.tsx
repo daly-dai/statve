@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { config } from "@/lib/config";
 import { McpWarmUp } from "./components/mcp-warm-up";
+import { MessageHost } from "./components/ui/message";
 import "./globals.css";
 
 // 字体策略（2026-08-26 从 next/font/google 改为系统字体栈）：
@@ -24,6 +25,8 @@ export default function RootLayout({
       <body>
         {/* MCP 预热：页面一加载就开始连（D16）。不渲染任何东西。 */}
         <McpWarmUp />
+        {/* C159：轻提示的唯一出口。任何组件 message.* 都靠它把提示画到页面顶部。 */}
+        <MessageHost />
         {children}
       </body>
     </html>

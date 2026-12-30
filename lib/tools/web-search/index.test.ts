@@ -15,14 +15,19 @@
 //   ③ 按 URL 去重（不同查询常命中同一篇）
 // ============================================================
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createWebSearchTool,
   formatSearchOutput,
   mergeSearchResults,
   readQueries,
+  storedDeepSeekKey,
   type WebSearchToolDeps,
 } from ".";
+import { credentialStoreFor } from "../../models/auth";
 import type {
   WebSearchProvider,
   WebSearchResult,
@@ -359,5 +364,97 @@ describe("web_search —— 工具说明书", () => {
     expect(tool.name).toBe("web_search");
     expect(tool.parameters).toMatchObject({ required: ["queries"] });
     expect(tool.description).toContain("不可信");
+  });
+});
+
+describe("C157 默认 provider 的 DeepSeek key 来自配置", () => {
+  let home = "";
+  afterEach(() => {
+    if (home) rmSync(home, { recursive: true, force: true });
+    home = "";
+  });
+
+  function withEnv(value: string): () => void {
+    const saved = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = value;
+    return () => {
+      if (saved === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = saved;
+    };
+  }
+
+  it("storedDeepSeekKey 只读 model-auth.json，不读 env", async () => {
+    home = mkdtempSync(join(tmpdir(), "statve-web-search-key-"));
+    const restore = withEnv("sk-env-only-1234567890");
+    try {
+      expect(await storedDeepSeekKey(home)).toBeUndefined();
+      await credentialStoreFor(home).setApiKey("deepseek", "sk-stored-123456");
+      expect(await storedDeepSeekKey(home)).toBe("sk-stored-123456");
+    } finally {
+      restore();
+    }
+  });
+
+  it("没有存过 key：报错指路且不发请求（env 有值也不用）", async () => {
+    home = mkdtempSync(join(tmpdir(), "statve-web-search-nokey-"));
+    const restore = withEnv("sk-env-only-1234567890");
+    let calls = 0;
+    try {
+      const tool = createWebSearchTool({
+        home,
+        fetch: async () => {
+          calls += 1;
+          return new Response();
+        },
+      });
+      await expect(tool.execute({ queries: ["x"] })).rejects.toThrow(
+        /配置 → 模型/,
+      );
+      expect(calls).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  it("用存下来的 key 发请求（请求头里就是它）", async () => {
+    home = mkdtempSync(join(tmpdir(), "statve-web-search-stored-"));
+    await credentialStoreFor(home).setApiKey("deepseek", "sk-stored-123456");
+    const restore = withEnv("sk-env-only-1234567890");
+    let auth = "";
+    let apiKeyHeader = "";
+    try {
+      const tool = createWebSearchTool({
+        home,
+        fetch: async (_url, init) => {
+          const headers = (init?.headers ?? {}) as Record<string, string>;
+          auth = headers.authorization ?? "";
+          apiKeyHeader = headers["x-api-key"] ?? "";
+          return new Response(
+            JSON.stringify({
+              content: [
+                {
+                  type: "web_search_tool_result",
+                  content: [
+                    {
+                      type: "web_search_result",
+                      url: "https://example.test/a",
+                      title: "A",
+                    },
+                  ],
+                },
+                { type: "text", text: "ok", citations: [] },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      });
+      const output = await tool.execute({ queries: ["今天新闻"] });
+      expect(output.content[0].text).toContain("https://example.test/a");
+      expect(auth).toBe("Bearer sk-stored-123456");
+      expect(apiKeyHeader).toBe("sk-stored-123456");
+    } finally {
+      restore();
+    }
   });
 });

@@ -120,9 +120,11 @@ export const config = {
   /** 当前 provider（压缩阈值 / 模型 / 地址都随它走） */
   provider: (PROVIDERS[providerKey] ?? PROVIDERS.deepseek) as ProviderConfig,
 
-  /** 模型秘密（适配层用；provider 字段只在适配层出现） */
+  /**
+   * 模型密钥不再从环境变量读：唯一来源是「配置 → 模型」存的 model-auth.json。
+   * 这里只留不属于密钥的开关（离线教学模式）。
+   */
   modelSecrets: {
-    apiKey: env("DEEPSEEK_API_KEY", ""),
     /** 离线教学模式：MOCK_MODE=true 用 MockModel（无 key 也能跑） */
     mockMode: env("MOCK_MODE", "") === "true",
   },

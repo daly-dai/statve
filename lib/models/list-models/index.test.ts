@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { listProviderModels, listRequest, parseListedModels } from ".";
+import { credentialStoreFor } from "../auth";
 
 describe("列模型接口映射", () => {
   it("各内置入口的 URL / 鉴权头", () => {
@@ -217,5 +221,62 @@ describe("listProviderModels 请求行为", () => {
         fetchImpl: async () => new Response(),
       }),
     ).rejects.toThrow(/还没有可用的 API key/);
+  });
+});
+
+describe("C157 取 key 不看环境变量", () => {
+  let home = "";
+  afterEach(() => {
+    if (home) rmSync(home, { recursive: true, force: true });
+  });
+
+  it("env 有 DEEPSEEK_API_KEY 但 home 没存过：报错且不发请求", async () => {
+    home = mkdtempSync(join(tmpdir(), "statve-list-models-env-"));
+    const saved = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "sk-env-only-1234567890";
+    let calls = 0;
+    try {
+      await expect(
+        listProviderModels({
+          providerId: "deepseek",
+          home,
+          fetchImpl: async () => {
+            calls += 1;
+            return new Response();
+          },
+        }),
+      ).rejects.toThrow(/还没有可用的 API key/);
+      expect(calls).toBe(0);
+    } finally {
+      if (saved === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = saved;
+    }
+  });
+
+  it("不传 apiKey 时用 home 里已存的 key（不是 env）", async () => {
+    home = mkdtempSync(join(tmpdir(), "statve-list-models-stored-"));
+    await credentialStoreFor(home).setApiKey("deepseek", "sk-stored-123456");
+    const saved = process.env.DEEPSEEK_API_KEY;
+    process.env.DEEPSEEK_API_KEY = "sk-env-only-1234567890";
+    let auth = "";
+    try {
+      await listProviderModels({
+        providerId: "deepseek",
+        home,
+        fetchImpl: async (_url, init) => {
+          auth = String(
+            (init?.headers as Record<string, string>).Authorization ?? "",
+          );
+          return new Response(
+            JSON.stringify({ data: [{ id: "deepseek-flash" }] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      });
+      expect(auth).toBe("Bearer sk-stored-123456");
+    } finally {
+      if (saved === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = saved;
+    }
   });
 });

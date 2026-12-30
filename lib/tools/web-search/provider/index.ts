@@ -226,8 +226,8 @@ export function createDeepSeekSearchProvider(
       if (apiKey.length === 0) {
         // fail-closed 且**不发请求**：没有 key 就没什么可试的
         throw new Error(
-          "web_search 没有可用的 API key（DEEPSEEK_API_KEY 未配置）。" +
-            "搜索复用主模型那把 key；如果你知道目标地址，也可以改用 web_fetch。",
+          "web_search 没有可用的 DeepSeek API key：请到「配置 → 模型」添加 DeepSeek 并保存 key。" +
+            "如果你知道目标地址，也可以改用 web_fetch。",
         );
       }
       if (signal?.aborted) throw new Error("web_search 已中止。");
