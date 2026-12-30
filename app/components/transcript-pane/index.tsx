@@ -25,6 +25,32 @@ const NEAR_TOP_PX = 96;
 /** 屏幕高度浮点误差：内容高度 <= 视口 + 这个值 = 还没法滚 */
 const SHORT_SCREEN_EPSILON_PX = 1;
 
+/**
+ * 顶部要不要显示「已到开头」。
+ * olderCursor === null 有两种来源：真的翻到了开头，或这个会话根本没有更早的页
+ * （新会话的第一条消息 / 只有一页的短会话）。只有真的向前翻过页
+ * （olderLoadedSeq > 0）才说明「已到开头」，否则那句提示对新会话是噪音。
+ */
+function historyStartVisible(input: {
+  historyLoading: boolean;
+  historyError: string;
+  loadingOlder: boolean;
+  olderError: string;
+  olderLoadedSeq: number;
+  olderCursor: string | null;
+  turnCount: number;
+}): boolean {
+  return (
+    !input.historyLoading &&
+    !input.historyError &&
+    !input.loadingOlder &&
+    !input.olderError &&
+    input.olderLoadedSeq > 0 &&
+    input.olderCursor === null &&
+    input.turnCount > 0
+  );
+}
+
 type TranscriptPaneProps = {
   /** 按回合折好的转录稿（纯函数 buildTranscript 的产物） */
   turns: readonly TranscriptTurn[];
@@ -130,13 +156,15 @@ export function TranscriptPane({
     void onLoadOlder();
   };
 
-  const atHistoryStart =
-    !historyLoading &&
-    !historyError &&
-    !loadingOlder &&
-    !olderError &&
-    olderCursor === null &&
-    turns.length > 0;
+  const atHistoryStart = historyStartVisible({
+    historyLoading,
+    historyError,
+    loadingOlder,
+    olderError,
+    olderLoadedSeq,
+    olderCursor,
+    turnCount: turns.length,
+  });
 
   return (
     <div
