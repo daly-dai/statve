@@ -3,6 +3,9 @@
 # 慢的钩子会被绕过（--no-verify），那还不如没有。全库的把关交给 `pnpm lint` / `pnpm format:check`。
 #
 # lint-staged 的配置在 package.json（`*.{ts,tsx}` → eslint --fix + prettier --write）。
-# 为什么用 pnpm exec 而不是 npx：本项目是 pnpm 单包管理器，pnpm exec 直接解析本地 bin，
-# 不会像 npx 那样在找不到时尝试联网下载。
-pnpm exec lint-staged
+# 为什么用 node 直接跑本地 JS，而不是 pnpm exec：
+#   Windows 上 pnpm exec 会优先选 node_modules/.bin/lint-staged.exe（Bun 生成的 shim）；
+#   该 shim 拉起的 Node 在写 .git（lint-staged 备份原始改动时会写 patch / index.lock）
+#   时会被系统拒绝（Permission denied），导致 pre-commit 在 lint 之前就失败。
+#   直接 node 跑同一份本地 JS 能正常备份和检查；也不需要 npx 那样联网。
+node node_modules/lint-staged/bin/lint-staged.js
