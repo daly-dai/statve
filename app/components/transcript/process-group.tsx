@@ -27,7 +27,7 @@ import styles from "./process-group.module.css";
 function processBrief(steps: readonly ProcessStep[]): string {
   const { total, commands } = countToolCalls(steps);
   const parts: string[] = [];
-  if (commands > 0) parts.push(`跑了 ${commands} 条命令`);
+  if (commands > 0) parts.push(`执行了 ${commands} 条命令`);
   if (total > 0) parts.push(`调用了 ${total} 次工具`);
   return parts.join(" · ");
 }
