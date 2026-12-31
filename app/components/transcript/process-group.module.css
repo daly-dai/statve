@@ -42,18 +42,20 @@
 }
 
 /* 行首箭头：12px 的槽位**一直占着**（没有步骤时留空），
-   这样第一步出现后文字不会左右跳。展开时整个槽位转 180°。 */
+   这样第一步出现后文字不会左右跳。方向统一成「收起 ▸ / 展开 ▾」
+   （2026-12-31，与行内折叠箭头同一约定；原来是 收起 ▼ / 展开 ▲）。 */
 .processLead {
   flex: none;
   width: 12px;
   height: 12px;
   display: grid;
   place-items: center;
+  transform: rotate(-90deg);
   transition: transform 0.16s;
 }
 
 .process[data-open="true"] .processLead {
-  transform: rotate(180deg);
+  transform: none;
 }
 
 .processLabel {
