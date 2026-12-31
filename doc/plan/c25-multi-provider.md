@@ -332,3 +332,40 @@ runAgentLoop / 工具 / 审批 / 轨迹（不改）
   - 未做：浏览器真机手验（按仓库规则默认不截图自测，UI 行高由用户人眼看）。
 - **未动**：`lib/agent/index.ts` 未改；后端 `/api/models`、`ModelPicker`、`currentModel` 的其余用途都未变；`PLAN.md` 需求池无新增行（这是 C25 已交付项的回归修复，按 c27 后续修复的先例在本详案追加）。
 - **交付**：`1e950d7`（`fix(session-bar): 顶部会话栏只显示标题，不再显示模型名`，含回归测试）；本 docs 收尾提交；分支 `fix/session-bar-title-only`，**未 push、未合并**；过程日志见 `doc/weekly-review/2026-W53/00-过程日志.md`。
+
+## 十二、追加（2026-12-30 晚）：新建会话时右侧输入卡片的高度跳动
+
+- **触发**：第十一节把顶部模型名去掉后，用户反馈「右侧页面还是会有抖动」，并让连浏览器自己看。用独立的无头 Chrome（CDP 逐帧采样 + `PerformanceObserver` 的 layout-shift）复现「空会话 → 点 + 新建会话」：输入卡（`form`）高度 **214 → 172 → 186 → 214px**；卡片在高度固定的容器里垂直居中，所以上沿 441.5 → 462.5 → 455.5 → 441.5，0.2 秒内弹三次。
+- **三个高度贡献者（实测）**：
+  1. 「pi-web」工作空间标签（空会话卡片顶部）消失又出现：**±28px**。`useSessions.create()` 原先先 `setCurrentId(新 id)` 再 `await refresh()`；`page.tsx` 的 `workspaceName` 靠 currentId 到 `groups` 反查，列表还没回来 ⇒ undefined ⇒ `workspaceRow` 不渲染（标签 + 网格行距，实测占 28px）。
+  2. 底栏上下文圆环：**14↔28px**。新会话刚切过去时 run 桶还是 `EMPTY_RUN`（`contextPressure: undefined`、`readoutsPending: false`）⇒ `ContextMeter` 返回 null，底栏只有一行字；`hydrate` 把 `readoutsPending` 置 true 后才出现 28px 的虚线圆环占位。
+  3. 模型选择器（只变宽、不改高）：`key={currentId}` 重挂载 ⇒ 数据空 + loading ⇒ 显示「加载模型…」、思考档位胶囊不显示；数据回来再变回模型名 + 档位。卡片高度不变，是文字层面的闪动。
+- **修法（2026-12-30 用户：「直接修」）**：
+  - `app/lib/use-sessions/index.ts`（按 AGENTS 6.5 迁成目录）：`create()` 先 `await refresh()`（`setSessions`）再 `setCurrentId(data.id)`，两处在同一段提交 ⇒「列表里有它」与「当前是它」同一帧生效。
+  - 三个「离开空会话」入口改成**新会话切过去之后再丢旧的空会话**：`app/page.tsx` 的 `onCreateSession`、新增工作空间的 `onPick`，以及 `useNewSkillSession`。第一次复测发现只调 `create()` 顺序不够——旧空会话会在新会话切过去之前先被 `discardUntouched()` 从列表删掉，`workspaceName` 同样会瞬间查不到；延迟删除后两端都不空。
+  - `app/components/composer/index.module.css`：`.statusBar` 加 `min-height: 28px`（圆环在场时的高度）——「没数据」→「加载中」时底栏不再 14↔28，文字始终垂直居中。
+  - 模型选择器的「加载模型…」闪字没改（不改变任何元素高度）；如要去掉需另议（会触及跨会话模型状态）。
+- **回归测试**：`app/lib/use-sessions/index.test.tsx`（jsdom）1 条：把列表刷新挂起，断言 `create()` 在列表回来之前 `currentId` 仍是旧会话、回来后才切到新 id；`vitest.config.mts` 的 include 加 `app/lib/**/*.test.tsx`（此前只收 `.test.ts`）。
+- **浏览器复测（同一探针）**：输入卡 rect 全程 `[264, 441.5, 1514, 214]`，`consoleFrame` 152、`wsRow` 一直在、`statusBar` 28；layout-shift 源里不再出现输入卡片（剩余的是侧栏增删一行、读数 / 模型文字宽度变化）。
+- **闸门**：`tsc --noEmit` 0；全量 ESLint 0；Prettier 0；全量 vitest **153 files passed / 1 skipped（共 154），2112 passed / 2 skipped**；`check-plan` / `check-icons` / `check-motion` 通过；`page.tsx` 500 行（贴着上限）；红线 `lib/agent/index.ts` 未改。
+- **未做**：模型选择器的加载态文字切换（不造成高度变化）；真机手验留给用户刷新页面点「新建会话」看。探针用的是现有 dev server、只新建 / 删除了空会话（`?ifEmpty=1`），未动有内容的会话；临时浏览器与临时脚本已清理。
+
+### 补充（2026-12-30 夜）：已经是新会话时再点「+」不重复建会话
+
+- **触发**：用户问「我已经是新增会话了 为什么我再次点击新增会话的时候 还是会发起一系列的请求」。
+- **原因**：组头「+」的 `onCreateSession` 原本无条件走 `create()` → `POST /api/sessions` → 列表刷新 → `currentId` 换成一个新 id；每个按会话取数的逻辑（ModelPicker 的 `/api/models?sessionId=`、run store hydrate 的 `/api/chat/messages` + `/api/chat/readouts` + `/api/chat/run/stream`、命令快照 `/api/chat/commands`、审批模式 `/api/chat/approval-mode`）都会对「新 id」各发一次请求。当前本来就是一条空会话时，这些请求没有信息收益。
+- **修法**：`app/page.tsx` 的 `onCreateSession` 里先判断：`emptyStage`（与 tab 显隐同一个「没有对话」判据）且 `currentGroup?.workspaceId === 被点的 workspaceId` ⇒ 把 tab 切回 `chat` 后直接 `return`；不调用 `create()`、不切 id、不删旧会话。点别的工作空间、或当前会话有消息，仍走原流程。原来只算 `workspaceName` 的 memo 顺手改成 `currentGroup`，名字取 `currentGroup?.title`。
+- **验证（无头 Chrome，同一套 CDP 探针）**：先点一次「+」进入新会话，再点一次同一组的「+」：等待 1.2s 后 URL / 会话 id 不变，`form` rect 仍 `[264, 441.5, 1514, 214]`；这 1.2s 内只有一条与点击无关的全局后台轮询 `GET /api/chat/running`（每 2.5s 一次），没有 `POST /api/sessions`、`GET /api/models?sessionId=`、`/api/chat/*` 按会话请求。测试用的空会话已用 `?ifEmpty=1` 删除。
+
+### 再修（2026-12-30 夜）：切走 / 连点时的空会话残留
+
+- **触发**：用户报「新增的会话如果没有发送消息，切换其他会话要把新增会话在左侧移除掉」。先测最简路径（新建 → 等 1.6s → 点别的会话）：左侧确实移除了（`DELETE /api/sessions?id=…&ifEmpty=1` 成功）；继续按上一版「切到新会话推迟到列表刷新之后」找时序缝，复现两种残留：
+  1. **新建后立刻切走（0ms）**：`create()` 的 `await refresh()` 回来后仍 `setCurrentId(新 id)`，把用户刚点的会话盖回去 → 新空会话成为当前并留在左栏。
+  2. **快速连点「+」**：两次点击都在第一次完成前看到旧状态 → `POST /api/sessions` 两次、建出两条空会话；切走只删当前那条，另一条留在左栏。
+- **修法**（`app/lib/use-sessions/index.ts`）：
+  - 加 `currentIdRef`（state 的同步副本，一切切换走 `showCurrent` 同时写）与 `creatingRef`（创建在途再调直接返回 `""`，不发第二次 POST）。
+  - `create()` 在 `await refresh()` 之后检查 `currentIdRef.current !== startedOn` ⇒ 用户已切走：不再 `setCurrentId`，改为 `await discardEmpty(data.id)`（服务端 `?ifEmpty=1` 兜底）并返回 `""`。
+  - `remove()` 的「删当前 → 切列表第一个」也改成基于 `currentIdRef` 判断；`select` / popstate / 初始选中统一走 `showCurrent`。
+- **测试**：`app/lib/use-sessions/index.test.tsx` 增 2 条（共 3 条）：① 创建期间 `select("s_other")` → 不被拉回、`discardEmptySession("s_new")` 被调用、列表回剩 `[s_old, s_other]`；② 创建在途再调一次 `create()` → 第二次立即返回 `""`、`createSession` 只调 1 次。
+- **浏览器复测（同一无头 Chrome 探针，2.2s 后看 API 列表）**：立刻切走 0 / 30 / 80ms 三个场景 → 新会话都不在了，当前停在用户点的会话；快速连点 → 只建 1 条（1 次 POST）；正常路径 → 当前空会话被删。全部测试空会话已用 `?ifEmpty=1` 清理。
+- **闸门**：`tsc --noEmit` 0；全量 ESLint 0；Prettier 0；全量 vitest **153 files passed / 1 skipped（共 154），2114 passed / 2 skipped**；`page.tsx` 仍 500 行；红线 `lib/agent/index.ts` 未改。
