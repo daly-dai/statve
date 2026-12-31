@@ -100,7 +100,7 @@ export function ProcessGroup({
         {/* 行首箭头：**它**才是"这行能展开"的信号（下划线是分隔，两件事别挤在一起）。
             还没有步骤时这个槽位留空 —— 没东西可折，不出箭头。 */}
         <span className={styles.processLead} aria-hidden="true">
-          {canCollapse && <ChevronDownIcon size={12} />}
+          {canCollapse && <ChevronDownIcon size={16} />}
         </span>
         <span className={styles.processLabel}>{head}</span>
         {partial && (

@@ -36,10 +36,11 @@ export function ReasoningRow({
       >
         {/* 2026-12-31：不再「箭头 + 灯泡」并排 —— 两枚图标叠在同一格：
             收起未悬停显示灯泡，悬停 / 聚焦或展开显示折叠箭头（展开后常驻）。
-            与工具行同一套规则，见 reasoning-row.module.css 的注释。 */}
+            与工具行同一套规则，见 reasoning-row.module.css 的注释。
+            尺寸（2026-12-31 二改）：灯泡 13→14，箭头 12→16（视觉对齐，原因见 tool-row）。 */}
         <span className={styles.reasonLead} aria-hidden="true">
-          <LightbulbIcon size={13} className={styles.reasonBulb} />
-          <ChevronDownIcon size={12} className={styles.reasonChevron} />
+          <LightbulbIcon size={14} className={styles.reasonBulb} />
+          <ChevronDownIcon size={16} className={styles.reasonChevron} />
         </span>
         {/* 2026-12-14 拍甲：图标替代汉字。语义用 sr-only 文本兜住 ——
             屏幕阅读器读到的仍是"思考"，不是"一个图形"。 */}
