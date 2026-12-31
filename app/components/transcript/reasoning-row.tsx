@@ -34,17 +34,15 @@ export function ReasoningRow({
         onClick={() => setOpen(!open)}
         aria-expanded={open}
       >
+        {/* 2026-12-31：不再「箭头 + 灯泡」并排 —— 两枚图标叠在同一格：
+            收起未悬停显示灯泡，悬停 / 聚焦或展开显示折叠箭头（展开后常驻）。
+            与工具行同一套规则，见 reasoning-row.module.css 的注释。 */}
         <span className={styles.reasonLead} aria-hidden="true">
-          <ChevronDownIcon
-            size={12}
-            style={{ transform: open ? undefined : "rotate(-90deg)" }}
-          />
+          <LightbulbIcon size={13} className={styles.reasonBulb} />
+          <ChevronDownIcon size={12} className={styles.reasonChevron} />
         </span>
-        {/* 2026-12-14 拍甲：图标替代汉字。可见的「思考」两个字换成灯泡，
-            语义用 sr-only 文本兜住 —— 屏幕阅读器读到的仍是"思考"，不是"一个图形"。 */}
-        <span className={styles.reasonTitle} aria-hidden="true">
-          <LightbulbIcon size={13} />
-        </span>
+        {/* 2026-12-14 拍甲：图标替代汉字。语义用 sr-only 文本兜住 ——
+            屏幕阅读器读到的仍是"思考"，不是"一个图形"。 */}
         <span className={styles.srOnly}>思考</span>
         {/* 折叠时才给摘要：展开了正文就在下面，再留一行摘要是重复 */}
         {!open && summary !== "" && (
