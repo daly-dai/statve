@@ -76,6 +76,8 @@ describe("过程组头的展开 / 收起", () => {
     expect(head().disabled).toBe(false);
     expect(head().getAttribute("aria-expanded")).toBe("true");
     expect(head().textContent).toContain("正在执行 bash…");
+    // 行首箭头 16px（2026-12-31 二改：视觉对齐，见 4.16）
+    expect(head().querySelector("svg")?.getAttribute("width")).toBe("16");
 
     act(() => head().click());
     expect(head().getAttribute("aria-expanded")).toBe("false");
@@ -141,7 +143,11 @@ describe("过程行的行首图标（2026-12-31：同一格两态）", () => {
       true,
     );
     const row = rowButton("bash");
-    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    const icons = row.querySelectorAll("svg");
+    expect(icons).toHaveLength(2);
+    // 尺寸（2026-12-31 二改「视觉对齐」）：类别图标 14px、箭头 16px
+    expect(icons[0].getAttribute("width")).toBe("14");
+    expect(icons[1].getAttribute("width")).toBe("16");
     expect(row.getAttribute("aria-expanded")).toBe("false");
 
     act(() => row.click());
@@ -159,7 +165,10 @@ describe("过程行的行首图标（2026-12-31：同一格两态）", () => {
       true,
     );
     const row = rowButton("思考");
-    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    const icons = row.querySelectorAll("svg");
+    expect(icons).toHaveLength(2);
+    expect(icons[0].getAttribute("width")).toBe("14");
+    expect(icons[1].getAttribute("width")).toBe("16");
     expect(row.getAttribute("aria-expanded")).toBe("false");
 
     act(() => row.click());
@@ -184,6 +193,9 @@ describe("过程行的行首图标（2026-12-31：同一格两态）", () => {
       },
       true,
     );
-    expect(rowButton("/code-review").querySelectorAll("svg")).toHaveLength(2);
+    const icons = rowButton("/code-review").querySelectorAll("svg");
+    expect(icons).toHaveLength(2);
+    expect(icons[0].getAttribute("width")).toBe("14");
+    expect(icons[1].getAttribute("width")).toBe("16");
   });
 });
