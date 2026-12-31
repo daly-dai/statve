@@ -36,11 +36,41 @@
   color: var(--ink-faint);
 }
 
-.reasonTitle {
-  flex: none;
-  display: grid;
-  place-items: center;
+/* 2026-12-31：灯泡与折叠箭头叠在同一格（原来是并排两个槽位）：
+   收起未悬停显示灯泡；悬停 / 聚焦或展开 → 箭头（指向右）；展开后箭头常驻（指向下）。
+   与工具行同一套规则，见 tool-row.module.css。 */
+.reasonLead > * {
+  grid-area: 1 / 1;
+}
+
+.reasonBulb {
   color: var(--ink);
+  transition: opacity 0.12s ease;
+}
+
+.reasonChevron {
+  color: var(--ink-faint);
+  opacity: 0;
+  transform: rotate(-90deg);
+  transition:
+    opacity 0.12s ease,
+    transform 0.16s ease;
+}
+
+.reasonHead:hover .reasonBulb,
+.reasonHead:focus-visible .reasonBulb,
+.reasonHead[aria-expanded="true"] .reasonBulb {
+  opacity: 0;
+}
+
+.reasonHead:hover .reasonChevron,
+.reasonHead:focus-visible .reasonChevron {
+  opacity: 1;
+}
+
+.reasonHead[aria-expanded="true"] .reasonChevron {
+  opacity: 1;
+  transform: none;
 }
 
 /* 摘要那一行：平时省略号；跑着的时候换成"右侧渐隐"（48px），

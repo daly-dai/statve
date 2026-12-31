@@ -104,8 +104,7 @@ export function useAgentRun(sessionId: string) {
     return () => {
       document.removeEventListener("visibilitychange", retryIfInterrupted);
       window.removeEventListener("online", retryIfInterrupted);
-      // C27 / N8：切走就退订并丢草稿（服务端 run 继续，切回来 snapshot 恢复）
-      useRunStore.getState().detachRunStream(sessionId);
+      // C165：切走只摘监听——桶、草稿、流都留在原会话，后台继续收帧。
     };
   }, [sessionId]);
 

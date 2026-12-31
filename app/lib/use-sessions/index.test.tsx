@@ -21,9 +21,14 @@ const mocks = vi.hoisted(() => ({
   renameSession: vi.fn(),
   removeSession: vi.fn(),
 }));
+const messageMocks = vi.hoisted(() => ({
+  error: vi.fn(),
+}));
 vi.mock("@/app/services/sessions", () => mocks);
+vi.mock("@/app/components/ui/message", () => ({ message: messageMocks }));
 
 import { useSessions } from ".";
+import { resetRunStoreRuntimeForTests, useRunStore } from "@/app/lib/run-store";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -84,12 +89,14 @@ function deferred<T>(): {
 }
 
 beforeEach(() => {
+  resetRunStoreRuntimeForTests();
   latest = null;
   mocks.listSessions.mockReset();
   mocks.createSession.mockReset();
   mocks.discardEmptySession.mockReset();
   mocks.renameSession.mockReset();
   mocks.removeSession.mockReset();
+  messageMocks.error.mockReset();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -214,5 +221,47 @@ describe("useSessions().create —— 列表里先有它，再切 currentId", ()
       await expect(first).resolves.toBe("s_new");
     });
     expect(api().currentId).toBe("s_new");
+  });
+
+  it("删除失败走 message.error，列表里保留那一行", async () => {
+    await mountWith([oldSession]);
+    mocks.removeSession.mockRejectedValueOnce(new Error("该会话正在运行"));
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await api().remove("s_old");
+    });
+    expect(ok).toBe(false);
+    expect(messageMocks.error).toHaveBeenCalledWith(
+      "删除会话失败：该会话正在运行",
+    );
+    expect(api().sessions.map((session) => session.id)).toEqual(["s_old"]);
+  });
+
+  it("重命名失败走 message.error，不改本地列表", async () => {
+    await mountWith([oldSession]);
+    mocks.renameSession.mockRejectedValueOnce(new Error("标题不能为空"));
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await api().rename("s_old", "");
+    });
+    expect(ok).toBe(false);
+    expect(messageMocks.error).toHaveBeenCalledWith("重命名失败：标题不能为空");
+    expect(api().sessions.map((session) => session.title)).toEqual(["旧会话"]);
+  });
+
+  it("每次切换都同步通知 run-store 当前看的是谁（保护它不被淘汰）", async () => {
+    const spy = vi.spyOn(useRunStore.getState(), "noteViewingSession");
+    await mountWith([oldSession, otherSession]);
+    expect(spy).toHaveBeenCalledWith("s_old");
+    await act(async () => {
+      api().select("s_other");
+    });
+    expect(spy).toHaveBeenLastCalledWith("s_other");
+    await act(async () => {
+      window.history.replaceState(null, "", "/?session=s_old");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(spy).toHaveBeenLastCalledWith("s_old");
+    spy.mockRestore();
   });
 });

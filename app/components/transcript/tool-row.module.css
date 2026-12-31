@@ -34,6 +34,43 @@
   color: var(--ink-faint);
 }
 
+/* 2026-12-31 行首一格的两态（形态见 workspace/prototype-process-row-icons.html）：
+   收起未悬停 → 类别图标（.stepIcon）；悬停 / 聚焦或展开 → 折叠箭头（.stepChevron，
+   指向右）；展开后箭头常驻（指向下）。⚠️ 两枚图标必须叠在同一格，另开槽位会让
+   标题文字横向跳 12–20px。 */
+.stepCat > * {
+  grid-area: 1 / 1;
+}
+
+.stepIcon {
+  transition: opacity 0.12s ease;
+}
+
+.stepChevron {
+  color: var(--ink-faint);
+  opacity: 0;
+  transform: rotate(-90deg);
+  transition:
+    opacity 0.12s ease,
+    transform 0.16s ease;
+}
+
+.step:hover .stepIcon,
+.step:focus-visible .stepIcon,
+.step[aria-expanded="true"] .stepIcon {
+  opacity: 0;
+}
+
+.step:hover .stepChevron,
+.step:focus-visible .stepChevron {
+  opacity: 1;
+}
+
+.step[aria-expanded="true"] .stepChevron {
+  opacity: 1;
+  transform: none;
+}
+
 .stepName {
   flex: none;
   color: var(--ink);

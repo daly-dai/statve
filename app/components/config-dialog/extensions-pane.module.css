@@ -220,13 +220,6 @@
   border-top: 1px solid var(--line-soft);
 }
 
-.modalError {
-  margin: 10px 0 0;
-  color: var(--pen-error);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
 @media (max-width: 760px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

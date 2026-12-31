@@ -37,19 +37,30 @@ import {
   setDraft,
   type Drafts,
 } from "@/app/lib/draft-store";
-import { useInputTrigger } from "./use-input-trigger";
+import { useInputTrigger } from "../use-input-trigger";
 import {
   eraseDraft,
   readAllDrafts,
   writeDraft,
 } from "@/app/lib/draft-store/storage";
 
+type CommandCacheEntry = {
+  /** 拉取时的全局失效号；和当前号不同 = 这份缓存已过期 */
+  epoch: number;
+  commands: CommandDescriptor[];
+};
+
+const NO_COMMANDS: CommandDescriptor[] = [];
+
+/** /clear 的待确认状态：记住是哪个会话、哪一行命令（确认后原样执行） */
+type PendingClear = { forSession: string; line: string };
+
 type UseCommandMenuOptions = {
   /** 执行命令（use-agent-run 的 runCommand：POST /api/chat/command + 刷新历史） */
   onRunCommand: (line: string) => Promise<boolean>;
   /** 普通消息发送（use-agent-run 的 send：走 SSE run）——路径回落/非命令形态 */
   onSend: (text: string) => void;
-  /** 报错（未知命令横幅；page 传给 use-agent-run 的 setError） */
+  /** 报错（未知命令 / 技能；C167 起 page 交给全局 message） */
   onError: (message: string) => void;
   /** 当前会话 id（/export 门面下载用） */
   sessionId: string;
@@ -127,27 +138,36 @@ export function useCommandMenu({
     setDrafts((state) => setDraft(state, id, text));
     writeDraft(id, text);
   }, []);
-  // ---- 命令快照（slashCatalog，Reasonix）：加载一次，按键只过滤 ----
-  const [commands, setCommands] = useState<CommandDescriptor[]>([]);
+  // ---- 命令快照（slashCatalog，Reasonix）：按会话缓存，按键只过滤 ----
+  // C165：每个 sessionId 一份缓存 + 一个全局 epoch（失效号）。配置弹框关闭 /
+  // `/reload` 成功时 epoch+1，所有会话的旧缓存一起作废；切回同一 epoch 下
+  // 已取过的会话直接用缓存，不再 GET。慢响应只在 epoch 没变时落盘，且只写
+  // 它发起时的那个 sessionId——不会把 A 的技能清单盖到 B 上。
+  const [commandCache, setCommandCache] = useState<
+    Record<string, CommandCacheEntry>
+  >({});
+  const commandCacheRef = useRef<Record<string, CommandCacheEntry>>({});
+  const [commandEpoch, setCommandEpoch] = useState(0);
+  const commandEpochRef = useRef(0);
+  const [pendingClear, setPendingClear] = useState<PendingClear | null>(null);
+  const cachedCommands = commandCache[sessionId];
   // 快照是否加载成功：失败/未完成时跳过前端命令校验、直接交后端判
   // （review 修复：快照不可用时不能拿空名单误杀合法 /compact）
-  //
-  // ⚠️ 记的是"**哪个会话**的快照已经到位"，不是一个布尔值（2026-11-11）：
-  // 技能清单随工作空间变，换会话必须重取；用布尔值就得在 effect 顶部
-  // 同步 setState 去复位，而那是 React 明确不建议的写法（eslint 直接报
-  // react-hooks/set-state-in-effect）。
-  const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
-  const commandsLoaded = loadedSessionId === sessionId;
+  const commandsLoaded = cachedCommands?.epoch === commandEpoch;
+  const commands =
+    cachedCommands?.epoch === commandEpoch
+      ? cachedCommands.commands
+      : NO_COMMANDS;
   /**
-   * 重取快照的"票数"。拨一次 +1 ⇒ 下面那个 effect 重跑。
+   * 让所有会话的命令快照一起失效（epoch+1），当前会话的 effect 会重新拉。
    *
    * 为什么需要它（2026-12-04 真机）：配置弹框里启用/关掉技能**不会换会话**，
    * 而这个快照只跟着 `sessionId` 拉 —— 于是"我启用了，面板还是没有"。
-   * 关弹框时拨一票，面板立刻跟上，且**不用重载页面**。
+   * 关弹框时拨一次，面板立刻跟上，且**不用重载页面**。
    */
-  const [reloadToken, setReloadToken] = useState(0);
   const refreshCommands = useCallback(() => {
-    setReloadToken((token) => token + 1);
+    commandEpochRef.current += 1;
+    setCommandEpoch(commandEpochRef.current);
   }, []);
   /**
    * 执行命令，并在 `/reload` 成功后重取命令快照。
@@ -164,21 +184,31 @@ export function useCommandMenu({
       }),
     [onRunCommand, refreshCommands],
   );
+  const requestClear = useCallback(
+    (line: string) => setPendingClear({ forSession: sessionId, line }),
+    [sessionId],
+  );
   const inputRef = useRef<HTMLTextAreaElement>(null); // 聚焦/自适应高度用
   const menuRef = useRef<HTMLDivElement>(null); // 面板失焦判定用
-  // 快照跟着会话走：换会话 = 换工作空间 = 换技能清单，必须重取
+  // 快照跟着会话走：缓存命中（同一 epoch）不重取；换会话 / 失效才拉
   useEffect(() => {
     // 还没选中会话（页面刚起 / 刚删干净）时没有"这个会话的命令清单"可拉 ——
     // 以前这里照样发一次 `?sessionId=`，服务端 400，控制台留两条红字
     if (!sessionId) return undefined;
-    // 会话可能在请求途中又被切走：用 cancelled 丢弃过期响应（否则慢响应会把
-    // 上一个会话的技能名单盖到新会话上）
+    const epoch = commandEpoch;
+    const cached = commandCacheRef.current[sessionId];
+    if (cached?.epoch === epoch) return undefined;
     let cancelled = false;
     fetchCommands(sessionId)
       .then((r) => {
-        if (cancelled) return;
-        setCommands(r.commands);
-        setLoadedSessionId(sessionId);
+        // 失效号变了（配置关掉 / reload）= 这份响应已过期；否则只写它自己的会话
+        if (cancelled || commandEpochRef.current !== epoch) return;
+        const next = {
+          ...commandCacheRef.current,
+          [sessionId]: { epoch, commands: r.commands },
+        };
+        commandCacheRef.current = next;
+        setCommandCache(next);
       })
       .catch(() => {
         /* 命令面板不可用不阻塞聊天（命令快照是增强，不是依赖）；
@@ -187,7 +217,12 @@ export function useCommandMenu({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, reloadToken]);
+  }, [sessionId, commandEpoch]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 切会话后旧会话的 /clear 确认框必须失效（C167）；这是一次性的会话边界
+    setPendingClear(null);
+  }, [sessionId]);
 
   // 输入框随内容长高（上限由 CSS 的 max-height 兜住）
   useEffect(() => {
@@ -247,6 +282,11 @@ export function useCommandMenu({
         inputRef.current?.focus();
         return;
       }
+      // C167：/clear 不可逆 —— 先进确认态，确认前不清草稿、不发命令
+      if (command.name === "clear") {
+        requestClear(`/${command.name}`);
+        return;
+      }
       clearInput();
       // /export 门面模式（DSH session-log-export）：命令只校验（handler
       // 不产文件），runCommand 业务成功后触发独立 GET 下载会话 JSONL。
@@ -258,7 +298,7 @@ export function useCommandMenu({
       }
       void runCommandAndRefresh(`/${command.name}`);
     },
-    [runCommandAndRefresh, sessionId, writeInput, clearInput],
+    [runCommandAndRefresh, sessionId, writeInput, clearInput, requestClear],
   );
 
   // ---- 统一触发面板（C14 乙方案）：`/` 命令与 `@` 文件共用一个状态机 ----
@@ -278,54 +318,63 @@ export function useCommandMenu({
   const submit = useCallback(() => {
     if (!input.trim() || disabled) return;
     const raw = input;
-    clearInput();
-    if (isSlashCommandLine(raw)) {
-      // 先解析：/ 开头但解析不出名字 = 路径（/foo/bar）、只有斜杠（/）、
-      // 大写/数字开头——都不是命令，按普通消息发（详案补记1：
-      // "name 含 /（路径）→ 不拦截"，review 修复：ok:true 含"按普通
-      // 消息发"语义，不能一律 runCommand）。
-      const parsed = parseSlashName(raw);
-      if (parsed === null) {
-        onSend(raw.trim());
-        return;
-      }
-      // ⭐ **提交分流（C8 T6）**：名字落在**技能**上 → 走聊天（正文交给宿主的手势
-      //    注入那条路），不走命令接口。判据取快照里的 `source`，**不另存 state** ——
-      //    所以"面板选的"和"手打的"走的是同一条判断，不会分叉。
-      if (lookupCommand(commands, parsed.name)?.source === "skill") {
-        onSend(raw.trim());
-        return;
-      }
-      // 命令形态 → 硬边界（codex SubmissionValidation）：名字未注册
-      // 报错不进模型（`/copmact` 不能当正文发给模型）。
-      // 快照未就绪（加载中/失败）时跳过前端校验，直接交后端判——
-      // 空名单会误杀合法命令（review 修复）
-      if (commandsLoaded) {
-        const names = new Set(
-          commands.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
-        );
-        const check = validateSubmission(raw, names);
-        if (!check.ok) {
-          // ⚠️ 文案必须说「命令**或技能**」—— 这是 **C8 T5 引入的缺陷**，2026-09-17
-          //    T8 验收第 ⑥ 条当场抓到的：T5 把技能也注册进了这份名单
-          //    （`source: "skill"`），于是 `/` 后面**既可能是命令也可能是技能**；
-          //    而这句话是 **C13 时代**写的（那时只有 3 个内置命令），没跟着改 ——
-          //    用户打的是个**技能**名，却被告知"**命令**"不对（用户原话：
-          //    「如果是匹配不到技能 为什么是命令匹配不到」）。
-          // ⚠️ 后端 `app/api/chat/command/route.ts` 里还有**同一句话的另一份**，
-          //    **改要一起改**。为什么不做成一个共享函数：`app/lib/command-panel`
-          //    的头注释写着「**文案是 UI 的事，不是数据的事**」（那是它的边界声明），
-          //    而为一句文案新建模块又是 §10.8 说的"假设的 seam"。所以就地改，
-          //    并在两边互相指向 —— 代价是**这两句没有测试守着**（前端是 hook、
-          //    按 §8.4 不写 jsdom 测试；后端 route 没有测试基建），**不假装测过**。
-          onError(`未知命令或技能：/${check.name}，输入 / 看清单`);
-          return;
-        }
-      }
-      void runCommandAndRefresh(raw);
+    if (!isSlashCommandLine(raw)) {
+      clearInput();
+      onSend(raw.trim());
       return;
     }
-    onSend(raw.trim());
+    // 先解析：/ 开头但解析不出名字 = 路径（/foo/bar）、只有斜杠（/）、
+    // 大写/数字开头——都不是命令，按普通消息发（详案补记1：
+    // "name 含 /（路径）→ 不拦截"，review 修复：ok:true 含"按普通
+    // 消息发"语义，不能一律 runCommand）。
+    const parsed = parseSlashName(raw);
+    if (parsed === null) {
+      clearInput();
+      onSend(raw.trim());
+      return;
+    }
+    // ⭐ **提交分流（C8 T6）**：名字落在**技能**上 → 走聊天（正文交给宿主的手势
+    //    注入那条路），不走命令接口。判据取快照里的 `source`，**不另存 state** ——
+    //    所以"面板选的"和"手打的"走的是同一条判断，不会分叉。
+    if (lookupCommand(commands, parsed.name)?.source === "skill") {
+      clearInput();
+      onSend(raw.trim());
+      return;
+    }
+    // 命令形态 → 硬边界（codex SubmissionValidation）：名字未注册
+    // 报错不进模型（`/copmact` 不能当正文发给模型）。
+    // 快照未就绪（加载中/失败）时跳过前端校验，直接交后端判——
+    // 空名单会误杀合法命令（review 修复）
+    if (commandsLoaded) {
+      const names = new Set(
+        commands.flatMap((c) => [c.name, ...(c.aliases ?? [])]),
+      );
+      const check = validateSubmission(raw, names);
+      if (!check.ok) {
+        // ⚠️ 文案必须说「命令**或技能**」—— 这是 **C8 T5 引入的缺陷**，2026-09-17
+        //    T8 验收第 ⑥ 条当场抓到的：T5 把技能也注册进了这份名单
+        //    （`source: "skill"`），于是 `/` 后面**既可能是命令也可能是技能**；
+        //    而这句话是 **C13 时代**写的（那时只有 3 个内置命令），没跟着改 ——
+        //    用户打的是个**技能**名，却被告知"**命令**"不对（用户原话：
+        //    「如果是匹配不到技能 为什么是命令匹配不到」）。
+        // ⚠️ 后端 `app/api/chat/command/route.ts` 里还有**同一句话的另一份**，
+        //    **改要一起改**。为什么不做成一个共享函数：`app/lib/command-panel`
+        //    的头注释写着「**文案是 UI 的事，不是数据的事**」（那是它的边界声明），
+        //    而为一句文案新建模块又是 §10.8 说的"假设的 seam"。所以就地改，
+        //    并在两边互相指向 —— 代价是**这两句没有测试守着**（前端是 hook、
+        //    按 §8.4 不写 jsdom 测试；后端 route 没有测试基建），**不假装测过**。
+        clearInput();
+        onError(`未知命令或技能：/${check.name}，输入 / 看清单`);
+        return;
+      }
+    }
+    // C167：/clear 不可逆 —— 先进确认态；确认前不清草稿、不发命令
+    if (parsed.name === "clear") {
+      requestClear(raw);
+      return;
+    }
+    clearInput();
+    void runCommandAndRefresh(raw);
   }, [
     input,
     disabled,
@@ -335,7 +384,18 @@ export function useCommandMenu({
     onError,
     runCommandAndRefresh,
     clearInput,
+    requestClear,
   ]);
+
+  const confirmClear = useCallback(() => {
+    const pending = pendingClear;
+    setPendingClear(null);
+    if (!pending || pending.forSession !== sessionId) return;
+    clearInput();
+    void runCommandAndRefresh(pending.line);
+  }, [pendingClear, sessionId, clearInput, runCommandAndRefresh]);
+
+  const cancelClear = useCallback(() => setPendingClear(null), []);
 
   /** textarea onKeyDown：面板先吃键（↑↓ / Enter / Esc / Tab），没吃就落回发送。
    *  Shift+Enter 换行；中文输入法选词的回车不算发送。 */
@@ -368,6 +428,10 @@ export function useCommandMenu({
     handleKeyDown,
     handleBlur,
     submit,
+    /** C167：/clear 的二次确认（null = 没打开；只对当前会话有效） */
+    pendingClear: pendingClear?.forSession === sessionId ? pendingClear : null,
+    confirmClear,
+    cancelClear,
     /** C59：会话被删时把它的草稿一起扔掉（页面在删会话的三条路径上调） */
     forgetDraft,
     /**

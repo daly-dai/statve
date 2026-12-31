@@ -22,7 +22,6 @@ import type { ConfigData, ConfigSkill } from "@/app/services/config/types";
 export function SkillsPane(input: {
   data: ConfigData | null;
   busy: string | null;
-  rowErrors: Record<string, string>;
   onToggle: (skill: ConfigSkill) => void;
   /**
    * 「＋ 手动创建技能」。参数是**新技能该写到的根**（服务端给的 `skills.writeRoot`，
@@ -32,7 +31,7 @@ export function SkillsPane(input: {
    */
   onCreateSkill?: (skillsRoot: string) => void;
 }) {
-  const { data, busy, rowErrors, onToggle, onCreateSkill } = input;
+  const { data, busy, onToggle, onCreateSkill } = input;
   const writeRoot = data?.skills.writeRoot ?? "";
   const canCreate = onCreateSkill !== undefined && writeRoot !== "";
   const createTitle = createButtonTitle(onCreateSkill !== undefined, writeRoot);
@@ -94,7 +93,6 @@ export function SkillsPane(input: {
             skill={skill}
             busy={busy !== null}
             loading={busy === `skill:${skill.name}`}
-            error={rowErrors[`skill:${skill.name}`]}
             onToggle={() => onToggle(skill)}
           />
         ))}
@@ -115,7 +113,6 @@ function SkillRow(input: {
   skill: ConfigSkill;
   busy: boolean;
   loading: boolean;
-  error?: string;
   onToggle: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -141,9 +138,6 @@ function SkillRow(input: {
         <div className={styles.meta}>
           <span className={styles.metaCommand}>{skill.root}</span>
         </div>
-        {input.error ? (
-          <div className={styles.rowError}>{input.error}</div>
-        ) : null}
       </div>
       <Switch
         checked={skill.enabled}

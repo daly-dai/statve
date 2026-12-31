@@ -22,6 +22,7 @@
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
 import styles from "./index.module.css";
 import { ApprovalModeMenu } from "../approval-mode-menu";
+import { ClearSessionConfirm } from "../clear-session-confirm";
 import type { ReactNode } from "react";
 import { TriggerMenu } from "../trigger-menu";
 import { ContextMeter } from "../context-meter";
@@ -66,14 +67,13 @@ const PRESS_SPRING = { response: 0.3, damping: 0.6 };
 type ComposerProps = {
   /** useCommandMenu 的整套返回值：输入值 / 快照 / 键盘导航 / 提交 */
   command: CommandMenuState;
-  /** 权限模式（原叫审批档位）：工具栏左侧那个下拉 + 切换失败的提示（C116） */
+  /** 权限模式（原叫审批档位）：工具栏左侧那个下拉（C116） */
   approval: {
     mode: ApprovalMode;
     onChange: (mode: ApprovalMode) => void;
     /** 「本次会话允许」过的工具名（C146）；每个名字是一颗可撤销 chip */
     allowedTools: string[];
     onRevoke: (tool: string) => void;
-    error?: string;
   };
   /** 本次 run 的运行态：发送按钮「变身」成停止键要它 */
   run: { loading: boolean; runId: string; stop: (runId: string) => void };
@@ -94,6 +94,8 @@ type ComposerProps = {
   modelNotice?: string;
   /** 空会话：卡片内顶部那行工作空间名 + 换一句 placeholder */
   empty: { visible: boolean; workspaceName?: string };
+  /** 当前会话标题：/clear 的确认框要说明清空的是哪一条（C167） */
+  sessionTitle?: string;
   /**
    * 输入台的可用性与遮挡。
    * ⚠️ C67 起**没有**"没有会话就不能发"这一档了 —— 无会话时页面根本不渲染输入台，
@@ -113,6 +115,7 @@ export function Composer({
   modelPicker,
   modelNotice,
   empty,
+  sessionTitle,
   state,
 }: ComposerProps) {
   const {
@@ -144,14 +147,6 @@ export function Composer({
             !
           </span>
           <span>{modelNotice}</span>
-        </div>
-      ) : null}
-      {approval.error ? (
-        <div className={styles.modelNotice} role="alert">
-          <span className={styles.noticeMark} aria-hidden="true">
-            !
-          </span>
-          <span>{approval.error}</span>
         </div>
       ) : null}
       <form
@@ -259,6 +254,12 @@ export function Composer({
           />
         </div>
       </form>
+      <ClearSessionConfirm
+        open={command.pendingClear !== null}
+        sessionTitle={sessionTitle}
+        onCancel={command.cancelClear}
+        onConfirm={command.confirmClear}
+      />
     </>
   );
 }

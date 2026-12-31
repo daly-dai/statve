@@ -127,7 +127,7 @@ function MessageNotice({ item }: { item: MessageItem }) {
           {item.icon === undefined ? defaultIcon(item.type) : item.icon}
         </span>
       ) : null}
-      <span className={styles.content}>{item.content}</span>
+      <div className={styles.content}>{item.content}</div>
     </div>
   );
 }

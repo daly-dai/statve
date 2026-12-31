@@ -10,7 +10,7 @@
 //   · `@` 的词边界与引号形态 ← DSH `context/file-reference/src/grammar.ts:16-25`
 //     与 pi-web `lib/file-fuzzy.ts:26-44`（两家同源：`(?:^|\s)@` + `@"…"`）。
 //   · 命令形态沿用我们自己的 `isSlashCommandLine`（`lib/commands/parse`），
-//     与 `use-command-menu.ts:222` 开面板的判据**逐字一致** —— 这是 `/` 不回归的基准。
+//     与 `app/lib/use-command-menu/index.ts` 开面板的判据**逐字一致** —— 这是 `/` 不回归的基准。
 //
 // 明确不做：
 //   · 不做 chip / 原子节点（归 C31）；这里只产出「替换哪一段、插什么文本」。

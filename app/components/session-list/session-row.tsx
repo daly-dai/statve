@@ -5,21 +5,21 @@
 // ============================================================
 // 拆出理由（code-review 气味：嵌套三目 + 多职责）：
 //   SessionList 只回答"列表长什么样"，本组件只回答"一行有几种形态"。
-//   一行 4 态：正常 / 重命名编辑 / 删除确认 / ⋯操作菜单。
+//   一行 3 态：正常 / 重命名编辑 / ⋯操作菜单。
 //
-// 状态保持提在父级（SessionList 持有 editingId/pendingDelete/draft 单值）：
-//   ——这是有意的互斥设计（同一时刻只有一行在编辑/删除）。
+// 状态保持提在父级（SessionList 持有 editingId/draft 单值）：
+//   ——这是有意的互斥设计（同一时刻只有一行在编辑）。
 //   本组件只收 props 做展示 + 转发回调，不自己持有行内状态。
-//   唯一例外：删除确认条的取消按钮 ref + 聚焦（纯行内视觉行为，与父级无关）。
+//   删除确认已改为 SessionList 里的居中弹框（ui/modal），本组件只负责把
+//   「删除」请求转给父级。
 //
 // 交互约定（抄自 SessionList 时代，未变）：
-//   点击行      → 切换会话（编辑/确认态中禁用）
+//   点击行      → 切换会话（编辑态中禁用）
 //   ⋯→重命名  → 行内输入：Enter 保存 / Esc 或失焦取消
-//   ⋯→删除    → 行内确认条：Esc 或取消退出，红字「删除」真删
+//   ⋯→删除    → 交给父级弹出二次确认弹框（本组件不直接删）
 // ============================================================
 
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
-import { Button } from "@/app/components/ui/button";
+import type { ReactNode, Ref } from "react";
 import type { SessionSummary } from "../../lib/use-sessions";
 import { formatSessionAge } from "../../lib/session-age";
 import {
@@ -41,8 +41,6 @@ type SessionRowProps = {
   current: boolean;
   /** 该行是否在重命名编辑态 */
   editing: boolean;
-  /** 该行是否在删除确认态 */
-  confirmingDelete: boolean;
   /** 重命名草稿（受控值，父级持有） */
   draft: string;
   onSelect: () => void;
@@ -51,11 +49,8 @@ type SessionRowProps = {
   onRenameDraft: (value: string) => void;
   onCommitRename: () => void;
   onCancelRename: () => void;
-  /** ⋯菜单「删除」：进入确认态（不真删） */
+  /** ⋯菜单「删除」：请父级弹出二次确认弹框（不真删） */
   onRequestDelete: () => void;
-  /** 确认条「删除」：真删 */
-  onConfirmDelete: () => void;
-  onCancelDelete: () => void;
 };
 
 /**
@@ -79,7 +74,6 @@ export function SessionRow({
   rowRef,
   current,
   editing,
-  confirmingDelete,
   draft,
   onSelect,
   onStartRename,
@@ -87,17 +81,7 @@ export function SessionRow({
   onCommitRename,
   onCancelRename,
   onRequestDelete,
-  onConfirmDelete,
-  onCancelDelete,
 }: SessionRowProps) {
-  // 确认条取消按钮：出现时聚焦（安全侧——回车=取消，不误删；
-  // 与退役的 ConfirmDialog 默认聚焦取消同款；同时让 Esc 有落点）。
-  // 行内视觉行为，不占父级状态。
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (confirmingDelete) cancelRef.current?.focus();
-  }, [confirmingDelete]);
-
   // 本会话的 run 阶段 + 阅读位置（C56 第二轮）：**点不是 phase 的投影** ——
   // "在跑 / 卡住等你"看此刻的事实，"结局"看"跑到第几次 vs 你看到第几次"。
   // 两个订阅都很轻：selector 只返回一个小字符串 / 一个引用，别的会话每帧更新
@@ -130,37 +114,10 @@ export function SessionRow({
   // 短标题也带上无妨（与显示内容相同）；比量 scrollWidth 再决定更省事也更稳。
   const fullTitle = session.title ?? session.preview ?? "新会话";
 
-  // 行内容三态互斥，优先级：删除确认 > 重命名编辑 > 正常展示。
+  // 行内容两态互斥：重命名编辑 > 正常展示。
   // （原先是嵌套三目，"哪一态"要数冒号才看得出来，改成显式分支。）
   let rowBody: ReactNode;
-  if (confirmingDelete) {
-    /* 行内删除确认（2026-08-28，替代居中 ConfirmDialog 弹框）：
-       复用行内重命名的"状态替换行内容"模式——点 ⋯→删除后，
-       该行原地变成确认条，不遮罩、不打断阅读、操作就近。
-       全站从此零模态弹框（审批/提问本就钉底部，删除就地确认）。 */
-    rowBody = (
-      <div
-        className={styles.sessionConfirm}
-        role="alert"
-        onClick={(e) => e.stopPropagation()}
-        /* Esc 取消：与重命名模式对齐（重命名有 Esc/失焦取消）。
-           焦点在确认条内（默认在取消按钮），Esc 冒泡到容器 */
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onCancelDelete();
-        }}
-      >
-        <span className={styles.confirmText}>删除后不可恢复</span>
-        <div className={styles.confirmActions}>
-          <Button ref={cancelRef} variant="default" onClick={onCancelDelete}>
-            取消
-          </Button>
-          <Button variant="primary" danger onClick={onConfirmDelete}>
-            删除
-          </Button>
-        </div>
-      </div>
-    );
-  } else if (editing) {
+  if (editing) {
     rowBody = (
       <input
         className={styles.sessionRenameInput}
@@ -218,12 +175,12 @@ export function SessionRow({
     <div
       ref={rowRef}
       className={`${styles.sessionItem}${current ? " is-current" : ""}`}
-      // 编辑/确认态中禁点：避免"正在改这一行时误切会话"
-      onClick={() => !editing && !confirmingDelete && onSelect()}
+      // 编辑态中禁点：避免"正在改这一行时误切会话"
+      onClick={() => !editing && onSelect()}
     >
       {rowBody}
 
-      {!editing && !confirmingDelete && (
+      {!editing && (
         <div className={styles.sessionTail}>
           <span className={styles.sessionTime}>{age}</span>
           {/* V2（2026-08-26）：⋯ 菜单（重命名/删除，24px 命中区）。

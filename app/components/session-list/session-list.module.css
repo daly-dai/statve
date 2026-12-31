@@ -37,42 +37,6 @@
   color: var(--ink-faint);
 }
 
-/* 会话操作被服务端拒绝（409：还有 run 在跑）时的就地提示；不弹窗、不遮列表 */
-.actionError {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 2px 10px 6px 14px;
-  padding: 7px 8px 7px 10px;
-  border-left: 2px solid var(--pen-error);
-  border-radius: 0 var(--r) var(--r) 0;
-  background: var(--plate);
-  color: var(--ink-mid);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.actionError > span {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.actionErrorClose {
-  flex: none;
-  border: none;
-  background: transparent;
-  padding: 0 2px;
-  color: var(--ink-faint);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.actionErrorClose:hover {
-  color: var(--ink);
-}
-
 /* 侧栏头部的 ＋：新增**工作空间**（不是新增会话 —— 新增会话在每组组头） */
 .sidebarAdd {
   margin-left: auto;
@@ -103,6 +67,22 @@
   min-height: 0;
   min-width: 0;
   padding: 2px 0 10px;
+  /* 2026-12-31：滚动条与右侧（transcript-pane / request-pane）保持一致 ——
+     同一套 thin + var(--line) 滑块、WebKit 下 9px 槽宽 + 3px 透明描边收细。
+     不抄 scrollbar-gutter：那是给右侧「两列同轴」用的，侧栏加了会把行整体左移。 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.sessionList::-webkit-scrollbar {
+  width: 9px;
+}
+
+.sessionList::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
 }
 
 /* C106（2026-12-14 二次改版）：当前会话的白色滑卡片 —— 位置由 JS 弹簧写
@@ -357,24 +337,20 @@
   outline: none;
 }
 
-/* 行内删除确认条（2026-08-28，替代居中 ConfirmDialog）：
-   复用行内重命名的"状态替换行内容"模式，样式按 34px 命中区（V2 口径）。
-   危险操作（删除）用 error 红，取消按钮浅底静默——与审批卡同语言 */
-.sessionConfirm {
-  flex: 1 1 auto; /* 行变成 flex 容器后，确认条要自己撑满（2026-11-17） */
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 4px 0;
+/* 删除会话 / 工作空间的二次确认弹框（ui/modal，size="confirm"）：
+   正文沿用扩展卸载确认框的排版；底栏两按钮右对齐、默认聚焦「取消」。 */
+.confirmCopy {
+  margin: 0;
+  color: var(--ink-mid);
+  font-size: 13.5px;
+  line-height: 1.75;
 }
 
-.confirmText {
-  font-family: var(--font-mono);
-  font-size: 12px; /* 整数（评审：12.5 非整数，对齐 §10.5 等宽口径） */
-  color: var(--pen-error);
-}
-
-.confirmActions {
+.confirmFooter {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--line-soft);
 }

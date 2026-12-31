@@ -17,6 +17,14 @@
   composes: stepCat from "../transcript/tool-row.module.css";
 }
 
+.stepIcon {
+  composes: stepIcon from "../transcript/tool-row.module.css";
+}
+
+.stepChevron {
+  composes: stepChevron from "../transcript/tool-row.module.css";
+}
+
 .stepName {
   composes: stepName from "../transcript/tool-row.module.css";
 }

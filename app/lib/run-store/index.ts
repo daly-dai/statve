@@ -11,7 +11,8 @@
 // 关键设计（对齐 DSH session-projection 三方分离 + opencode run 串行）：
 //   - 桶是纯数据：怎么变全在 run-fold.ts 的纯折叠里（本文件没有折叠逻辑）
 //   - 一个 run = 一个独立 readStream 消费循环，闭包捕获自己的 sessionId，
-//     帧只 foldRunFrame 写自己的桶 → 天然隔离，不需要 abort 也不需要校验
+//     帧只 foldRunFrame 写自己的桶 → 天然隔离（C165：同一会话只留一条流，
+//     startRun 先 abort 该会话之前的连接；别的会话的流不受影响）
 //   - set 只替换当前桶：`{ ...state.runs, [sessionId]: next }` —— 其他会话的
 //     桶引用不变 → 它们的订阅不触发（zustand selector 天然保证，A 每帧
 //     更新不重渲 B）
@@ -53,7 +54,12 @@ import {
 } from "../session-dot";
 import { readStream, type StreamFrame } from "../sse";
 import { applyRunSnapshot } from "../run-snapshot";
-import { HistoryCache } from "../history-cache";
+import {
+  BUCKET_LRU_DEFAULTS,
+  bucketBytes,
+  isBucketIdle,
+  pickEvictableBucketIds,
+} from "../run-bucket-lru";
 import type {
   RunningActive,
   RunningRecent,
@@ -63,12 +69,26 @@ import type {
 // 在跑流的 abort 句柄（sessionId → controller）：不进 store state——
 // controller 是运行时句柄不是 UI 状态，放 state 会让订阅误触发。
 const activeAborts = new Map<string, AbortController>();
-// 当前正在看的会话（挂 run 流时登记）。历史缓存与桶回收都按它判断
-// 「谁不能被淘汰」；不能拿 syncHistoryCache 的入参当当前会话（那可能是
-// 上一条会话晚到的历史请求）。
+// 当前正在看的会话（C165）：由 useSessions 的每次切换同步写入，只用于
+// 「淘汰空闲桶时保护它」，不再决定任何异步结果写不写、写哪儿。
 let viewingSessionId = "";
-// N8：浏览器端最近 4 个会话的历史页（当前永不淘汰）；draft 不进它
-const historyCache = new HistoryCache();
+// 会话桶的最近访问顺序（C165）：noteViewingSession / hydrate / attach 时 touch。
+// 淘汰只按它挑「最久没看的空闲非当前桶」；当前 / 在用的桶可以超上限。
+const lastUsedTicks = new Map<string, number>();
+let touchTick = 0;
+function touchSession(sessionId: string): void {
+  if (!sessionId) return;
+  touchTick += 1;
+  lastUsedTicks.set(sessionId, touchTick);
+}
+
+/** 同一会话只留一条流：先断掉之前的 controller（attach 或上一次连接），再登记新的 */
+function claimActiveController(sessionId: string): AbortController {
+  activeAborts.get(sessionId)?.abort();
+  const controller = new AbortController();
+  activeAborts.set(sessionId, controller);
+  return controller;
+}
 // 每次 run 一个自增序号（写进 reading 记录当"第几次结局"）。模块级而不是桶里：
 // 序号要跨会话单调递增，两个会话同时在跑也不能撞号。
 let runSeq = 0;
@@ -109,12 +129,8 @@ export type RunStore = {
   remoteUnread: Record<string, { runId: string; outcome: "done" | "error" }>;
   /** 已经点开看过的最近轮询结局 runId（防止同一 recent 被反复标未读） */
   remoteRead: Record<string, string>;
-  /** 会话级操作被服务端拒绝（409 等）时的侧栏提示；空串 = 不显示 */
-  sessionActionError: string;
   applyRunningSnapshot: (snapshot: RunningSummary) => void;
   acknowledgeRemote: (sessionId: string) => void;
-  setSessionActionError: (message: string) => void;
-  clearSessionActionError: () => void;
   /**
    * 看过这条会话的结局：把已读位置推到最后一次收尾。
    * 没有可推时**原样返回 state** ⇒ 可以在 effect 里放心重复调（不会自激重渲）。
@@ -132,8 +148,11 @@ export type RunStore = {
   refreshAfterDone: (sessionId: string) => Promise<void>;
   /** 打开当前会话的 run 流（首帧 snapshot / idle）；断流按 1/2/4/8s 自动重连 */
   attachRunStream: (sessionId: string) => Promise<void>;
-  /** 切走当前会话：退订它的流 + 丢草稿（服务端 run 不受影响） */
-  detachRunStream: (sessionId: string) => void;
+  /**
+   * 当前会话变了（C165）：只更新「谁不能被淘汰」的保护位，并 touch 它的
+   * 最近访问顺序。**不清任何桶、不断任何流**——切换只换当前指向。
+   */
+  noteViewingSession: (sessionId: string) => void;
   /** 手动重试 / 回到前台 / online：重新打开当前会话的 run 流 */
   retryRunConnection: (sessionId: string) => Promise<void>;
   /** 独立读数：统计 / 上下文占用 / 任务清单（不挡消息首屏） */
@@ -173,14 +192,6 @@ export const useRunStore = create<RunStore>()((set, get) => ({
   runningRecent: [],
   remoteUnread: {},
   remoteRead: {},
-  sessionActionError: "",
-  setSessionActionError: (message) => {
-    set({ sessionActionError: message });
-  },
-  clearSessionActionError: () => {
-    set({ sessionActionError: "" });
-  },
-
   applyRunningSnapshot: (snapshot) => {
     set((state) => {
       const nextUnread = { ...state.remoteUnread };
@@ -258,8 +269,8 @@ export const useRunStore = create<RunStore>()((set, get) => ({
     }));
 
     // 每个 run 一个 controller：删除会话时 abort 断流（不等服务端关流）
-    const controller = new AbortController();
-    activeAborts.set(sessionId, controller);
+    // C165：同一会话只留一条流；别的会话的 controller 不动（后台继续收帧）
+    const controller = claimActiveController(sessionId);
     // 流是否真正开始 / 是否收到了终态帧 / 是否已交给重连循环接管
     const flags = { responseStarted: false, terminal: false, handoff: false };
 
@@ -377,6 +388,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
 
   hydrate: async (sessionId) => {
     if (!sessionId) return;
+    touchSession(sessionId);
     // 先占一个带「正在加载历史」的桶：首屏能显示占位，也挡住并发重复拉取。
     set((state) => {
       const prev = state.runs[sessionId];
@@ -424,7 +436,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
           olderLoadedSeq: 0,
         });
       });
-      syncHistoryCache(sessionId);
+      trimIdleBuckets();
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       if (historySeq.get(sessionId) !== seq) return;
@@ -485,7 +497,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
           olderLoadedSeq: cur.olderLoadedSeq + 1,
         });
       });
-      syncHistoryCache(sessionId);
+      trimIdleBuckets();
     } catch (e) {
       await handleOlderFailure({ sessionId, cursor, seq, error: e });
     }
@@ -515,7 +527,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
           baseMessageCount: null,
         });
       });
-      syncHistoryCache(sessionId);
+      trimIdleBuckets();
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       if ((historySeq.get(sessionId) ?? 0) !== seq) return;
@@ -536,8 +548,9 @@ export const useRunStore = create<RunStore>()((set, get) => ({
     await attachLiveStream(sessionId);
   },
 
-  detachRunStream: (sessionId) => {
-    detachLiveStream(sessionId);
+  noteViewingSession: (sessionId) => {
+    viewingSessionId = sessionId;
+    touchSession(sessionId);
   },
 
   retryRunConnection: async (sessionId) => {
@@ -594,7 +607,8 @@ export const useRunStore = create<RunStore>()((set, get) => ({
     activeAborts.delete(sessionId);
     historySeq.delete(sessionId);
     readoutSeq.delete(sessionId);
-    historyCache.delete(sessionId);
+    lastUsedTicks.delete(sessionId);
+    if (viewingSessionId === sessionId) viewingSessionId = "";
     deletedSessions.add(sessionId);
     // 桶、阅读记录、起始时刻一起删：会话没了，"它跑了多久"也就没有意义了
     set((state) => {
@@ -657,7 +671,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
           readoutsError: "",
         });
       });
-      syncHistoryCache(sessionId);
+      trimIdleBuckets();
       return result.kind !== "error";
     } catch (e) {
       const msg = (e as Error).message;
@@ -847,45 +861,6 @@ function finishAttachedUnknown(sessionId: string): void {
   void useRunStore.getState().refreshAfterDone(sessionId);
 }
 
-function detachLiveStream(sessionId: string): void {
-  if (viewingSessionId === sessionId) viewingSessionId = "";
-  const controller = activeAborts.get(sessionId);
-  if (controller) {
-    controller.abort();
-    activeAborts.delete(sessionId);
-  }
-  useRunStore.setState((state) => {
-    const cur = state.runs[sessionId];
-    if (!cur) return state;
-    // 切走只丢「本轮实时副本」，历史页保留；服务端 run 不动
-    if (
-      cur.messages.length === 0 &&
-      !cur.loading &&
-      !cur.disconnected &&
-      cur.reconnectAttempt === 0 &&
-      !cur.pendingApproval &&
-      !cur.pendingAsk &&
-      Object.keys(cur.toolOutputs).length === 0 &&
-      !cur.compacting
-    ) {
-      return state;
-    }
-    return replaceRun(state, sessionId, {
-      ...cur,
-      messages: [],
-      loading: false,
-      error: "",
-      pendingApproval: null,
-      pendingAsk: null,
-      toolOutputs: {},
-      compacting: false,
-      reconnectAttempt: 0,
-      disconnected: false,
-      baseMessageCount: null,
-    });
-  });
-}
-
 type AttachFlags = {
   sawRunThisTry: boolean;
   terminal: boolean;
@@ -899,9 +874,9 @@ async function attachLiveStream(
   options?: { knownRun?: boolean },
 ): Promise<void> {
   if (!sessionId) return;
-  viewingSessionId = sessionId;
-  // 切回一个仍在缓存里的会话：把它的历史页标成「最近用过」（N8 LRU）
-  if (historyCache.has(sessionId)) historyCache.get(sessionId);
+  // 切回 / 重连都算「最近看过它」（C165）。viewingSessionId 由 useSessions
+  // 的 showCurrent 写，这里不再碰它——attach 的人不一定是当前用户在看的那条。
+  touchSession(sessionId);
   activeAborts.get(sessionId)?.abort();
   const controller = new AbortController();
   activeAborts.set(sessionId, controller);
@@ -1011,12 +986,10 @@ function resolveIdleAttach(sessionId: string): void {
     finishAttachedUnknown(sessionId);
     return;
   }
-  // 切回时若这段 run 已在别处结束（idle）：抓一次尾页/读数，避免看到旧画面。
-  // 首次打开时历史还在加载（historyLoading=true）就不重复发。
-  if (!cur.historyLoading && !cur.historyError) {
-    void useRunStore.getState().refreshAfterDone(sessionId);
-    void useRunStore.getState().refreshReadouts(sessionId);
-  }
+  // C165：这是一条已加载好的会话（桶就是历史缓存），服务端此刻空闲。
+  // 切回 / 重连到 idle 不再重拉历史或读数——否则「切回不重取」不成立。
+  // 本地还在跑（loading）却收到 idle 的情况，上面已经走 finishAttachedUnknown
+  // 补一次最终读取；别处启动的 run 由 /api/chat/running 轮询负责提示。
 }
 
 function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -1038,40 +1011,54 @@ function delayUnlessAborted(ms: number, signal: AbortSignal): Promise<boolean> {
 }
 
 /**
- * 把当前会话的历史页同步进 N8 的 LRU 缓存；超上限被淘汰掉的会话，
- * 它的整只 run 桶一并删掉（下次点开会重新走 hydrate；reading/runStarted 不动）。
- * 当前会话永不淘汰；草稿不进缓存。
+ * 回收空闲桶（C165）：历史页就是桶的 `historyMessages`，不再有第二份缓存。
+ * 由纯函数挑出「最久没看的空闲非当前桶」（在途 / 有草稿 / 重连中 / 等审批
+ * 的桶绝不选；当前永不淘汰）；选中的整只桶删掉，下次打开重新 hydrate。
+ * 只删桶，不动 reading / runStarted（那是产品状态，不属于缓存）。
  */
-function syncHistoryCache(sessionId: string): void {
-  const current = useRunStore.getState().runs[sessionId];
-  if (!current) return;
-  const viewing = viewingSessionId || sessionId;
-  historyCache.set(
-    {
-      sessionId,
-      messages: current.historyMessages,
-      nextCursor: current.olderCursor,
-      version: current.historyVersion,
-    },
-    viewing,
-  );
-  useRunStore.setState((state) => {
-    const runs = { ...state.runs };
+function trimIdleBuckets(): void {
+  const state = useRunStore.getState();
+  const buckets = Object.entries(state.runs).map(([id, run]) => ({
+    id,
+    bytes: bucketBytes(run),
+    idle: isBucketIdle(run),
+  }));
+  const victims = pickEvictableBucketIds({
+    buckets,
+    lastUsed: lastUsedTicks,
+    viewingId: viewingSessionId,
+    ...BUCKET_LRU_DEFAULTS,
+  });
+  if (victims.length === 0) return;
+  const victimIds = new Set(victims);
+  useRunStore.setState((current) => {
+    const runs = { ...current.runs };
     let changed = false;
-    for (const id of Object.keys(runs)) {
-      if (id === sessionId || id === viewing) continue;
-      // 还在首屏加载或正在跑的桶不删：它们可能还没进 historyCache
-      // （首屏加载刚把桶建出来，历史页还在路上）。切会话时上一条会话的
-      // 历史同步晚到，会把新会话的桶当成「不在缓存里的旧桶」删掉；
-      // 之后新会话 hydrate 的结果也因为桶已不在而丢弃，页面就永远空白。
-      if (runs[id].historyLoading || runs[id].loading) continue;
-      if (!historyCache.has(id)) {
+    for (const id of victimIds) {
+      if (id in runs) {
         delete runs[id];
         changed = true;
       }
     }
-    return changed ? { runs } : state;
+    return changed ? { runs } : current;
   });
+  for (const id of victims) lastUsedTicks.delete(id);
+}
+
+/**
+ * 测试专用：清掉模块级运行时状态（流句柄 / LRU 顺序 / 已删标记 / 序号）。
+ * 真实运行不会调用；组件测试和 store 测试共用才会需要它。
+ */
+export function resetRunStoreRuntimeForTests(): void {
+  for (const controller of activeAborts.values()) controller.abort();
+  activeAborts.clear();
+  lastUsedTicks.clear();
+  touchTick = 0;
+  viewingSessionId = "";
+  runSeq = 0;
+  deletedSessions.clear();
+  historySeq.clear();
+  readoutSeq.clear();
 }
 
 // ---- 投影订阅 hooks（组件用，不直接碰 store 内部） ----

@@ -27,7 +27,7 @@ import styles from "./process-group.module.css";
 function processBrief(steps: readonly ProcessStep[]): string {
   const { total, commands } = countToolCalls(steps);
   const parts: string[] = [];
-  if (commands > 0) parts.push(`跑了 ${commands} 条命令`);
+  if (commands > 0) parts.push(`执行了 ${commands} 条命令`);
   if (total > 0) parts.push(`调用了 ${total} 次工具`);
   return parts.join(" · ");
 }
@@ -43,7 +43,7 @@ function liveHead(steps: readonly ProcessStep[]): string {
 
 type ProcessGroupProps = {
   steps: readonly ProcessStep[];
-  /** 进行中：头上一行说"正在…"，且不可折叠 */
+  /** 进行中：头上一行说"正在…"；默认摊开，但仍可手动折叠 */
   streaming: boolean;
   collapsedByDefault: boolean;
   toolOutputs: Record<string, string> | undefined;
@@ -82,7 +82,9 @@ export function ProcessGroup({
   )
     .filter((part) => part !== "")
     .join(" · ");
-  const canCollapse = !streaming && steps.length > 0;
+  // 2026-12-31：运行中也能展开 / 收起（用户要求）—— 只要有步骤就能点。
+  // 默认摊开给实时过程看；用户手动开 / 关过就以他为准（含跑完那一刻，不覆盖）。
+  const canCollapse = steps.length > 0;
   const open = canCollapse ? (manual ?? !collapsedByDefault) : true;
 
   return (
@@ -96,9 +98,9 @@ export function ProcessGroup({
         disabled={!canCollapse}
       >
         {/* 行首箭头：**它**才是"这行能展开"的信号（下划线是分隔，两件事别挤在一起）。
-            进行中时这个槽位留空 —— 不是省事，是为了跑完那一刻文字不往左跳 20px。 */}
+            还没有步骤时这个槽位留空 —— 没东西可折，不出箭头。 */}
         <span className={styles.processLead} aria-hidden="true">
-          {canCollapse && <ChevronDownIcon size={12} />}
+          {canCollapse && <ChevronDownIcon size={16} />}
         </span>
         <span className={styles.processLabel}>{head}</span>
         {partial && (

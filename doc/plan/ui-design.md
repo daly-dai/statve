@@ -147,6 +147,10 @@ PLAN 九节写着"漂亮动画 / 复杂 UI"暂缓。这次只做了排版与信�
 
 **删除确认改造（B3-③ 联动）**：confirm-dialog（居中 mask 弹框）退役删除（-155 行），改为**行内确认条**——复用 session-list 已有的"行内重命名"模式（状态替换行内容）：点 ⋯→删除 后该行原地变成"删除后不可恢复 [取消][删除]"红字确认条。**全站从此零模态弹框**（审批/提问本就钉底部，删除就地确认），mask 彻底出局。
 
+> ⚠️ **2026-12-31 反转（C166）**：Owner 要求「删除会话应该出现二次确认弹框 我们已经封装了」+「报错应该用 message 而不是左侧顶部」。**删除会话改回居中确认弹框**（现成 `ui/modal`，`size="confirm"`，默认聚焦取消）+ 失败 `message.error`，行内确认条退役；仅针对会话删除，工作空间删除仍保留行内确认。见 `doc/plan/session-delete-confirm.md`。
+>
+> ⚠️ **2026-12-31 再反转（C167）**：二次确认与报错提示全站统一 —— 删除工作空间也改为居中确认弹框（`ui/modal`），**行内确认条全部退役**；一次操作失败统一走 `ui/message`，`/clear` 补确认。见 `doc/plan/confirm-message-unify.md`。
+
 **keys.ts seam 设计**（教学点）：收**最小结构**（`{ctrlKey,metaKey,altKey}` / `{tagName?}`）而非真实 DOM 事件 → node 环境直接单测（B8 ① 许可），无需 jsdom。接入：approval-dialog 内联判定搬出、menu 补 isPlainKey 防护。
 
 **待办（B3 遗留，未排期）**：

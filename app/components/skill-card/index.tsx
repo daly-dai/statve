@@ -19,7 +19,7 @@
 
 import { useState } from "react";
 import { Button } from "@/app/components/ui/button";
-import { SparklesIcon } from "../ui/icons";
+import { ChevronDownIcon, SparklesIcon } from "../ui/icons";
 import styles from "./index.module.css";
 
 type SkillCardProps = {
@@ -53,7 +53,10 @@ export function SkillCard({ name, payload }: SkillCardProps) {
         data-injected="true"
       >
         <span className={styles.stepCat} aria-hidden="true">
-          <SparklesIcon size={14} />
+          {/* 与工具行同一格两态（2026-12-31）：默认 Sparkles，悬停 / 展开换箭头；
+              尺寸与工具行一致：类别图标 14px、箭头 16px（视觉对齐） */}
+          <SparklesIcon size={14} className={styles.stepIcon} />
+          <ChevronDownIcon size={16} className={styles.stepChevron} />
         </span>
         <span className={styles.stepName}>/{name}</span>
         <span className={styles.stepArg}>上下文注入</span>

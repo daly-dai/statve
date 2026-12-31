@@ -20,6 +20,7 @@ import dialogStyles from "./config-dialog.module.css";
 import styles from "./extensions-pane.module.css";
 import { Button } from "@/app/components/ui/button";
 import { Modal } from "@/app/components/ui/modal";
+import { message } from "@/app/components/ui/message";
 import { Switch } from "@/app/components/ui/switch";
 import {
   checkExtension,
@@ -43,11 +44,9 @@ export function ExtensionsPane() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [busyFile, setBusyFile] = useState<string | null>(null);
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [check, setCheck] = useState<CheckState | null>(null);
   const [uninstallFile, setUninstallFile] = useState<string | null>(null);
   const [uninstallBusy, setUninstallBusy] = useState(false);
-  const [uninstallError, setUninstallError] = useState<string | null>(null);
   const checkToken = useRef(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -60,7 +59,6 @@ export function ExtensionsPane() {
       const next = await getExtensionsConfig({ signal });
       if (signal?.aborted) return;
       setData(next);
-      setRowErrors({});
       setSelectedFile((previous) =>
         previous !== null && next.items.some((item) => item.file === previous)
           ? previous
@@ -76,6 +74,7 @@ export function ExtensionsPane() {
   // 挂载（切到本 tab）时读；切走 / 关弹框 abort。每次切回来都重新挂载重读。
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 打开即读：loading / error 只能由这次请求驱动（同 C46 既有成因）
     void load(controller.signal);
     return () => {
       controller.abort();
@@ -91,7 +90,6 @@ export function ExtensionsPane() {
   async function toggleExtension(item: ExtensionConfigItem): Promise<void> {
     if (busyFile !== null) return;
     setBusyFile(item.file);
-    setRowErrors((previous) => withoutKey(previous, item.file));
     try {
       await setExtensionEnabled({
         file: item.file,
@@ -99,10 +97,9 @@ export function ExtensionsPane() {
       });
       await load();
     } catch (error) {
-      setRowErrors((previous) => ({
-        ...previous,
-        [item.file]: messageOf(error),
-      }));
+      message.error(
+        `${item.enabled ? "停用" : "启用"}扩展「${item.file}」失败：${messageOf(error)}`,
+      );
     } finally {
       setBusyFile(null);
     }
@@ -135,20 +132,17 @@ export function ExtensionsPane() {
   function openUninstall(): void {
     if (!selected) return;
     setUninstallFile(selected.file);
-    setUninstallError(null);
   }
 
   function closeUninstall(): void {
     if (uninstallBusy) return;
     setUninstallFile(null);
-    setUninstallError(null);
   }
 
   async function confirmUninstall(): Promise<void> {
     if (!uninstallFile || uninstallBusy) return;
     const file = uninstallFile;
     setUninstallBusy(true);
-    setUninstallError(null);
     try {
       await deleteExtension({ file });
       setUninstallFile(null);
@@ -157,7 +151,7 @@ export function ExtensionsPane() {
       setCheck(null);
       await load();
     } catch (error) {
-      setUninstallError(messageOf(error));
+      message.error(`卸载「${file}」失败：${messageOf(error)}`);
     } finally {
       setUninstallBusy(false);
     }
@@ -199,7 +193,6 @@ export function ExtensionsPane() {
               item={item}
               selected={item.file === selectedFile}
               busyFile={busyFile}
-              error={rowErrors[item.file]}
               onSelect={() => selectExtension(item.file)}
               onToggle={() => void toggleExtension(item)}
             />
@@ -272,11 +265,6 @@ export function ExtensionsPane() {
           <p className={styles.confirmCopy}>
             只删这个入口文件，同目录的辅助文件会留下。不可恢复。
           </p>
-          {uninstallError ? (
-            <p className={styles.modalError} role="alert">
-              {uninstallError}
-            </p>
-          ) : null}
         </Modal>
       ) : null}
     </section>
@@ -287,11 +275,10 @@ function ExtensionRow(input: {
   item: ExtensionConfigItem;
   selected: boolean;
   busyFile: string | null;
-  error?: string;
   onSelect: () => void;
   onToggle: () => void;
 }) {
-  const { item, selected, busyFile, error } = input;
+  const { item, selected, busyFile } = input;
   return (
     <li
       className={styles.item}
@@ -315,7 +302,6 @@ function ExtensionRow(input: {
           onChange={input.onToggle}
         />
       </div>
-      {error ? <div className={dialogStyles.rowError}>{error}</div> : null}
     </li>
   );
 }
@@ -432,16 +418,6 @@ function filePathOf(root: string, file: string): string {
   return root.endsWith("\\") || root.endsWith("/")
     ? `${root}${file}`
     : `${root}${separator}${file}`;
-}
-
-function withoutKey(
-  record: Record<string, string>,
-  key: string,
-): Record<string, string> {
-  if (!(key in record)) return record;
-  const next = { ...record };
-  delete next[key];
-  return next;
 }
 
 function messageOf(error: unknown): string {

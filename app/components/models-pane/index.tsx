@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/app/components/ui/button";
+import { message } from "@/app/components/ui/message";
 import {
   BracesIcon,
   ChevronRightIcon,
@@ -38,7 +39,8 @@ const LAST_MODEL_HINT = "只剩 1 个模型，不能单独删除；要清掉请�
 export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
   const [data, setData] = useState<ModelsConfigDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  // 加载失败是“页面状态”，留在原地；一次操作失败（如改默认模型）走 message（C167）
+  const [loadError, setLoadError] = useState("");
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   /** 单模型默认展开；这里只记用户主动收起的（多模型仍用 expandedKeys 记展开） */
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
@@ -54,9 +56,9 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
     setLoading(true);
     try {
       setData(await getModelsConfig());
-      setError("");
+      setLoadError("");
     } catch (err) {
-      setError(messageOf(err));
+      setLoadError(messageOf(err));
     } finally {
       setLoading(false);
     }
@@ -138,13 +140,12 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
     const provider = value.slice(0, index);
     const model = value.slice(index + 2);
     setBusy(true);
-    setError("");
     try {
       await setDefaultModel({ ref: { provider, model } });
       await load();
       onChanged?.();
     } catch (err) {
-      setError(messageOf(err));
+      message.error(`设置默认模型失败：${messageOf(err)}`);
     } finally {
       setBusy(false);
     }
@@ -173,9 +174,9 @@ export function ModelsPane({ onChanged }: { onChanged?: () => void } = {}) {
         </Button>
       </div>
 
-      {error ? (
+      {loadError ? (
         <div className={styles.error} role="alert">
-          {error}
+          {loadError}
         </div>
       ) : null}
       {data?.mockMode ? (

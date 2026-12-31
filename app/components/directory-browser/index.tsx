@@ -35,8 +35,6 @@ import { Modal } from "../ui/modal";
 type DirectoryBrowserProps = {
   /** 正在提交（登记中）：按钮禁用，避免连点建出两条记录 */
   busy?: boolean;
-  /** 服务端拒绝的原因（409 已登记 / 400 路径不对 …），原样显示 */
-  error?: string | null;
   /** 会显示在页脚："将加为工作空间：<path>" */
   onPick: (path: string) => void;
   onClose: () => void;
@@ -44,7 +42,6 @@ type DirectoryBrowserProps = {
 
 export function DirectoryBrowser({
   busy = false,
-  error = null,
   onPick,
   onClose,
 }: DirectoryBrowserProps) {
@@ -143,9 +140,9 @@ export function DirectoryBrowser({
         onEnter={load}
       />
 
-      {loadError || error ? (
+      {loadError ? (
         <p className={styles.error} role="status">
-          {loadError ?? error}
+          {loadError}
         </p>
       ) : null}
     </Modal>

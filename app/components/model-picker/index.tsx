@@ -14,21 +14,32 @@ import {
   CheckIcon,
   ChevronDownIcon,
 } from "@/app/components/ui/icons";
-import {
-  getModelsPicker,
-  setSessionModel,
-  setSessionReasoning,
-} from "@/app/services/models";
+import { message } from "@/app/components/ui/message";
+import { setSessionModel, setSessionReasoning } from "@/app/services/models";
 import type {
   ModelsPickerDto,
   ReasoningLevel,
 } from "@/app/services/models/types";
+import { useModelPickerCache } from "@/app/lib/use-model-picker-cache";
 import styles from "./model-picker.module.css";
 
 type Current = ModelsPickerDto["current"];
 type OpenPanel = "model" | "reasoning" | null;
 
-// eslint-disable-next-line complexity -- 模型与思考两个面板共用同一份取数/错误/开关状态，分支是显隐与请求状态映射
+type UiState = {
+  forSession: string;
+  openPanel: OpenPanel;
+  switching: boolean;
+  savingReasoning: boolean;
+};
+
+const IDLE_UI: Pick<UiState, "openPanel" | "switching" | "savingReasoning"> = {
+  openPanel: null,
+  switching: false,
+  savingReasoning: false,
+};
+
+// eslint-disable-next-line complexity -- 模型与思考两个面板共用同一份取数/开关状态，分支是显隐与请求状态映射
 export function ModelPicker({
   sessionId,
   disabled,
@@ -45,42 +56,66 @@ export function ModelPicker({
   /** 切换成功：让页面刷新上下文读数 / 记住这是新模型 */
   onChanged?: (current: Current) => void;
 }) {
-  const [data, setData] = useState<ModelsPickerDto | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
-  const [switching, setSwitching] = useState(false);
-  const [savingReasoning, setSavingReasoning] = useState(false);
-  const [panelError, setPanelError] = useState("");
-  const [reasonError, setReasonError] = useState("");
+  // C165：模型清单按会话缓存（token = 配置刷新号）；切回不重取、不闪「加载模型…」
+  const {
+    data,
+    loading,
+    error: loadError,
+    retry,
+    updateData,
+  } = useModelPickerCache(sessionId, refreshToken);
+  // 弹层 / 进行中是「这一次打开」的瞬态，和缓存分开；切会话即清
+  const [ui, setUi] = useState<UiState>({
+    forSession: sessionId,
+    ...IDLE_UI,
+  });
+  const sessionIdRef = useRef(sessionId);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const reasonTriggerRef = useRef<HTMLButtonElement>(null);
   const reasonPanelRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<HTMLSpanElement>(null);
   const onCurrentChangeRef = useRef(onCurrentChange);
+  const onChangedRef = useRef(onChanged);
   useEffect(() => {
     onCurrentChangeRef.current = onCurrentChange;
   }, [onCurrentChange]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const next = await getModelsPicker(sessionId);
-      setData(next);
-      setLoadError("");
-      onCurrentChangeRef.current?.(next.current);
-    } catch (error) {
-      setLoadError(messageOf(error));
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    onChangedRef.current = onChanged;
+  }, [onChanged]);
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
   }, [sessionId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 进入页面 / 配置变更后必须发 GET，loading/data 只能由请求结果驱动
-    void load();
-  }, [load, refreshToken]);
+    // C165：切会话只清交互瞬态；模型缓存按 sessionId 独立保留
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 瞬态 UI 必须随会话换掉，缓存与它分开
+    setUi({ forSession: sessionId, ...IDLE_UI });
+  }, [sessionId]);
+
+  const uiNow = ui.forSession === sessionId ? ui : IDLE_UI;
+  const { openPanel, switching, savingReasoning } = uiNow;
+
+  const patchUi = useCallback(
+    (
+      patch: Partial<Omit<UiState, "forSession">>,
+      target: string = sessionId,
+    ): void => {
+      setUi((prev) => ({
+        ...(prev.forSession === target
+          ? prev
+          : { forSession: target, ...IDLE_UI }),
+        ...patch,
+      }));
+    },
+    [sessionId],
+  );
+
+  // 当前会话的模型数据变了（首次加载 / 切回缓存 / 选择了新模型）就回填页面；
+  // 别的会话的慢响应只更新它自己的缓存，不借当前会话的名义回填。
+  useEffect(() => {
+    if (data) onCurrentChangeRef.current?.(data.current);
+  }, [sessionId, data]);
 
   const reasoning = data?.reasoning ?? { current: null, options: [] };
   const showReasoning = reasoning.options.length > 1;
@@ -95,11 +130,11 @@ export function ModelPicker({
       ) {
         return;
       }
-      setOpenPanel(null);
+      patchUi({ openPanel: null });
     };
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
-      setOpenPanel(null);
+      patchUi({ openPanel: null });
       (activePanel === "model"
         ? triggerRef
         : reasonTriggerRef
@@ -111,7 +146,7 @@ export function ModelPicker({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [activePanel]);
+  }, [activePanel, patchUi]);
 
   useEffect(() => {
     if (!activePanel || !data) return undefined;
@@ -132,52 +167,61 @@ export function ModelPicker({
   }, [activePanel, data]);
 
   async function pick(provider: string, model: string): Promise<void> {
+    const target = sessionId;
+    const token = refreshToken;
     const current = data?.current;
     if (current && current.provider === provider && current.model === model) {
-      setOpenPanel(null);
+      patchUi({ openPanel: null });
       return;
     }
-    setSwitching(true);
-    setPanelError("");
+    patchUi({ switching: true }, target);
     try {
-      const result = await setSessionModel({ sessionId, provider, model });
-      setData((previous) =>
-        previous
-          ? {
-              ...previous,
-              current: result.current,
-              reasoning: result.reasoning,
-            }
-          : previous,
-      );
-      onCurrentChangeRef.current?.(result.current);
-      setOpenPanel(null);
-      setReasonError("");
-      onChanged?.(result.current);
+      const result = await setSessionModel({
+        sessionId: target,
+        provider,
+        model,
+      });
+      updateData(target, token, (previous) => ({
+        ...previous,
+        current: result.current,
+        reasoning: result.reasoning,
+      }));
+      if (sessionIdRef.current === target) {
+        patchUi({ openPanel: null }, target);
+        onChangedRef.current?.(result.current);
+      }
     } catch (error) {
-      setPanelError(messageOf(error));
+      message.error(`切换模型失败：${messageOf(error)}`);
     } finally {
-      setSwitching(false);
+      if (sessionIdRef.current === target) {
+        patchUi({ switching: false }, target);
+      }
     }
   }
 
   async function pickReasoning(level: ReasoningLevel): Promise<void> {
+    const target = sessionId;
+    const token = refreshToken;
     if (reasoning.current === level) {
-      setOpenPanel(null);
+      patchUi({ openPanel: null });
       return;
     }
-    setSavingReasoning(true);
-    setReasonError("");
+    patchUi({ savingReasoning: true }, target);
     try {
-      const result = await setSessionReasoning({ sessionId, level });
-      setData((previous) =>
-        previous ? { ...previous, reasoning: result.reasoning } : previous,
-      );
-      setOpenPanel(null);
+      const result = await setSessionReasoning({ sessionId: target, level });
+      updateData(target, token, (previous) => ({
+        ...previous,
+        reasoning: result.reasoning,
+      }));
+      if (sessionIdRef.current === target) {
+        patchUi({ openPanel: null }, target);
+      }
     } catch (error) {
-      setReasonError(messageOf(error));
+      message.error(`修改思考强度失败：${messageOf(error)}`);
     } finally {
-      setSavingReasoning(false);
+      if (sessionIdRef.current === target) {
+        patchUi({ savingReasoning: false }, target);
+      }
     }
   }
 
@@ -187,7 +231,6 @@ export function ModelPicker({
   const reasonDisabled = disabled || switching || savingReasoning;
   const hasGroups = (data?.groups.length ?? 0) > 0;
   const showPanelMessage = panelMessageOf({
-    panelError,
     loadError,
     current,
     loadErrorFromData: data?.error,
@@ -209,14 +252,13 @@ export function ModelPicker({
           }
           title={current?.providerName}
           onClick={() => {
-            setPanelError("");
-            setReasonError("");
             if (activePanel === "model") {
-              setOpenPanel(null);
+              patchUi({ openPanel: null });
               return;
             }
-            setOpenPanel("model");
-            void load();
+            patchUi({ openPanel: "model" });
+            // 只有没有缓存 / 上次失败时才重取；切回已取过的会话不再 GET
+            if (!data && !loading) retry();
           }}
         >
           <span className={styles.value}>{triggerLabel}</span>
@@ -304,9 +346,9 @@ export function ModelPicker({
             aria-label={`思考强度：${reasoning.current ?? ""}`}
             title={`思考强度：${reasoning.current ?? ""}`}
             onClick={() => {
-              setReasonError("");
-              setPanelError("");
-              setOpenPanel(activePanel === "reasoning" ? null : "reasoning");
+              patchUi({
+                openPanel: activePanel === "reasoning" ? null : "reasoning",
+              });
             }}
           >
             <BrainIcon size={14} className={styles.reasonIcon} />
@@ -326,11 +368,6 @@ export function ModelPicker({
               aria-label="思考强度"
               onKeyDown={onListKeyDown}
             >
-              {reasonError ? (
-                <div className={styles.reasonError} role="alert">
-                  {reasonError}
-                </div>
-              ) : null}
               <div className={styles.reasonOptions}>
                 {reasoning.options.map((level) => {
                   const checked = reasoning.current === level;
@@ -395,15 +432,12 @@ function triggerLabelOf(current: Current, loading: boolean): string {
 }
 
 function panelMessageOf(input: {
-  panelError: string;
   loadError: string;
   current: Current;
   loadErrorFromData: string | undefined;
   hasGroups: boolean;
 }): string {
-  const { panelError, loadError, current, loadErrorFromData, hasGroups } =
-    input;
-  if (panelError) return panelError;
+  const { loadError, current, loadErrorFromData, hasGroups } = input;
   if (loadError) return loadError;
   if (current?.error) return current.error;
   if (loadErrorFromData) return loadErrorFromData;
