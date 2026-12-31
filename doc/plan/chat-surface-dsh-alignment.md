@@ -942,6 +942,17 @@ case "reasoning_update":
 
 **实现落点**：`app/components/transcript/tool-row.tsx` + `.module.css`（`stepIcon` / `stepChevron`，技能卡通过 `composes` 复用同一套类）、`reasoning-row.tsx` + `.module.css`（灯泡 + 箭头同格）、`skill-card/index.tsx` + `.module.css`（补两枚图标与 compose）、`process-group.module.css`（箭头方向）；`app/components/transcript/index.test.tsx` 补 3 条结构用例（工具 / 思考 / 技能行都含两枚 svg 且可展开）⇒ 7 条全绿。
 
+**尺寸（2026-12-31 二改，用户选「视觉对齐」）**：上一版三种图标各用原尺寸 —— 工具类别图标 14px、灯泡 13px、折叠箭头 12px，看起来不一致。根因是箭头图形在 24 网格里只占 12×6（终端是 16×14、灯泡约 13×17），同样 14px 也会显得小。定案（原型 `workspace/prototype-process-row-icon-sizes.html`，用户选方案 B）：
+
+| 图标 | 尺寸 |
+|---|---|
+| 语义图标（终端 / 书 / 放大镜 / 笔 / 火花） | 14px（不变） |
+| 思考行灯泡 | 13 → **14px** |
+| 行内折叠箭头（工具 / 思考 / 技能行） | 12 → **16px** |
+| 过程组头的箭头 + 槽位 | 12 → **16px**（槽位同步放宽，文字右移 4px） |
+
+`index.test.tsx` 同步钉住尺寸断言（类别图标 14 / 箭头 16、过程组头箭头 16）。
+
 ---
 
 ## 五、验收
