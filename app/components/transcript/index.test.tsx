@@ -109,3 +109,81 @@ describe("过程组头的展开 / 收起", () => {
     expect(container.querySelector("[aria-expanded]")).toBeNull();
   });
 });
+
+function rowButton(text: string): HTMLButtonElement {
+  const button = Array.from(
+    container.querySelectorAll<HTMLButtonElement>("button"),
+  ).find((candidate) => (candidate.textContent ?? "").includes(text));
+  if (button === undefined) throw new Error(`找不到包含「${text}」的按钮`);
+  return button;
+}
+
+describe("过程行的行首图标（2026-12-31：同一格两态）", () => {
+  // 行首那一格的「悬停 / 展开换箭头」由 CSS 开关（jsdom 不算样式），
+  // 这里守住结构前提：**两枚图标都在同一格里**，且点击仍能展开 / 收起。
+  it("工具行：行首同一格内有类别图标 + 折叠箭头，点击可展开", () => {
+    render(
+      {
+        ...runningTurn,
+        prompt: "",
+        steps: [
+          {
+            kind: "tool",
+            id: "call-1",
+            name: "bash",
+            category: "command",
+            args: { command: "pnpm lint" },
+            status: "ok",
+            result: "ok",
+          },
+        ],
+      },
+      true,
+    );
+    const row = rowButton("bash");
+    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => row.click());
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("原始 JSON");
+  });
+
+  it("思考行：灯泡与箭头同在一格（两个 svg），点击展开", () => {
+    render(
+      {
+        ...runningTurn,
+        prompt: "",
+        steps: [{ kind: "reasoning", text: "先把行首统一成一格。" }],
+      },
+      true,
+    );
+    const row = rowButton("思考");
+    expect(row.querySelectorAll("svg")).toHaveLength(2);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => row.click());
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(container.textContent).toContain("先把行首统一成一格。");
+  });
+
+  it("技能注入行：同样带类别图标 + 折叠箭头", () => {
+    render(
+      {
+        ...runningTurn,
+        prompt: "",
+        steps: [
+          {
+            kind: "note",
+            note: "skill",
+            label: "上下文注入",
+            name: "code-review",
+            text: "---\nname: code-review\n---",
+          },
+        ],
+      },
+      true,
+    );
+    expect(rowButton("/code-review").querySelectorAll("svg")).toHaveLength(2);
+  });
+});
