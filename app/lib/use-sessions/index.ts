@@ -18,7 +18,7 @@
 //   listSessions / createSession / renameSession / removeSession
 // ============================================================
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   listSessions,
   createSession,
@@ -26,8 +26,8 @@ import {
   renameSession,
   removeSession,
 } from "@/app/services/sessions";
-import { sessionIdFromSearch, withSessionInSearch } from "./session-url";
-import { useRunStore } from "./run-store";
+import { sessionIdFromSearch, withSessionInSearch } from "../session-url";
+import { useRunStore } from "../run-store";
 import { DEFAULT_SESSION_TITLE } from "@/lib/types";
 import { firstMessageTitle } from "@/lib/session-title";
 
@@ -39,10 +39,21 @@ import type { SessionSummary } from "@/app/services/sessions/types";
 export function useSessions() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [currentId, setCurrentId] = useState("");
+  // currentId 的同步副本：异步流程（create）await 回来时要判断「用户是否
+  // 已经切走」，而 state 在闭包里是旧值 —— 所以每次切换都在这里同步写一份。
+  const currentIdRef = useRef("");
+  // 同一时刻只允许一次「新建」在路上（防快速连点建出两条空会话）。
+  const creatingRef = useRef(false);
   // C67：初值是 **true**。首屏（含服务端渲染的那一版 HTML）在列表回来之前
   // 什么都别画 —— 否则"没有会话"那句话会先出现、被客户端 effect 的 loading 抹掉、
   // 然后又出现（闪三下）。页面用 `stageModeOf` 区分"加载中"与"真的没有会话"。
   const [loading, setLoading] = useState(true);
+
+  /** 切换当前会话（state + 同步副本一起写） */
+  const showCurrent = useCallback((id: string) => {
+    currentIdRef.current = id;
+    setCurrentId(id);
+  }, []);
 
   /** 拉列表；返回最新列表，供 create/remove 决定切到哪 */
   const refresh = useCallback(
@@ -77,11 +88,11 @@ export function useSessions() {
         window.location.search,
         list.map((session) => session.id),
       );
-      setCurrentId((prev) => prev || fromUrl || list[0]?.id || "");
+      showCurrent(currentIdRef.current || fromUrl || list[0]?.id || "");
     }
     load();
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, showCurrent]);
 
   // 当前会话 → URL `?session=`（刷新 / 后退能回到同一条；非法 id 不写）
   useEffect(() => {
@@ -96,31 +107,18 @@ export function useSessions() {
     const onPopState = (): void => {
       const known = sessions.map((session) => session.id);
       const id = sessionIdFromSearch(window.location.search, known);
-      setCurrentId(id ?? sessions[0]?.id ?? "");
+      showCurrent(id ?? sessions[0]?.id ?? "");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [sessions]);
+  }, [sessions, showCurrent]);
 
-  const select = useCallback((id: string) => {
-    useRunStore.getState().clearSessionActionError();
-    setCurrentId(id);
-  }, []);
-
-  const create = useCallback(
-    async (workspaceId: string, title?: string) => {
-      try {
-        const data = await createSession(
-          title ? { workspaceId, title } : { workspaceId },
-        );
-        setCurrentId(data.id); // 新建即切换
-        await refresh();
-        return data.id;
-      } catch {
-        return "";
-      }
+  const select = useCallback(
+    (id: string) => {
+      useRunStore.getState().clearSessionActionError();
+      showCurrent(id);
     },
-    [refresh],
+    [showCurrent],
   );
 
   /**
@@ -142,6 +140,39 @@ export function useSessions() {
       return false; // 清理是可选动作，失败不打扰用户
     }
   }, []);
+
+  const create = useCallback(
+    async (workspaceId: string, title?: string) => {
+      // 创建 = POST 建会话 → 刷新列表 → 切过去。这中间有两个必须防的缝
+      // （2026-12-30，浏览器实测出来的）：用户又点了一次「+」（会建出两条），
+      // 或用户已经切去了别的会话（完成后被拉回新会话、空会话留在列表里）。
+      if (creatingRef.current) return "";
+      creatingRef.current = true;
+      const startedOn = currentIdRef.current;
+      try {
+        const data = await createSession(
+          title ? { workspaceId, title } : { workspaceId },
+        );
+        // 先等列表刷新回来，再切 currentId：本文件就是列表的唯一来源；
+        // 先切的话页面会有一小段指着「列表里不存在的会话」——空会话卡片
+        // 顶部的工作空间名靠它反查，会先消失再出现，卡片高度一跳。
+        await refresh();
+        if (currentIdRef.current !== startedOn) {
+          // 用户已经切走：不要把他拉回新会话；刚建的空会话按规则删掉。
+          // 服务端 ?ifEmpty=1 会再确认（万一那边已经有消息就保留）。
+          await discardEmpty(data.id);
+          return "";
+        }
+        showCurrent(data.id); // 新建即切换 —— 此时列表里已经有它
+        return data.id;
+      } catch {
+        return "";
+      } finally {
+        creatingRef.current = false;
+      }
+    },
+    [refresh, discardEmpty, showCurrent],
+  );
 
   const rename = useCallback(
     async (id: string, title: string) => {
@@ -188,10 +219,7 @@ export function useSessions() {
         useRunStore.getState().deleteRun(id);
         const list = await refresh();
         // 删的是当前会话 → 切到列表第一个（决策：不自动新建）
-        setCurrentId((prev) => {
-          if (prev !== id) return prev;
-          return list[0]?.id ?? "";
-        });
+        if (currentIdRef.current === id) showCurrent(list[0]?.id ?? "");
         return true;
       } catch (e) {
         // 2026-08-26：原来静默吞错 → 「点了删除没反应」。留警告便于排查
@@ -201,7 +229,7 @@ export function useSessions() {
         return false;
       }
     },
-    [refresh],
+    [refresh, showCurrent],
   );
 
   return {

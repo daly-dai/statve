@@ -109,7 +109,6 @@ export default function Home() {
     loading,
     error,
     runId,
-    model,
     send,
     stats,
     pendingApproval,
@@ -192,14 +191,15 @@ export default function Home() {
   // `startRun` 写、刷新后为空 —— 因为刷新后本来也没有 run 在连（C27 还没做）。
   const liveSince = useRunStore((s) => s.runStarted[currentId]);
 
-  // 当前会话属于哪个工作空间（空会话时把它显示在输入框卡片顶部 —— 只读）
-  const workspaceName = useMemo(
+  // 当前会话属于哪个工作空间（卡片顶部显示名字；再点同组的「+」靠它判断）
+  const currentGroup = useMemo(
     () =>
       groups.find((group) =>
         group.sessions.some((session) => session.id === currentId),
-      )?.title,
+      ),
     [groups, currentId],
   );
+  const workspaceName = currentGroup?.title;
 
   // 列表保鲜（2026-08-26 修，2026-09-02 B22 升级）：
   // 会话列表只在 挂载/新建/重命名/删除 时刷新，聊天后不刷 → 停在旧快照：
@@ -255,8 +255,7 @@ export default function Home() {
   // "我还没看见的结局"，而当前会话按规则不点（`app/lib/session-dot`）。
   // 新会话（一条消息都没有）连 tab / 空态品牌行都不显示。
   const showTabs = hasConversation(sessions, currentId, messages.length);
-  // 空会话：输入台居中 + 提示"先开个会话"（判据和 tab 的显隐是同一个，
-  // 所以只算一次 —— 两个 `!showTabs` 各写各的迟早会漂）
+  // 空会话：输入台居中（判据和 tab 的显隐同一个 —— 两个 `!showTabs` 迟早会漂）
   const emptyStage = !showTabs;
 
   // 右栏现在有三种模式（C67）：加载中 / 无会话 / 有会话。两个纯函数把分支从
@@ -281,10 +280,14 @@ export default function Home() {
               select(id);
             }}
             onCreateSession={(workspaceId) => {
-              // 离开当前这条（空的话一起丢）+ 切回对话视图（新会话没有轨迹可看）
-              discardUntouched();
               setTab("chat");
-              create(workspaceId);
+              // 已经在这个工作空间的新会话里：再点「+」不建会话、也不发请求
+              if (emptyStage && currentGroup?.workspaceId === workspaceId)
+                return;
+              // 先建新会话并切过去，**再**丢旧的空会话（2026-12-30）
+              void create(workspaceId).then((id) => {
+                if (id) discardUntouched();
+              });
             }}
             onRename={(id, title) => {
               rename(id, title);
@@ -345,12 +348,9 @@ export default function Home() {
           <NoSessionHint visible={stageMode === "no-session"} />
           {stageMode === "session" ? (
             <>
-              {/* 1. 会话标题行（右栏第一行）：标题 + 模型名。
-              新会话（标题空 / 还是「新会话」）不显示标题，只留右边 —— 规则在组件里。 */}
-              <SessionBar
-                label={labelOfSession(sessions, currentId)}
-                model={currentModel?.modelName ?? model}
-              />
+              {/* 1. 会话标题行（右栏第一行）：只显示标题（模型名只放在输入框的模型选择器里）。
+              新会话（标题空 / 还是「新会话」）整行收起 —— 规则在组件里。 */}
+              <SessionBar label={labelOfSession(sessions, currentId)} />
               {/* A3 顶部 tab：对话 / 轨迹 / 请求（C87）。指令台在 .stage 的最后一行，
               三个 tab 共用它——切走也照样能发消息（B17④ 的常驻输入框）。
               ⚠️ 新会话不显示 tab（没有对话也没有轨迹可看，显示切换器只是噪音）。 */}
@@ -477,12 +477,12 @@ export default function Home() {
             setBrowserBusy(true);
             const workspace = await createWorkspace(path);
             if (workspace) {
-              // 新增工作空间 = 换一条会话：先丢掉当前那条空的
-              discardUntouched();
               // ⭐ 立刻在这个新工作空间里开一条会话并选中（2026-11-17 用户定）：
               // 不开的话用户会停在"空间建好了、却没地方可以说话"的空档里。
               // 这条会话若一直没消息，会在离开时/下次打开页面时被清掉（判据在服务端）。
-              await create(workspace.id);
+              const createdId = await create(workspace.id);
+              // 切过去之后再丢旧空会话，避免卡片顶部的标签瞬断（2026-12-30）
+              if (createdId) discardUntouched();
               // 成功才关：失败（409 已登记 / 400 路径不对）留在对话框里显示原因
               setBrowserOpen(false);
             }

@@ -85,12 +85,14 @@ export function useNewSkillSession(input: {
       // 将来若有别的入口绕开返回值直接用这个回调，也不会往空 id 上写草稿
       if (workspaceId === "") return;
 
-      discardUntouched();
       showChat();
 
       const id = await create(workspaceId);
       // 建失败（返回空串）就到此为止：不预填，免得写出一条幽灵草稿
       if (id === "") return;
+      // 新会话切过去之后再丢旧的空会话（2026-12-30）：先丢的话旧当前会话会
+      // 短暂从列表里消失，卡片顶部反查不到工作空间名 → 标签闪一下。
+      discardUntouched();
       seedDraft(id, skillCreatorPrefill(skillsRoot));
     },
     [workspaceId, discardUntouched, showChat, create, seedDraft],
