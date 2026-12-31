@@ -19,6 +19,7 @@ import { DiffBlock } from "./diff-block";
 import {
   BookOpenIcon,
   BracesIcon,
+  ChevronDownIcon,
   DotIcon,
   FilePenIcon,
   GlobeIcon,
@@ -111,7 +112,10 @@ export function ToolRow({ step, live }: ToolRowProps) {
         data-status={step.status}
       >
         <span className={styles.stepCat} aria-hidden="true">
-          <CategoryIcon size={14} />
+          {/* 同一格叠两枚图标（2026-12-31）：默认类别图标 → 悬停 / 展开换
+              折叠箭头（展开后常驻），规矩见 tool-row.module.css 的注释 */}
+          <CategoryIcon size={14} className={styles.stepIcon} />
+          <ChevronDownIcon size={12} className={styles.stepChevron} />
         </span>
         <span className={styles.stepName}>{step.name}</span>
         <span className={styles.stepArg}>{argBrief(step.args)}</span>
