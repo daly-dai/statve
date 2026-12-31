@@ -103,6 +103,22 @@
   min-height: 0;
   min-width: 0;
   padding: 2px 0 10px;
+  /* 2026-12-31：滚动条与右侧（transcript-pane / request-pane）保持一致 ——
+     同一套 thin + var(--line) 滑块、WebKit 下 9px 槽宽 + 3px 透明描边收细。
+     不抄 scrollbar-gutter：那是给右侧「两列同轴」用的，侧栏加了会把行整体左移。 */
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.sessionList::-webkit-scrollbar {
+  width: 9px;
+}
+
+.sessionList::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
 }
 
 /* C106（2026-12-14 二次改版）：当前会话的白色滑卡片 —— 位置由 JS 弹簧写
