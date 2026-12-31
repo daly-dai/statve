@@ -1,10 +1,12 @@
 # 会话状态按 id 各自保留（切换只换当前指向）—— 影响分析与详细设计
 
-> **状态**：2026-12-31 · 详细设计草案，**待 Owner 拍板，未开工**。
+> **状态**：2026-12-31 · **已实施（代码 + 测试 + 浏览器场景验证），待 Owner 确认提交**。
 >
 > **需求来源**：用户 2026-12-30：「而且我还发现自从我们只保留当前切换会话的缓存 竞态问题就特别的多」；2026-12-31 选定甲方案：「会话状态按 id 各自留一份，切换只换当前指向」，并要求先出**影响分析 + 详细设计**。
 >
-> **它改的是哪条旧决策**：C27 的 **N5**（2026-12-20 复确走乙：只保留当前会话的实时副本，切走退订并丢草稿）与 **N8**（草稿与实时流只当前会话；历史页只留最近 4 个会话的 LRU 缓存）。原文见 `doc/plan/c27-run-reconnect.md` 第 541 / 642 / 676 行。本项是对这两条的修订；批准后在 c27 详案**追加补记**，不改写旧文。
+> **Owner 口径**：2026-12-31 说「开始实施吧」；按本文默认口径执行——**在跑的会话切走后继续收帧**（其余默认：4 个会话 / 8MB、`HistoryCache` 退休、两批一起做）。
+>
+> **它改的是哪条旧决策**：C27 的 **N5**（2026-12-20 复确走乙：只保留当前会话的实时副本，切走退订并丢草稿）与 **N8**（草稿与实时流只当前会话；历史页只留最近 4 个会话的 LRU 缓存）。原文见 `doc/plan/c27-run-reconnect.md` 第 541 / 642 / 676 行。本项是对这两条的修订；已在 c27 详案**追加补记**，不改写旧文。
 
 ---
 
@@ -115,7 +117,7 @@
 | `app/lib/use-command-menu.ts` | `commands` / `loadedSessionId` 改成按会话的 Map；加 epoch 处理配置弹框 / `/reload` 的整体失效 |
 | `app/lib/use-traces.ts` | 结果带 sessionId，只返回当前会话的结果（不缓存大轨迹） |
 
-> 给这些 hook 补单测时会触发 AGENTS 6.5（有单测的实现要迁成 `<模块>/index.ts` + `index.test.tsx`），属于机械搬迁，不影响行为。若时间不允许，至少用浏览器探针覆盖这些切换场景（见五）。
+> 给这些 hook 补单测时会触发 AGENTS 6.5（有单测的实现要迁成 `<模块>/index.ts` + `index.test.tsx`），属于机械搬迁，不影响行为。**已按必须做补齐**（4 个 hook + ModelPicker 都有 jsdom 测试，见 4.1 与第七节）。
 
 ### 2.4 改动规模（按 AGENTS 1.5 摊开说）
 
@@ -250,7 +252,7 @@ function pickEvictableBucketIds(input: {
 - 3 条继续绿（先有列表再切；创建途中切走不拉回且删新空会话；创建在途再调只发一次 POST）；
 - 新增：`showCurrent`（select / create 成功后 / popstate）都调用 `noteViewingSession(id)`（mock 或直接读 store）。
 
-**第 2 批（若补 jsdom 测试，同步按 AGENTS 6.5 把实现迁成目录）**
+**第 2 批（已补 jsdom 测试；实现按 AGENTS 6.5 迁成目录）**
 
 - `useApprovalMode`：A 的慢响应在 B 下回来后仍写进 A 的 snapshot，B 的值不变；切回 A 不重发 GET；
 - `useCommandMenu`：切到 B 用 B 的 commands；A 的迟到响应只写 A；`refreshToken` / epoch 后所有会话失效；
@@ -271,10 +273,11 @@ function pickEvictableBucketIds(input: {
 ### 4.3 闸门
 
 - `tsc --noEmit` 0；全量 `eslint` 0；改动文件 Prettier `--check` 0；
-- 全量 vitest 全绿（当前基线 154 files / 153 passed / 1 skipped，2114 passed / 2 skipped）；
+- 全量 vitest 全绿（实施前基线 154 files / 153 passed / 1 skipped，2114 passed / 2 skipped；本次最终 158 files / 157 passed / 1 skipped，2143 passed / 2 skipped）；
 - `check-plan` / `check-icons` / `check-motion` 通过；
 - `git diff --name-only` 不出现 `lib/agent/index.ts`；
 - 所有“未做”的项在详案末尾写明（没有就写“无”）。
+- 资源观测（非硬门槛）：多 run 并发时后台收帧的 CPU / 内存实测——**本轮未做**（见第七节）。
 
 ### 4.4 用户可见的验收判据
 
@@ -294,11 +297,54 @@ function pickEvictableBucketIds(input: {
 4. **第 2 批（模型选择器 / 审批模式 / 命令快照 / 轨迹）同批做**；可先后提交，但不留半截。
 5. **保留今天的导航保护**（`currentIdRef` / `creatingRef` / 延迟 `discardUntouched` / 同组新会话 no-op）。
 
-**还需要 Owner 拍板的只有**：是否接受“后台继续收帧”的少量 CPU / 内存代价（这是甲方案与 N8 原选择的核心取舍）；如果更在意省资源，可以改用“切走只退订、桶仍保留”，正确性同样成立（回来靠 snapshot 续，后台期间侧栏靠轮询）。
+**Owner 已拍板（2026-12-31）**：说「开始实施吧」，按默认口径 ① 执行——**在跑的会话切走后继续收帧**。没有加一条硬性 CPU 阈值；多 run 并发时的资源实测列为未做项（见第七节）。
 
 ---
 
-## 六、开工前的状态说明
+## 六、开工状态（2026-12-31 更新）
 
-- 2026-12-30 那几轮修复（顶部模型名移除、输入卡片高度稳定、同组新会话再点不发请求、创建 / 切换 / 连点竞态保护）目前**都在分支 `fix/session-bar-title-only` 的工作区里，尚未提交**。建议先作为一个检查点提交，再做本项——否则出问题时无法分辨是哪一刀引起的。
-- 本文件 + `PLAN.md` 的条目（C165）只是材料与设计，不含任何 `app/` 改动；批准后再搬 C165 到「当前在做」、按 3.6 开工。
+- 2026-12-30 那几轮修复（顶部模型名移除、输入卡片高度稳定、同组新会话再点不发请求、创建 / 切换 / 连点竞态保护）已提交为 `f610b5f` / `79227a0`，并经 `--no-ff` 合并回 `main`（`32e4d04`）、随 `main` 一起 push。
+- C165 的实现全程在 `feat/c165-session-state-per-id` 分支；实现完成后的代码与测试**待 Owner 确认提交**（本文件所在工作区），`PLAN.md` 已搬到「已交付」。
+
+---
+
+## 七、实施记录（2026-12-31）
+
+### 7.1 落地
+
+| 文件 | 做了什么 |
+|---|---|
+| **新** `app/lib/run-bucket-lru/index.ts` + `index.test.ts` | 纯函数淘汰选择器：只读 `{id, bytes, idle}` 摘要 + 最近访问顺序，返回该淘汰的 id；当前 / 非空闲 / 最后一个桶都不删。`isBucketIdle` 判据：`loading` / `historyLoading` / `commandRunning` / `pendingApproval` / `pendingAsk` / `messages.length > 0` / `reconnectAttempt > 0` / `disconnected` 任一成立即「在用」。上限沿用 4 会话 / 8MB。**`app/lib/history-cache/` 已删除**（不再存第二份历史，不再删桶）。 |
+| `app/lib/run-store/index.ts` | 删 `detachLiveStream` / `detachRunStream` 与 `syncHistoryCache`；新增 `noteViewingSession`（只写 viewing + touch）；`hydrate` / `attachLiveStream` touch；`trimIdleBuckets` 在 hydrate / loadOlder / refreshAfterDone / runCommand 完成后调用；`startRun` 用 `claimActiveController` 先 abort 同会话旧流；`deleteRun` 只清本会话运行时标记；`resolveIdleAttach` **不再**在收到 idle 时无条件 `refreshAfterDone` / `refreshReadouts`（否则切回必然重拉历史，违反验收 4.2 ④）；新增 `resetRunStoreRuntimeForTests`（模块级状态的测试重置，沿用 `lib/extensions/runtime` 先例）。`RunState` 字段未加。 |
+| `app/lib/use-agent-run.ts` | 切会话 cleanup 只摘 `visibilitychange` / `online` 监听；不再调用 detach。 |
+| `app/lib/use-sessions/index.ts` + 测试 | `showCurrent` 写 `currentIdRef` + `noteViewingSession(id)` + `setCurrentId`；既有 `creatingRef`、创建完成时切走弃建、延迟 `discardUntouched`、同组空会话 no-op 全部保留。测试 +1（初始 / select / popstate 都通知 store）。 |
+| **新** `app/lib/use-model-picker-cache.ts` + `app/components/model-picker/index.tsx` | 模型清单按 `sessionId` 缓存，`token = refreshToken`；切回不重取、先显示缓存；`refreshToken` 变化让所有旧 token 失效；慢响应只在 token 未变时落盘；页面 `ModelPicker` 去掉 `key={currentId}`，弹层 / 进行中 / 错误等瞬态单独 by-session 并在切换时清。 |
+| `app/lib/use-approval-mode/index.ts`（原根文件按 AGENTS 6.5 迁目录） | 每会话 `revision`（最新一发赢，跨会话互不影响）；快照按会话缓存（`snapshotsRef` 判已有）；切回不发 GET；在途旧响应仍写回它自己的会话。 |
+| `app/lib/use-command-menu/index.ts`（迁目录） | 命令快照按会话缓存 `{epoch, commands}` + 全局 `commandEpoch`；`/reload` 成功 / 配置弹框关闭让所有缓存一起失效；慢响应只写自己且 epoch 未变时落盘；无缓存时命令前端校验跳过（交后端判）。 |
+| `app/lib/use-traces/index.ts`（迁目录） | 结果带 `forId`，对外只返回属于当前 `sessionId` 的那份；切走 / 慢响应不会把 A 的轨迹挂在 B 下；不做跨会话缓存，切回重拉。 |
+
+**没碰**：`lib/agent/index.ts`（红线）、任何服务端 API / RunHub / 会话文件格式、`useRunStore` 的 `reading` / `runStarted` 语义、输入框草稿（本就按会话）、`RunState` 字段。视觉无变化。
+
+### 7.2 验收结果
+
+- **自动测试**：7 个相关测试文件共 **40 条**全绿 —— `run-bucket-lru` 17、`run-store` 8、`use-sessions` 4、`use-approval-mode` 4、`use-command-menu` 2、`use-traces` 2、`model-picker` 3。覆盖：纯 LRU 选择 / 空闲判据 / 字节与会话上限；切走不丢草稿与挂起项、后台继续收帧到 done、同会话只留一条流、A 的慢历史只写 A、切回不重拉；showCurrent 通知 store；审批 / 命令 / 模型 / 轨迹的按会话缓存、跨会话慢响应隔离、配置刷新号全局失效。AGENTS 6.5：`use-approval-mode` / `use-command-menu` / `use-traces` 实现随之迁成目录 + `index.test.tsx`。
+- **闸门（最终）**：`tsc --noEmit` exit 0；全量 ESLint exit 0；本项改动文件 Prettier `--check` exit 0；全量 vitest **158 files（157 passed / 1 skipped）、2143 条（2143 passed / 2 skipped）**；`check-plan` / `check-icons` / `check-motion` 通过；`git diff --name-only` 不含 `lib/agent/index.ts`。`page.tsx` 仍 500 行、`model-picker/index.tsx` 抽缓存 hook 后 483 行。
+  - 附注：全仓库 `prettier --check .` 会被未忽略的 `.alma-snapshots/` 快照目录（约 997 个非本项文件）挡住，与本次改动无关；本项所有改动文件逐个通过。
+- **浏览器探针（无头 Chrome · CDP，沿用 2026-12-30 的脚本方式；不截图）**：打开会话 A（`当前项目介绍`）→ 切到 B（`项目简介`）→ 切回 A：
+  - A 首次加载：`/api/models`、`/api/chat/commands`、`/api/chat/approval-mode`、`/api/chat/messages`、`/api/chat/run/stream` 各 1 次；
+  - 切到 B：上列按会话的 5 类请求各 1 次（B 首次取数）；
+  - 切回 A：**models / commands / approval-mode / messages 四类重复请求均为 0**；`run/stream` +1（重连一次，重新收到 idle，符合设计）；模型按钮文字切回前后都是 `DeepSeek V4.1 Flash`（未闪「加载模型…」）。
+  - 探针只读取现有会话、不改数据；临时浏览器配置和临时脚本已清理。
+- **验收方案 4.1–4.4 对应的证据**：
+  - 4.1 自动测试：上列 40 条；其中浏览器探针额外验证了「切回不重取」实际网络行为。
+  - 4.2 浏览器探针：第 ④ 条实测通过（上）；第 ① / ② / ③ / ⑥ 条由 `run-store` 的可控 SSE 假流集成测试覆盖（A 的晚到历史、后台跑完后切回不重拉、挂起审批保留、LRU 淘汰与重拉）；第 ⑤ 条是 2026-12-30 已实测通过的规则（空会话切走移除 / 同组 + no-op / 快速连点 / 卡片 rect 恒定），本轮这些路径未改。
+  - 4.3 闸门：通过（见上）。**未做：多 run 并发时后台收帧的 CPU / 内存实测**（默认保留后台流，无硬阈值）。
+  - 4.4 用户可见判据：草稿 / 审批卡留在各自桶、A 的晚到响应不进 B、切回有缓存立刻可见、既有空会话 / 布局规则保留——均由上列单测与浏览器探针覆盖。
+- **未做 / 已知边界**：
+  - 真实模型会话里的完整多会话并行手验（后台收帧的体感 / 资源）未做，交给 Owner 真机；自动测试用可控 SSE 覆盖行为正确性。
+  - 后台收帧的 CPU / 内存未量化（见上）。
+  - 本轮没有新增 UI 形态；`ModelPicker` 只是去掉重挂 + 加缓存，外观不变。
+
+### 7.3 终态
+
+C165 的「影响分析 + 详细设计」与实施完成；默认口径按 Owner 2026-12-31「开始实施吧」执行（在跑会话切走后继续收帧）。唯一明确不做的是**多 run 并发 CPU 硬阈值 / 实测**，其余验收项均有上述证据。后续真机若感到后台收帧开销明显，可按原备选改为「切走只退订、桶保留」，不改变本项的数据归属与正确性。

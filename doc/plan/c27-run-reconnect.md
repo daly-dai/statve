@@ -888,3 +888,19 @@ node node_modules/vitest/vitest.mjs run app/api/chat/_lib/run-hub/index.test.ts 
   - 实测（dev server、同一文件）：`GET /api/chat/messages` 尾页 2504ms → **约 200ms**；`GET /api/chat/approval-mode` 1192–1353ms → **约 200–340ms**；普通会话仍 ~32ms（中位）。
   - `tsc --noEmit` exit 0、全量 ESLint exit 0、`check-icons` / `check-motion` / `check-plan` 通过；全量 vitest **148 个文件（147 passed / 1 skipped）、2054 条（2052 passed / 2 skipped）**。另：全量并发下有一次无关用例超时（`app/api/repos/_lib/git`）与一次 `lib/models/pi-ai-model` 断言失败，各自单独跑通过、随后重跑全量通过，判为并行负载下的既有不确定性，不是本次改动引入。
 - **仍未处理**：旧会话里的 7.5MB 行还在（C161 只限制以后新写入的工具输出）；如果在这个会话点「加载更早」翻到那条消息本身，接口仍会把 7.5MB 的 JSON 返回前端（`pageIsFull` 在空页时允许一条超大消息），届时传输 / 渲染仍可能卡，另案再定（截断占位或历史压缩）。
+
+---
+
+## 补记（2026-12-31，C165）：N5 / N8 修订 —— 会话状态按 id 各自保留
+
+> 上文的 **N5** 与 **N8**（「只保留当前会话的实时副本，切走退订 / 丢草稿；历史页只留最近 4 个会话的 LRU 缓存」）是 2026-12-20 的决策。本节记录它们被 C165 修订；旧文保留，不改写当时的判断。完整设计、影响分析与实施记录在 `doc/plan/session-state-per-id.md`。
+
+- **为什么修订**：随后多次竞态（`4e7e339`、历史 LRU 认错当前会话、2026-12-30 的新建 / 切换 / 连点残留）都来自「切换 = 拆旧状态 + 重建」。用户 2026-12-30 指出「自从我们只保留当前切换会话的缓存 竞态问题就特别的多」，2026-12-31 选定甲方案并说「开始实施吧」。
+- **新规则（C165）**：
+  - `runs[sessionId]` 会话桶本身就是唯一状态与历史缓存；切换只改「当前看哪只桶」（`useSessions.showCurrent` → `noteViewingSession`），**不清空桶、不断开 A 的流、不删桶**。正在跑的会话切走后继续收帧（默认口径）；同一会话只留一条流（`startRun` 先 abort 同会话旧流）。
+  - `HistoryCache`（`app/lib/history-cache/`）退休：不再保存第二份历史、不再按缓存成员删别人的桶。淘汰策略抽成纯函数 `app/lib/run-bucket-lru/`：只淘汰「空闲且非当前」的整只桶；`loading` / `historyLoading` / `commandRunning` / `pendingApproval` / `pendingAsk` / 本轮草稿 / 重连中都不算空闲；当前永不被淘汰。上限沿用 4 会话 / 8MB 历史页，活跃桶可以超上限。
+  - `viewingSessionId` 只用于 LRU 保护（`showCurrent` 同步写）；不再参与「异步结果能不能落地」的判断。同一会话内的 `historySeq` / `readoutSeq` 仍保留；`deletedSessions` 仍保留（删除后迟到结果不能复活桶）。
+  - 切换 / 重连到空闲会话时不再无条件重拉历史（`resolveIdleAttach` 只处理本地还在 loading 却收到 idle 的情况）；「切回已取过的会话不重取」由此成立。
+  - 第二批 UI 数据也按会话：ModelPicker 缓存（`use-model-picker-cache.ts`）、`sessions` 内有快照即不再 GET 的 `useApprovalMode`（每会话 revision）、按会话 + 全局 epoch 的 `useCommandMenu`、带 `forId` 不串会话的 `useTraces`。
+- **落地的测试与验收**：`app/lib/run-bucket-lru/index.test.ts`（17 条）取代已删除的 `app/lib/history-cache/index.test.ts` 的 LRU 语义；`run-store` 测试扩到 8 条（后台收帧、切回不重拉、同会话单流、LRU 淘汰与重拉等）；`use-sessions` / `useApprovalMode` / `useCommandMenu` / `useTraces` / `ModelPicker` 共 40 条相关测试；全量 vitest 158 files（157 passed / 1 skipped）、2143 条通过（2 skipped）；`tsc` / 全量 ESLint / 改动文件 Prettier / `check-plan` / `check-icons` / `check-motion` 通过。浏览器探针（A↔B 切换）：切回 A 时 models / commands / approval-mode / messages 四类重复请求均为 0，run 流重连 +1。
+- **未做**：多 run 并发后台收帧的 CPU / 内存实测（无硬阈值）；真实模型会话的多会话并行手验。真机若感到后台收帧开销明显，可按备选改为「切走只退订、桶保留」，正确性不受影响。

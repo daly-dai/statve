@@ -378,8 +378,3 @@
   color: var(--ink-faint);
   font-size: 13.5px;
 }
-
-.resultError {
-  color: var(--pen-error);
-  font-size: 13.5px;
-}

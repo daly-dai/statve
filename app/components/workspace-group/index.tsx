@@ -4,9 +4,9 @@
 // WorkspaceGroup —— 侧栏里「一个工作空间」这一块（C49/C51）
 // ============================================================
 // 只回答一件事：这一组长什么样、组头那几个动作在哪。
-// 会话行**由外层传进来**（children）——因为行内状态（重命名草稿、删除确认）
+// 会话行**由外层传进来**（children）——因为行内状态（重命名草稿）
 // 必须由 SessionList 单点持有，否则每个组各持一份，"同一时刻只有一行在编辑"
-// 这条不变量就没人守了。
+// 这条不变量就没人守了。删除工作空间的确认框也由 SessionList 统一持有（C167）。
 //
 // 形态全部继承已批准的原型（原型文件已于 2026-12-10 清理）：
 //   组头 = [⌄] 名字 计数 [＋] [⋯]；动作默认 opacity 0，hover / 键盘聚焦才出现。
@@ -37,7 +37,7 @@ type WorkspaceGroupProps = {
   /** 进入"改名"态（组头就地换成输入框） */
   onStartRename: () => void;
   onOpenFolder: () => void;
-  /** 删除是破坏性的（连带删会话）：先进入确认态，报清会删掉几个会话 */
+  /** 删除是破坏性的（连带删会话）：请外层弹出居中确认框，文案报清会删掉几个会话 */
   onDelete: () => void;
   /** 正在改名的这一组：组头换成输入框（就地编辑，不弹 prompt） */
   renaming?: boolean;
@@ -45,10 +45,6 @@ type WorkspaceGroupProps = {
   onDraftChange?: (value: string) => void;
   onCommitRename?: () => void;
   onCancelRename?: () => void;
-  /** 正在确认删除（组头下方出现一层确认条） */
-  confirmingDelete?: boolean;
-  onConfirmDelete?: () => void;
-  onCancelDelete?: () => void;
   children: ReactNode;
 };
 
@@ -69,9 +65,6 @@ export function WorkspaceGroup({
   onDraftChange,
   onCommitRename,
   onCancelRename,
-  confirmingDelete = false,
-  onConfirmDelete,
-  onCancelDelete,
   children,
 }: WorkspaceGroupProps) {
   const menuItems: MenuItem[] = [
@@ -183,27 +176,6 @@ export function WorkspaceGroup({
           </>
         )}
       </div>
-
-      {confirmingDelete ? (
-        <div className={styles.confirm}>
-          <p className={styles.confirmText}>
-            删除「{title}」会连它的 {count} 个会话一起删掉，不可恢复。
-          </p>
-          <div className={styles.confirmActions}>
-            <Button variant="default" size="small" onClick={onCancelDelete}>
-              取消
-            </Button>
-            <Button
-              variant="primary"
-              size="small"
-              danger
-              onClick={onConfirmDelete}
-            >
-              删除
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {/* C106：恒挂载 + grid 轨道过渡（见 index.module.css 的 .collapse）；收起时 inert 关掉可达性 */}
       <div

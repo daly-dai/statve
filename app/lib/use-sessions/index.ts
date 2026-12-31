@@ -28,6 +28,7 @@ import {
 } from "@/app/services/sessions";
 import { sessionIdFromSearch, withSessionInSearch } from "../session-url";
 import { useRunStore } from "../run-store";
+import { message } from "@/app/components/ui/message";
 import { DEFAULT_SESSION_TITLE } from "@/lib/types";
 import { firstMessageTitle } from "@/lib/session-title";
 
@@ -49,9 +50,12 @@ export function useSessions() {
   // 然后又出现（闪三下）。页面用 `stageModeOf` 区分"加载中"与"真的没有会话"。
   const [loading, setLoading] = useState(true);
 
-  /** 切换当前会话（state + 同步副本一起写） */
+  /** 切换当前会话（state + 同步副本 + store 的保护位一起写） */
   const showCurrent = useCallback((id: string) => {
     currentIdRef.current = id;
+    // C165：清桶/淘汰只认 sessionId；这里只告诉 store「当前看的是谁」，
+    // 保护它不被 LRU 淘汰（同步写，不等 React 渲染）。
+    useRunStore.getState().noteViewingSession(id);
     setCurrentId(id);
   }, []);
 
@@ -115,7 +119,6 @@ export function useSessions() {
 
   const select = useCallback(
     (id: string) => {
-      useRunStore.getState().clearSessionActionError();
       showCurrent(id);
     },
     [showCurrent],
@@ -176,13 +179,12 @@ export function useSessions() {
 
   const rename = useCallback(
     async (id: string, title: string) => {
-      useRunStore.getState().clearSessionActionError();
       try {
         await renameSession({ id, title });
         await refresh();
         return true;
       } catch (e) {
-        useRunStore.getState().setSessionActionError((e as Error).message);
+        message.error(`重命名失败：${(e as Error).message}`);
         return false;
       }
     },
@@ -212,7 +214,6 @@ export function useSessions() {
 
   const remove = useCallback(
     async (id: string) => {
-      useRunStore.getState().clearSessionActionError();
       try {
         await removeSession(id);
         // 服务端真的删掉了才清本地运行态（409 时保留桶，别把还在跑的会话从界面抹掉）
@@ -225,7 +226,7 @@ export function useSessions() {
         // 2026-08-26：原来静默吞错 → 「点了删除没反应」。留警告便于排查
         // （幽灵会话 bug 就是靠它暴露的：审批日志/副本 id 非法 → 400 → 吞掉）
         console.warn("删除会话失败", (e as Error).message, id);
-        useRunStore.getState().setSessionActionError((e as Error).message);
+        message.error(`删除会话失败：${(e as Error).message}`);
         return false;
       }
     },

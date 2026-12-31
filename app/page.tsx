@@ -11,10 +11,10 @@
 //
 // 调用地图（每个东西是什么、在哪、干什么）：
 //   useSessions()        app/lib/use-sessions.ts —— 会话列表 + 当前会话 id
-//   useWorkspaces()      app/lib/use-workspaces.ts（C49/C51）—— 工作空间记录
+//   useWorkspaces()      app/lib/use-workspaces/（C49/C51）—— 工作空间记录
 //   useAgentRun()        app/lib/use-agent-run.ts —— run 全部状态 + 行为
-//   useCommandMenu()     app/lib/use-command-menu.ts（C13）—— 输入台（整份给 Composer）
-//   useTraces()          app/lib/use-traces.ts（A3）—— 轨迹列表 / foldTrace
+//   useCommandMenu()     app/lib/use-command-menu/（C13）—— 输入台（整份给 Composer）
+//   useTraces()          app/lib/use-traces/（A3）—— 轨迹列表 / foldTrace
 //   <Nameplate> / <SessionList> / <SessionBar> —— 左栏品牌、会话栏、右栏标题
 //   <TraceViewer> / <TaskPanel> / <ApprovalDialog> / <AskUserCard> —— 轨迹、任务、确认、提问
 //   <DirectoryBrowser>   app/components/directory-browser/ —— 「新增工作空间」选文件夹
@@ -56,6 +56,7 @@ import { DirectoryBrowser } from "./components/directory-browser";
 import { useTraces } from "./lib/use-traces";
 import { SessionBar } from "./components/session-bar";
 import { ModelPicker } from "./components/model-picker";
+import { message } from "./components/ui/message";
 import type { ModelsPickerDto } from "./services/models/types";
 import { cacheStatsForModel } from "./lib/cache-stats";
 export default function Home() {
@@ -81,8 +82,6 @@ export default function Home() {
   // 会话头里的 cwd 与这里的 path 相等，所以两边必须来自同一个规范化路径。
   const {
     workspaces,
-    error: workspaceError,
-    setError: setWorkspaceError,
     create: createWorkspace,
     rename: renameWorkspace,
     remove: removeWorkspace,
@@ -123,7 +122,6 @@ export default function Home() {
     commandRunning,
     contextPressure,
     cacheStats,
-    setError,
     chat,
     composerDisabled,
   } = useAgentRun(currentId);
@@ -154,7 +152,8 @@ export default function Home() {
       previewFirstMessageTitle(currentId, text);
       send(text);
     },
-    onError: setError,
+    // C167：未知命令是瞬时的操作提示，走全局 message；不再混进“运行失败”红横幅
+    onError: (text) => message.error(text),
     sessionId: currentId,
     disabled: composerDisabled,
   });
@@ -255,6 +254,7 @@ export default function Home() {
   // "我还没看见的结局"，而当前会话按规则不点（`app/lib/session-dot`）。
   // 新会话（一条消息都没有）连 tab / 空态品牌行都不显示。
   const showTabs = hasConversation(sessions, currentId, messages.length);
+  const currentTitle = labelOfSession(sessions, currentId);
   // 空会话：输入台居中（判据和 tab 的显隐同一个 —— 两个 `!showTabs` 迟早会漂）
   const emptyStage = !showTabs;
 
@@ -299,7 +299,6 @@ export default function Home() {
               });
             }}
             onCreateWorkspace={() => {
-              setWorkspaceError(null);
               setBrowserOpen(true);
             }}
             onRenameWorkspace={(workspace, title) => {
@@ -350,7 +349,7 @@ export default function Home() {
             <>
               {/* 1. 会话标题行（右栏第一行）：只显示标题（模型名只放在输入框的模型选择器里）。
               新会话（标题空 / 还是「新会话」）整行收起 —— 规则在组件里。 */}
-              <SessionBar label={labelOfSession(sessions, currentId)} />
+              <SessionBar label={currentTitle} />
               {/* A3 顶部 tab：对话 / 轨迹 / 请求（C87）。指令台在 .stage 的最后一行，
               三个 tab 共用它——切走也照样能发消息（B17④ 的常驻输入框）。
               ⚠️ 新会话不显示 tab（没有对话也没有轨迹可看，显示切换器只是噪音）。 */}
@@ -437,7 +436,6 @@ export default function Home() {
                     modelNotice={modelNotice}
                     modelPicker={
                       <ModelPicker
-                        key={currentId}
                         sessionId={currentId}
                         disabled={loading}
                         refreshToken={modelRefreshToken}
@@ -454,6 +452,7 @@ export default function Home() {
                     }
                     ui={chat}
                     empty={{ visible: emptyStage, workspaceName }}
+                    sessionTitle={currentTitle}
                     state={{
                       disabled: composerDisabled,
                       covered: Boolean(pendingApproval) || Boolean(pendingAsk),
@@ -471,7 +470,6 @@ export default function Home() {
       {browserOpen ? (
         <DirectoryBrowser
           busy={browserBusy}
-          error={workspaceError}
           onClose={() => setBrowserOpen(false)}
           onPick={async (path) => {
             setBrowserBusy(true);

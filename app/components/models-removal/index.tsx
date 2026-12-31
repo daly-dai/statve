@@ -7,7 +7,8 @@
 //   · 有会话正在运行：不弹框，只用 ui/message 提示；
 //   · 否则用确认弹框：文案来自 app/lib/model-removal-copy（不含数量 / 标题）；
 //   · 点「确认删除」才真正调用调用方给的 onConfirm（带 confirmed: true）。
-// 模型行删除与编辑弹框里的删模型共用这一套；测试连接用的旧 toast 不动。
+// 模型行删除与编辑弹框里的删模型共用这一套；C167 起确认删除失败走 ui/message，
+// 只有“查使用情况失败”这种阻止确认的状态留在弹框里。
 // ============================================================
 
 import {
@@ -67,7 +68,7 @@ export function defaultModelLabelOf(
 }
 
 export function useModelRemoval(input: {
-  /** 确认后真正执行删除 / 保存；抛错由这里接住（运行中 → message，其余留在弹框里） */
+  /** 确认后真正执行删除 / 保存；抛错由这里接住（运行中 / 其余失败 → message） */
   onConfirm?: (target: RemovalTarget) => Promise<void>;
   defaultModelLabelOf: (ref: ModelRef) => string;
 }): {
@@ -86,7 +87,6 @@ export function useModelRemoval(input: {
 
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const requestingRef = useRef(0);
   const confirmingRef = useRef(false);
   const seqRef = useRef(0);
@@ -96,7 +96,6 @@ export function useModelRemoval(input: {
       if (requestingRef.current !== 0 || confirmingRef.current) return;
       const seq = ++seqRef.current;
       requestingRef.current = seq;
-      setError("");
       // 先弹框：别让「查谁在用」的请求拖住弹框出现
       setPrompt({
         target,
@@ -145,7 +144,6 @@ export function useModelRemoval(input: {
     seqRef.current += 1;
     requestingRef.current = 0;
     setPrompt(null);
-    setError("");
   }
 
   async function confirm(): Promise<void> {
@@ -166,7 +164,6 @@ export function useModelRemoval(input: {
     }
     confirmingRef.current = true;
     setBusy(true);
-    setError("");
     try {
       await action();
       setPrompt(null);
@@ -178,7 +175,7 @@ export function useModelRemoval(input: {
         setPrompt(null);
         message.error(`暂时不能删除：${MODEL_RUNNING_IN_USE_MESSAGE}`);
       } else {
-        setError(messageOf(err));
+        message.error(`删除失败：${messageOf(err)}`);
       }
     } finally {
       confirmingRef.current = false;
@@ -227,9 +224,9 @@ export function useModelRemoval(input: {
             {paragraph}
           </p>
         ))}
-        {error || prompt.checkError ? (
+        {prompt.checkError ? (
           <p className={styles.error} role="alert">
-            {error || prompt.checkError}
+            {prompt.checkError}
           </p>
         ) : null}
       </Modal>

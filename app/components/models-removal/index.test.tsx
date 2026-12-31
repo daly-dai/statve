@@ -236,4 +236,26 @@ describe("点删除：弹框立即出现，使用情况在后台查", () => {
       "暂时不能删除：有会话正在运行并使用它，请等这些会话结束后再试。",
     );
   });
+
+  it("确认删除失败（非运行中）：弹框保留，失败原因走 message.error", async () => {
+    const pending = deferred<ModelUsageResult>();
+    vi.mocked(getModelUsage).mockReturnValue(pending.promise);
+    const action = vi.fn(async () => {
+      throw new Error("磁盘只读");
+    });
+    await mount();
+
+    await start(target, action);
+    await act(async () => {
+      pending.resolve(EMPTY_USAGE);
+    });
+    await act(async () => {
+      buttonByText("确认删除")?.click();
+    });
+
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(dialogTitle()).toBe("删除模型「DeepSeek V4.1 Flash」？");
+    expect(message.error).toHaveBeenCalledWith("删除失败：磁盘只读");
+    expect(document.body.textContent).not.toContain("磁盘只读");
+  });
 });

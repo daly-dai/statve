@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
     //   - 解析出名字但未注册（/copmact）= 真正的未知命令 **或技能**
     // ⚠️ 下面那句必须说「命令**或技能**」—— **C8 T5 引入的缺陷**（2026-09-17
     //    T8 验收 ⑥ 抓到）：技能也注册进了同一份名单，而文案是 C13 时代写的。
-    // ⚠️ 前端 `app/lib/use-command-menu.ts` 里还有**同一句话的另一份**，
+    // ⚠️ 前端 `app/lib/use-command-menu/index.ts` 里还有**同一句话的另一份**，
     //    **改要一起改**（为什么不做成共享函数，那边注释写了理由）。
     const parsed = parseSlashName(line);
     const error =

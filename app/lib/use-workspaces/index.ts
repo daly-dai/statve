@@ -8,9 +8,14 @@
 //
 // 为什么 `create` 返回 workspace 而不只是布尔：新建完要立刻选中它
 // （界面上"刚加的空间"应该马上出现并可用），而 list 的刷新是异步的。
+//
+// C167：四个动作失败统一走 ui/message，不再把错误塞进一个页面级 error 状态
+// —— 那个状态原来只在新建时被选文件夹弹框读到，重命名 / 删除 / 打开失败
+// 实际是静默的。这里只负责发请求 + 返回结果，提示交给全局 message。
 // ============================================================
 
 import { useCallback, useEffect, useState } from "react";
+import { message } from "@/app/components/ui/message";
 import {
   createWorkspace,
   listWorkspaces,
@@ -24,8 +29,6 @@ export type { Workspace } from "@/app/services/workspaces/types";
 
 export function useWorkspaces() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  /** 面向用户的一句话（建立/改名/删除/打开 失败时都能显示出来） */
-  const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -46,16 +49,15 @@ export function useWorkspaces() {
     return () => controller.abort();
   }, [refresh]);
 
-  /** 登记一个文件夹；失败把服务端那句话原样交给界面（409 的文案是给人看的） */
+  /** 登记一个文件夹；失败把服务端那句话原样交给 message（409 的文案是给人看的） */
   const create = useCallback(
     async (path: string): Promise<Workspace | null> => {
-      setError(null);
       try {
         const data = await createWorkspace({ path });
         await refresh();
         return data.workspace;
       } catch (e) {
-        setError((e as Error).message);
+        message.error(`添加工作空间失败：${(e as Error).message}`);
         return null;
       }
     },
@@ -64,13 +66,12 @@ export function useWorkspaces() {
 
   const rename = useCallback(
     async (id: string, title: string) => {
-      setError(null);
       try {
         await renameWorkspace({ id, title });
         await refresh();
         return true;
       } catch (e) {
-        setError((e as Error).message);
+        message.error(`重命名工作空间失败：${(e as Error).message}`);
         return false;
       }
     },
@@ -80,30 +81,28 @@ export function useWorkspaces() {
   /** 删记录 + 连带删它名下的会话；返回删掉的会话数（null = 失败） */
   const remove = useCallback(
     async (id: string): Promise<number | null> => {
-      setError(null);
       try {
         const data = await removeWorkspace(id);
         await refresh();
         return data.deletedSessions;
       } catch (e) {
-        setError((e as Error).message);
+        message.error(`删除工作空间失败：${(e as Error).message}`);
         return null;
       }
     },
     [refresh],
   );
 
-  /** 在资源管理器里打开（失败信息同样交给界面） */
+  /** 在资源管理器里打开；失败信息同样交给 message */
   const open = useCallback(async (id: string) => {
-    setError(null);
     try {
       await openWorkspaceFolder(id);
       return true;
     } catch (e) {
-      setError((e as Error).message);
+      message.error(`打开文件夹失败：${(e as Error).message}`);
       return false;
     }
   }, []);
 
-  return { workspaces, error, setError, refresh, create, rename, remove, open };
+  return { workspaces, refresh, create, rename, remove, open };
 }

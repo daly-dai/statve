@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/app/components/ui/button";
+import { message } from "@/app/components/ui/message";
 import styles from "./page.module.css";
 import {
   checkRepos,
@@ -40,8 +41,6 @@ type UpdateState = {
   running: boolean;
   /** 最近一次更新结果 */
   result: UpdateResult | null;
-  /** 最近一次错误（null = 无） */
-  error: string | null;
 };
 
 export default function ReposPage() {
@@ -105,19 +104,20 @@ export default function ReposPage() {
   const handleUpdate = useCallback(async (name: string) => {
     setStates((prev) => ({
       ...prev,
-      [name]: { name, running: true, result: null, error: null },
+      [name]: { name, running: true, result: null },
     }));
     try {
       const result = await updateRepo(name);
       setStates((prev) => ({
         ...prev,
-        [name]: { name, running: false, result, error: null },
+        [name]: { name, running: false, result },
       }));
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const reason = e instanceof Error ? e.message : String(e);
+      message.error(`更新「${name}」失败：${reason}`);
       setStates((prev) => ({
         ...prev,
-        [name]: { name, running: false, result: null, error: message },
+        [name]: { name, running: false, result: null },
       }));
     }
   }, []);
@@ -131,7 +131,7 @@ export default function ReposPage() {
   }, [repos, handleUpdate]);
 
   const stateOf = (name: string): UpdateState =>
-    states[name] ?? { name, running: false, result: null, error: null };
+    states[name] ?? { name, running: false, result: null };
 
   const anyRunning = Object.values(states).some((s) => s.running);
   const gitCount = repos.filter((r) => r.isGit).length;
@@ -322,9 +322,6 @@ function RepoDetail({
 function UpdateBody({ repo, state }: { repo: RepoStatus; state: UpdateState }) {
   if (!repo.isGit) {
     return <p className={styles.hint}>zip 快照（无 git 历史），不支持更新。</p>;
-  }
-  if (state.error) {
-    return <p className={styles.resultError}>{state.error}</p>;
   }
   if (!state.result) {
     // 没有本轮更新时：不显示空 hint——重点标注直接来自历史（下方时间线）。
